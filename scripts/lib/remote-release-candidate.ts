@@ -270,7 +270,9 @@ export async function uploadCandidate(
     if (blob.sha !== blobHash(item.file.bytes)) throw Error("GitHub did not preserve candidate blob");
     item.entry.sha = blob.sha;
   }
-  const createdTree = await json("/git/trees", post(treeBody));
+  const createdTree = tree.length === 0
+    ? { sha: baseCommit.tree.sha }
+    : await json("/git/trees", post(treeBody));
   if (!sha.test(createdTree.sha)) throw Error("Invalid candidate tree");
   verifyCandidateTree(snapshot.files, await readGitTree(request, createdTree.sha));
   const commit = await json("/git/commits", post({

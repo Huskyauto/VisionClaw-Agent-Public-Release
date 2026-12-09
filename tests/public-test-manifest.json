@@ -45,6 +45,7 @@
         "tests/felix-connector-policy.test.ts",
         "tests/felix-connector-sdk.test.ts",
         "tests/felix-spark-offers.test.ts",
+        "tests/free-model-rotation.test.ts",
         "tests/goal-ledger-future-improvements.test.ts",
         "tests/home-release-updates.test.ts",
         "tests/home-s6-lifecycle.test.ts",

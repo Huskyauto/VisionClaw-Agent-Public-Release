@@ -1,6 +1,7 @@
 import { MODEL_REGISTRY } from "./model-registry";
 import { siteConfig } from "./site-config";
 import { logSilentCatch } from "./lib/silent-catch";
+import { scanFreeModelCatalogs } from "./lib/free-model-rotation";
 
 let lastModelFreshnessCheck = 0;
 const MODEL_FRESHNESS_INTERVAL_MS = 3 * 24 * 60 * 60 * 1000;
@@ -89,6 +90,18 @@ export async function checkModelFreshness(): Promise<{ stale: string[]; checked:
       console.warn(`[model-freshness] ${s}`);
     }
   }
+
+  // Dual-catalog promotional free-model radar (OpenRouter :free + OpenCode free/Go).
+  // Automatically evicts expired promos and qualifies newly spotted :free tool models.
+  try {
+    await scanFreeModelCatalogs({
+      qualifyNew: Boolean(process.env.OPENROUTER_API_KEY?.trim()),
+      maxQualifyPerScan: 2,
+    });
+  } catch (err: any) {
+    console.warn(`[model-freshness] Free-model rotation scan failed (non-fatal): ${String(err?.message || err).slice(0, 120)}`);
+  }
+
   return {
     stale,
     checked: MODEL_REGISTRY.length,

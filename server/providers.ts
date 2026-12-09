@@ -14,6 +14,20 @@ export {
   getTestModelForProvider,
   isModelFreshnessCheckDue,
 } from "./model-freshness";
+import {
+  OPENCODE_GO_BASE_URL,
+  OPENCODE_GO_MODEL_MAP,
+  adaptOpenCodeGoParams,
+  buildOpenCodeGoHeaders,
+  getOpenCodeGoKey,
+  hasOpenCodeGoKey,
+  isOpenCodeGoQuotaAvailableSync,
+} from "./lib/opencode-go";
+import {
+  adaptPromotionalFreeParams,
+  getActiveFreePromoModels,
+  markFreePromoModelUnavailable,
+} from "./lib/free-model-rotation";
 
 import { logSilentCatch } from "./lib/silent-catch";
 import { hasFelixExpertGrant, isFelixExpertTransportAmbiguous } from "./felix-expert-route";
@@ -172,6 +186,7 @@ export function buildPatchedCreate(
       providerLabel.startsWith("llm.profundo") ||
       providerLabel.startsWith("llm.standard-compute") ||
       providerLabel.startsWith("llm.openference") ||
+      providerLabel.startsWith("llm.opencode-go") ||
       providerLabel.startsWith("llm.claude-runner");
     const isAnthropic =
       !isFlatRate &&
@@ -430,6 +445,7 @@ export function buildPatchedResponsesCreate(
       providerLabel.startsWith("llm.profundo") ||
       providerLabel.startsWith("llm.standard-compute") ||
       providerLabel.startsWith("llm.openference") ||
+      providerLabel.startsWith("llm.opencode-go") ||
       providerLabel.startsWith("llm.claude-runner");
     const result: any = providerLabel.startsWith("llm.")
       ? await (admissionOverride ?? (await import("./lib/shared-completion-budget")).runSharedCompletionBudget)({
@@ -628,13 +644,14 @@ export const PROVIDER_CONFIG: Record<string, { name: string; baseUrl: string; de
   profundo: { name: "Profundo AI", baseUrl: "https://api.profundoai.com/v1", description: "Flat-rate lane — GPT-5.6 Sol/Luna, Kimi K3, Claude Sonnet 5, Opus 4.8/5, and Fable 5; no token meter" },
   zai: { name: "Z.AI (direct)", baseUrl: "https://api.z.ai/api/paas/v4", description: "Direct Z.AI lane — GLM-5.4 replaces full GLM-5.3 in the existing owner-funded, budget-capped metered lane" },
   openference: { name: "Openference", baseUrl: "https://api.openference.com/v1", description: "Auto Agent flat-rate lane — DeepSeek V4, Kimi K3, MiniMax M3, Qwen 3.8, GLM 5.4 & more" },
+  "opencode-go": { name: "OpenCode Go", baseUrl: OPENCODE_GO_BASE_URL, description: "OpenCode Go flat-rate subscription lane — GLM 5.4, Kimi K3.1 Pro, MiMo V2.6 Pro, Muse Ember 1.1 Free & more ($0 marginal within Go quota)" },
 };
 
 // A provider lane is a concrete account/transport identity, not merely the
 // registry provider named by a model. MoA uses this to keep simultaneous jury
 // seats independently paced and health-scoped instead of letting the generic
 // fallback ladder collapse every vote onto one endpoint.
-export type ProviderLane = "replit" | "openference" | "profundo" | "standard-compute" | "claude-runner" | "anthropic-api" | "openai-api" | "zai" | "openrouter" | "xai" | "mammouth" | "meta-direct" | "cheaperinference";
+export type ProviderLane = "replit" | "openference" | "opencode-go" | "profundo" | "standard-compute" | "claude-runner" | "anthropic-api" | "openai-api" | "zai" | "openrouter" | "xai" | "mammouth" | "meta-direct" | "cheaperinference";
 
 export function providerLaneCanServeModel(lane: ProviderLane, modelId: string): boolean {
   modelId = normalizeModelId(modelId);
@@ -649,6 +666,8 @@ export function providerLaneCanServeModel(lane: ProviderLane, modelId: string): 
       return modelId === "gpt-5.4";
     case "openference":
       return !!OPENFERENCE_MODEL_MAP[modelId];
+    case "opencode-go":
+      return !!OPENCODE_GO_MODEL_MAP[modelId];
     case "profundo":
       return !!PROFUNDO_MODEL_MAP[modelId];
     case "standard-compute":
@@ -710,6 +729,7 @@ export function providerLaneLocallyReady(lane: ProviderLane): boolean {
     case "profundo": return getProfundoKey() !== null;
     case "standard-compute": return standardComputeReady();
     case "openference": return hasOpenferenceKey();
+    case "opencode-go": return hasOpenCodeGoKey();
     case "replit": return !!process.env.AI_INTEGRATIONS_OPENAI_API_KEY && !!process.env.AI_INTEGRATIONS_OPENAI_BASE_URL;
     case "openai-api": return !!process.env.OPENAI_API_KEY?.trim();
     case "anthropic-api": return !!process.env.ANTHROPIC_API_TOKEN?.trim();
@@ -1073,6 +1093,97 @@ function tryOpenferenceLane(
     ),
     actualModelId,
   };
+}
+
+// ── OpenCode Go flat-rate subscription lane ─────────────────────────────────
+// Uses OPENCODE_API_KEY with validated client headers (User-Agent +
+// x-opencode-session), live 5h/weekly/monthly quota check, and automatic
+// minimal-reasoning adaptation for mandatory-reasoning models like
+// muse-ember-1.1-free. Billed at $0 marginal against Bob's active Go plan.
+function getOpenCodeGoClient(): OpenAI | null {
+  const key = getOpenCodeGoKey();
+  if (!key) return null;
+  const cacheKey = `opencode-go-${crypto.createHash("sha256").update(key).digest("hex").slice(0, 32)}`;
+  if (!clientCache.has(cacheKey)) {
+    clientCache.set(cacheKey, new OpenAI({
+      apiKey: key,
+      baseURL: OPENCODE_GO_BASE_URL,
+      timeout: 90_000,
+      maxRetries: 1,
+      defaultHeaders: buildOpenCodeGoHeaders(),
+    }));
+  }
+  return clientCache.get(cacheKey)!;
+}
+
+function wrapOpenCodeGoAdapter(client: OpenAI, upstreamModelId: string): OpenAI {
+  const wrapped = Object.create(client);
+  const completions = Object.create(client.chat.completions);
+  const origCreate = client.chat.completions.create.bind(client.chat.completions);
+  completions.create = (async (...args: Parameters<typeof origCreate>) => {
+    const adaptedParams = adaptOpenCodeGoParams(upstreamModelId, args[0] as any);
+    try {
+      const result = await origCreate(adaptedParams, args[1]);
+      markProviderHealthy("opencode-go");
+      return result;
+    } catch (err: any) {
+      const status = err?.status ?? err?.statusCode;
+      if (status === 401 || status === 403 || status === 429 || (typeof status === "number" && status >= 500)) {
+        markProviderUnhealthy("opencode-go", `HTTP ${status}: ${String(err?.message || err).slice(0, 120)}`);
+      }
+      throw err;
+    }
+  }) as typeof origCreate;
+  const chat = Object.create(client.chat);
+  chat.completions = completions;
+  wrapped.chat = chat;
+  return wrapped as OpenAI;
+}
+
+function tryOpenCodeGoLane(
+  modelId: string,
+  tenantId: number | undefined,
+): { client: OpenAI; actualModelId: string } | null {
+  const actualModelId = OPENCODE_GO_MODEL_MAP[modelId];
+  if (!actualModelId || !hasOpenCodeGoKey() || !isProviderHealthy("opencode-go") || !isOpenCodeGoQuotaAvailableSync()) {
+    return null;
+  }
+  const client = getOpenCodeGoClient();
+  if (!client) return null;
+  const costTenant = typeof tenantId === "number" && tenantId > 0 ? tenantId : ADMIN_TENANT_ID_FALLBACK;
+  console.log(`[providers] Routing ${modelId} → OpenCode Go subscription lane as ${actualModelId} ($0 marginal)`);
+  return {
+    client: wrapClientWithCostTracking(
+      wrapOpenCodeGoAdapter(client, actualModelId),
+      actualModelId,
+      costTenant,
+      "llm.opencode-go",
+    ),
+    actualModelId,
+  };
+}
+
+function wrapOpenRouterFreePromoSafety(client: OpenAI, modelId: string): OpenAI {
+  if (!modelId.endsWith(":free")) return client;
+  const wrapped = Object.create(client);
+  const completions = Object.create(client.chat.completions);
+  const origCreate = client.chat.completions.create.bind(client.chat.completions);
+  completions.create = (async (...args: Parameters<typeof origCreate>) => {
+    const adaptedParams = adaptPromotionalFreeParams(modelId, args[0] as any);
+    try {
+      return await origCreate(adaptedParams, args[1]);
+    } catch (err: any) {
+      const status = err?.status ?? err?.statusCode;
+      if (status === 402 || status === 404 || status === 410) {
+        markFreePromoModelUnavailable(modelId, `runtime_http_${status}`);
+      }
+      throw err;
+    }
+  }) as typeof origCreate;
+  const chat = Object.create(client.chat);
+  chat.completions = completions;
+  wrapped.chat = chat;
+  return wrapped as OpenAI;
 }
 
 // ── Z.AI direct lane (Bob 2026-08-14) ───────────────────────────────────────
@@ -1669,6 +1780,14 @@ async function getPinnedProviderLane(
       if (!resolved) throw new Error(`[providers] pinned provider lane "openference" is unavailable for "${modelId}"`);
       return resolved;
     }
+    case "opencode-go": {
+      if (!providerLaneCanServeModel(lane, modelId)) {
+        throw new Error(`[providers] pinned provider lane "opencode-go" cannot serve model "${modelId}"`);
+      }
+      const resolved = tryOpenCodeGoLane(modelId, tenantId);
+      if (!resolved) throw new Error(`[providers] pinned provider lane "opencode-go" is unavailable for "${modelId}"`);
+      return resolved;
+    }
     case "profundo": {
       if (process.env.PROFUNDO_ENABLED === "0") {
         throw Object.assign(new Error('[providers] pinned provider lane "profundo" is unavailable: disabled'),
@@ -2256,6 +2375,11 @@ export async function getClientForModel(
     if (openference) return openference;
   }
 
+  {
+    const opencodeGo = tryOpenCodeGoLane(modelId, tenantId);
+    if (opencodeGo) return opencodeGo;
+  }
+
   // ── $0-cost substitution (Bob 2026-06-16) ────────────────────────────────────
   // At this point `model` is a registry model with a real per-token-billed provider
   // (anthropic/google/openai/openrouter/xai/perplexity) — the "replit" modelfarm
@@ -2272,7 +2396,8 @@ export async function getClientForModel(
   // every vote. The jury still runs, on the free modelfarm models pinned in
   // data/model-tiers.json. Only :flagship (once-weekly BWB recap, ≤3 Opus calls) stays
   // metered by default. Full metered restore: ALLOW_METERED_LLM=true (+ revert tiers).
-  const costExemptCall = !!options?.costExemptLane;
+  const isZeroCostOpenRouterFree = model.provider === "openrouter" && modelId.endsWith(":free");
+  const costExemptCall = !!options?.costExemptLane || isZeroCostOpenRouterFree;
   if (cheaperAutomaticAllowed(tenantId) && !options?.forbidMeteredFallback &&
       !costExemptCall && !options?.meteredOverride && !options?.explicitOwnerSelection) {
     const next = await getModelForTierAsync(model.tier, tenantId,
@@ -2280,8 +2405,8 @@ export async function getClientForModel(
     if (next === modelId) throw new Error("Automatic routing could not advance to an available transport");
     return getClientForModel(next, tenantId, options);
   }
-  if (options?.forbidMeteredFallback || options?.allowMeteredFallback === false ||
-      (!meteredLlmEnabled() && !costExemptCall && !options?.meteredOverride)) {
+  if ((options?.forbidMeteredFallback || options?.allowMeteredFallback === false ||
+      (!meteredLlmEnabled() && !costExemptCall && !options?.meteredOverride)) && !isZeroCostOpenRouterFree) {
     const freeId = "gpt-5.4";
     const mappedFree = mapReplitToOpenAI(freeId) || freeId;
     console.warn(
@@ -2381,7 +2506,9 @@ export async function getClientForModel(
     const envKeyValid = !expectedPrefix || envKey.startsWith(expectedPrefix);
     if (envKeyValid) {
       console.log(`[providers] ${model.provider}/${modelId} → env var ${envVarName} direct key`);
-      const c = getUserClient(model.provider, envKey);
+      const c = model.provider === "openrouter"
+        ? wrapOpenRouterFreePromoSafety(getUserClient(model.provider, envKey), actualModelId)
+        : getUserClient(model.provider, envKey);
       return { client: wrapClientWithCostTracking(c, actualModelId, costTenant, provLabel), actualModelId };
     }
   }
@@ -2553,6 +2680,7 @@ export async function getModelForTierAsync(
   const keys = await storage.getProviderKeys();
   const enabled = new Set(keys.filter((k) => k.enabled && k.apiKey).map((k) => k.provider));
   if (hasOpenferenceKey()) enabled.add("openference");
+  if (hasOpenCodeGoKey()) enabled.add("opencode-go");
 
   const subscriptionProviders = new Set<string>();
   if (tenantId) {
@@ -2564,10 +2692,18 @@ export async function getModelForTierAsync(
     }
   }
 
+  const dynamicFreePromos = getActiveFreePromoModels(tier).map((model) => ({
+    provider: "openrouter",
+    model,
+  }));
+
   const tierModels: Record<string, { provider: string; model: string }[]> = {
     // R81 — promoted by hard-bench (5 reasoning tasks): llama-4-maverick 25/25 @ 145 tok,
     // ling-2.6-flash 21/25 @ 173 tok, ling-2.6-1t:free 22/25 @ 171 tok. Order = quality-then-efficiency.
     fast: [
+      { provider: "opencode-go", model: "opencode-go/glm-5.3-flash" },
+      { provider: "opencode-go", model: "opencode-go/muse-ember-1.1-free" },
+      ...dynamicFreePromos,
       { provider: "replit", model: "gpt-5.4" },
       { provider: "openai", model: "gpt-6-luna" },
       { provider: "openrouter", model: "meta-llama/llama-4-maverick" },     // 25/25 hard, 145 tok — winner
@@ -2581,6 +2717,9 @@ export async function getModelForTierAsync(
       { provider: "openrouter", model: "google/gemma-4-31b-it" },
     ],
     balanced: [
+      { provider: "opencode-go", model: "opencode-go/glm-5.4" },
+      { provider: "opencode-go", model: "opencode-go/glm-5.3-flash" },
+      ...dynamicFreePromos,
       { provider: "replit", model: "gpt-5.4" },
       { provider: "replit", model: "gpt-5.4" },
       { provider: "openai", model: "gpt-6-luna" },
@@ -2605,6 +2744,10 @@ export async function getModelForTierAsync(
       { provider: "openference", model: "openference/kimi-k3" },
       { provider: "openference", model: "openference/glm-5.4" },
       { provider: "openference", model: "openference/qwen3.8-27b" },
+      { provider: "opencode-go", model: "opencode-go/glm-5.4" },
+      { provider: "opencode-go", model: "opencode-go/kimi-k3.1-pro" },
+      { provider: "opencode-go", model: "opencode-go/kimi-k3" },
+      ...dynamicFreePromos,
       { provider: "replit", model: "gpt-5.4" },
       { provider: "replit", model: "gpt-5.4" },
       { provider: "openai", model: "gpt-6-luna" },
@@ -2677,6 +2820,16 @@ export async function getModelForTierAsync(
       return c.model;
     }
     if (
+      c.provider === "opencode-go" &&
+      hasOpenCodeGoKey() &&
+      isProviderHealthy("opencode-go") &&
+      !!OPENCODE_GO_MODEL_MAP[c.model] &&
+      isOpenCodeGoQuotaAvailableSync()
+    ) {
+      logAutoRoute(tier, c.model, "OpenCode Go flat-rate subscription ($0 marginal)");
+      return c.model;
+    }
+    if (
       c.provider === "openrouter" &&
       c.model.endsWith(":free") &&
       (enabled.has("openrouter") || hasIntegrationFallback("openrouter")) &&
@@ -2698,6 +2851,11 @@ export async function getModelForTierAsync(
           !!OPENFERENCE_MODEL_MAP[c.model] &&
           isProviderHealthy(`openference:model:${OPENFERENCE_MODEL_MAP[c.model]}`)) {
         logAutoRoute(tier, c.model, "Openference Auto Agent flat-rate plan (free-tier-only mode)");
+        return c.model;
+      }
+      if (c.provider === "opencode-go" && hasOpenCodeGoKey() && isProviderHealthy("opencode-go") &&
+          !!OPENCODE_GO_MODEL_MAP[c.model] && isOpenCodeGoQuotaAvailableSync()) {
+        logAutoRoute(tier, c.model, "OpenCode Go flat-rate subscription (free-tier-only mode)");
         return c.model;
       }
       if (

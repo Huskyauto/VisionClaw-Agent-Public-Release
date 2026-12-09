@@ -111,6 +111,8 @@ const PRICING_PER_M_TOKENS: Array<[string, { in: number; out: number }]> = [
   // kimi-k2.6 also sits above the generic prefix.
   ["moonshotai/kimi-k2.6", { in: 0.95, out: 4 }],
   ["moonshotai/kimi", { in: 0.5, out: 1.5 }],
+  ["meta/muse-ember-1.1:free", { in: 0, out: 0 }],
+  ["opencode-go/", { in: 0, out: 0 }],
   ["meta/muse-spark-1.1", { in: 1.25, out: 4.25 }],
   ["meta/muse-spark-1.3", { in: 1.25, out: 4.25 }],
   ["meta-llama/llama-4", { in: 0.18, out: 0.6 }],

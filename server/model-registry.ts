@@ -80,6 +80,13 @@ export const MODEL_REGISTRY: ModelInfo[] = [
   { id: "openference/glm-5.4", label: "GLM 5.4 (Openference)", provider: "openference", tier: "reasoning", description: "GLM full-model upgrade via the existing flat-rate Openference lane; exact GLM-5.4 catalog identity verified December 3. Existing provider stop applies.", capabilities: ["code", "tools"], costClass: "free", trainingRegime: "unknown" },
   { id: "openference/glm-5.2", label: "GLM 5.2 (Openference)", provider: "openference", tier: "powerful", description: "GLM reasoning model via the flat-rate Openference Auto Agent lane", capabilities: ["code", "tools"], costClass: "free", trainingRegime: "distilled" },
   { id: "openference/ox-alpha", label: "Ox Alpha (Openference)", provider: "openference", tier: "powerful", description: "Long-context reasoning model via the flat-rate Openference Auto Agent lane", capabilities: ["code", "tools"], costClass: "free", trainingRegime: "unknown" },
+  // ── OpenCode Go flat-rate subscription lane (active Go subscription, $0 marginal) ──
+  { id: "opencode-go/glm-5.4", label: "GLM 5.4 (OpenCode Go)", provider: "opencode-go", tier: "powerful", description: "GLM 5.4 via OpenCode Go flat-rate subscription ($0 marginal, 0-day data retention); subject to rolling 5h/weekly/monthly Go quota windows", capabilities: ["code", "tools"], costClass: "free", trainingRegime: "unknown" },
+  { id: "opencode-go/kimi-k3.1-pro", label: "Kimi K3.1 Pro (OpenCode Go)", provider: "opencode-go", tier: "powerful", description: "Kimi K3.1 Pro via OpenCode Go flat-rate subscription ($0 marginal, 0-day data retention); subject to Go quota windows", capabilities: ["vision", "code", "tools"], costClass: "free", trainingRegime: "rlvr" },
+  { id: "opencode-go/kimi-k3", label: "Kimi K3 (OpenCode Go)", provider: "opencode-go", tier: "powerful", description: "Kimi K3 via OpenCode Go flat-rate subscription ($0 marginal, 0-day data retention); subject to Go quota windows", capabilities: ["vision", "code", "tools"], costClass: "free", trainingRegime: "rlvr" },
+  { id: "opencode-go/glm-5.3-flash", label: "GLM 5.3 Flash (OpenCode Go)", provider: "opencode-go", tier: "fast", description: "GLM 5.3 Flash via OpenCode Go flat-rate subscription ($0 marginal, 0-day data retention); fast agent/tool workhorse", capabilities: ["vision", "code", "tools"], costClass: "free", trainingRegime: "distilled" },
+  { id: "opencode-go/mimo-v2.6-pro", label: "MiMo V2.6 Pro (OpenCode Go)", provider: "opencode-go", tier: "reasoning", description: "MiMo V2.6 Pro via OpenCode Go flat-rate subscription ($0 marginal, 0-day data retention); subject to Go quota windows", capabilities: ["code", "tools"], costClass: "free", trainingRegime: "unknown" },
+  { id: "opencode-go/muse-ember-1.1-free", label: "Muse Ember 1.1 Free (OpenCode Go)", provider: "opencode-go", tier: "fast", description: "Meta Muse Ember 1.1 promotional free execution model via OpenCode Go ($0 marginal, 1M ctx, minimal reasoning adapted); 30-day retention, avoid sensitive tenant data", capabilities: ["vision", "audio", "video", "code", "tools"], costClass: "free", trainingRegime: "unknown" },
   { id: "gpt-5.6-sol", label: "GPT-5.6 Sol", provider: "replit", tier: "powerful", description: "Latest OpenAI flagship (strongest 5.6 variant) — Profundo flat-rate route preferred; alternate metered routes require existing cost-policy authorization", capabilities: ["vision", "audio", "code", "tools"], costClass: "free", trainingRegime: "rlvr" },
   { id: "gpt-5.5", label: "GPT-5.5", provider: "replit", tier: "powerful", description: "Previous OpenAI flagship — retired from the flat-rate catalog; use only through a confirmed alternate provider", capabilities: ["vision", "audio", "code", "tools"], costClass: "paid", trainingRegime: "rlvr" },
   // ── Profundo flat-lane high-end expansion (verified live /v1/models 2026-08-14) ──
@@ -206,6 +213,7 @@ export const MODEL_REGISTRY: ModelInfo[] = [
     capabilities: ["vision", "code", "tools"] as ("vision" | "code" | "tools")[], costClass: "paid" as const,
   })),
   // Standard (non-contributor) 1.3 verified in OpenRouter's catalog 2026-10-07.
+  { id: "meta/muse-ember-1.1:free", label: "Muse Ember 1.1 (Promotional Free)", provider: "openrouter", tier: "fast", description: "Meta Muse Ember 1.1 promotional free execution model via OpenRouter ($0/$0, 1M ctx, tools + structured outputs + multimodal, minimal reasoning adapted). Auto-rotates out when promo expires; 30-day retention — non-sensitive workloads only.", capabilities: ["vision", "audio", "video", "code", "tools"], costClass: "free", trainingRegime: "unknown" },
   { id: "meta/muse-spark-1.3", label: "Muse Spark 1.3", provider: "openrouter", tier: "powerful", description: "Meta Muse Spark 1.3 — 1M ctx, $1.25/M in $4.25/M out. Metered model option; NOT in the standing jury or $0 tier routing", capabilities: ["code", "tools"], costClass: "paid", trainingRegime: "unknown" },
   // Retain 1.1 for saved conversations; new selections can use 1.3 above.
   { id: "meta/muse-spark-1.1", label: "Muse Spark 1.1", provider: "openrouter", tier: "powerful", description: "Meta Muse Spark 1.1 (Jul 2026) — 1M ctx, $1.25/M in $4.25/M out. Mid-priced metered flagship-class model; standing registry option, NOT in the standing jury or $0 tier routing", capabilities: ["code", "tools"], costClass: "paid", trainingRegime: "rlvr" },
@@ -383,8 +391,15 @@ export const MODEL_MAX_OUTPUT: Record<string, number> = {
   "moonshotai/kimi-k3.1-pro": 32768,
   "mistralai/mistral-large-4-0": 32768,
   "meta-llama/llama-4-maverick": 16384,
+  "meta/muse-ember-1.1:free": 32768,
   "meta/muse-spark-1.1": 32768,
   "meta/muse-spark-1.3": 32768,
+  "opencode-go/glm-5.4": 32768,
+  "opencode-go/kimi-k3.1-pro": 32768,
+  "opencode-go/kimi-k3": 32768,
+  "opencode-go/glm-5.3-flash": 32768,
+  "opencode-go/mimo-v2.6-pro": 32768,
+  "opencode-go/muse-ember-1.1-free": 32768,
   "gpt-6-luna": 128000,
   "gpt-6-sol": 128000,
   "gpt-6-astra": 128000,
