@@ -8,6 +8,7 @@ import {
   rmSync,
 } from "node:fs";
 import path from "node:path";
+import { parse as parseToml } from "smol-toml";
 import { sanitizeSpawnEnv } from "../../server/safety/spawn-env-guard";
 import {
   candidateSnapshotIdentity, readCandidate as readCandidateFromDisk,
@@ -36,6 +37,23 @@ const READINESS_TIMEOUT_MS = 30_000;
 const READINESS_LOG_LIMIT = 1024 * 1024;
 const SHA = /^[a-f0-9]{40}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
+/** Validate private native-publisher settings locally; never upload .replit. */
+export function assertNativePublishingConfig(text: string): void {
+  let parsed: unknown;
+  try { parsed = parseToml(text).deployment; }
+  catch {
+    // TOML diagnostics can quote private environment values from .replit.
+    throw Error("Native publishing configuration is not valid TOML");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+    throw Error("Missing native publishing deployment table");
+  const deployment = parsed as Record<string, unknown>;
+  if (deployment.deploymentTarget !== "vm" ||
+    JSON.stringify(deployment.run) !== JSON.stringify(["npm", "run", "start"]) ||
+    JSON.stringify(deployment.build) !== JSON.stringify([
+      "env", "VISIONCLAW_PUBLISH_SNAPSHOT=1", "NODE_ENV=production", "npm", "run", "build:publish",
+    ])) throw Error("Native publisher must use the protected recap publishing command");
+}
 const READINESS_ENV_KEYS = [
   "PATH", "HOME", "LANG", "LC_ALL", "TZ", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR",
 ] as const;

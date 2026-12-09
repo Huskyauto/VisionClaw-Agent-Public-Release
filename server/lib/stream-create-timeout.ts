@@ -42,7 +42,8 @@ export class StreamCreateTimeoutError extends Error {
 export function paidStreamRecoveryPolicy(modelId: string, defaultTimeoutMs: number) {
   if (isGpt62Model(modelId)) return { creationTimeoutMs: GPT_62_TIMEOUT_MS + 5_000, allowRecovery: false };
   if (modelId === "gemini-4-carbon") return { creationTimeoutMs: 185_000, allowRecovery: false };
-  const paid = modelId === "claude-fable-5-2" || modelId.startsWith("cheaperinference/") || modelId.startsWith("mammouth/") ||
+  const paid = ["minimax/minimax-m4", "glm-5.4", "z-ai/glm-5.4", "glm-5.3", "z-ai/glm-5.3"].includes(modelId) ||
+    modelId === "claude-fable-5-2" || modelId.startsWith("cheaperinference/") || modelId.startsWith("mammouth/") ||
     modelId.startsWith("meta-direct/") || /^muse-(spark-1\.3(?:-contributor)?|wonder-1\.0)$/.test(modelId);
   return { creationTimeoutMs: paid ? 65_000 : defaultTimeoutMs, allowRecovery: !paid };
 }

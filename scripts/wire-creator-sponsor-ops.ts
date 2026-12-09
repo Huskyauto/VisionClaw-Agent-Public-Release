@@ -193,7 +193,7 @@ async function upsertHeartbeatTask(t: typeof CRON_TASKS[number], personaId: numb
   }
   const ins: any = await db.execute(sql`
     INSERT INTO heartbeat_tasks (name, description, type, cron_expression, enabled, prompt_content, model, persona_id, created_by, tenant_id, next_run_at)
-    VALUES (${t.name}, ${t.description}, ${t.type}, ${t.cron}, true, ${t.prompt}, 'claude-sonnet-4-5', ${personaId}, 'wire-creator-sponsor-ops', ${TENANT_ID}, ${nextCronRun(t.cron)})
+    VALUES (${t.name}, ${t.description}, ${t.type}, ${t.cron}, true, ${t.prompt}, 'claude-sonnet-5', ${personaId}, 'wire-creator-sponsor-ops', ${TENANT_ID}, ${nextCronRun(t.cron)})
     RETURNING id
   `);
   return { id: ((ins.rows || ins)[0] as any).id, created: true };

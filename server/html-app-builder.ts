@@ -305,7 +305,7 @@ HARD REQUIREMENTS — fail any of these and the deliverable is rejected:
       llmRes = await runLlmTextTask({
         tenantId: input.tenantId,
         prompt,
-        model: input.model || "claude-sonnet-4-5",
+        model: input.model || "claude-sonnet-5",
         timeoutMs: input.timeoutMs || 180000,
         maxTokens: 16000,
         temperature: 0.4,

@@ -1,8 +1,10 @@
 import type { CompactionArchiveRef } from "./compaction";
+import { upgradeGlmModel } from "../shared/glm-model-upgrade";
 
 const CHARS_PER_TOKEN_ESTIMATE = 3.5;
 
 const MODEL_CONTEXT_WINDOWS: Record<string, number> = {
+  "minimax/minimax-m4": 1_000_000,
   "gpt-5.4": 1_000_000,
   "gpt-6.2-sol": 1_050_000,
   "gpt-6.2-astra": 1_050_000,
@@ -53,6 +55,8 @@ const MODEL_CONTEXT_WINDOWS: Record<string, number> = {
   "deepseek/deepseek-v3.2": 128_000,
   "deepseek/deepseek-r1": 64_000,
   "z-ai/glm-5.2": 1_000_000,
+  "z-ai/glm-5.4": 1_000_000,
+  "openference/glm-5.4": 1_000_000,
   "z-ai/glm-5.3-flash": 1_310_720,
   "tencent/hy4-preview": 1_048_576,
   "stealth/union-alpha": 262_144,
@@ -117,7 +121,7 @@ function estimateMessagesTokens(messages: Array<{ role: string; content: any }>)
 }
 
 export function getContextWindow(modelId: string): number {
-  return MODEL_CONTEXT_WINDOWS[modelId] || DEFAULT_CONTEXT_WINDOW;
+  return MODEL_CONTEXT_WINDOWS[upgradeGlmModel(modelId)] || DEFAULT_CONTEXT_WINDOW;
 }
 
 export function evaluateContextGuard(

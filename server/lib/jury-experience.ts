@@ -41,7 +41,7 @@ const CANDIDATE_PREVIEW_CHARS = 2000;
 
 // Cheap "evolver" models (memory: cheap on the evolver, strong on the solver —
 // arXiv:2605.30621). Tried in order; first success wins.
-const EXTRACTOR_MODELS = ["gpt-5", "claude-sonnet-4-5", "google/gemini-3.7-flash"];
+const EXTRACTOR_MODELS = ["gpt-5.4", "claude-sonnet-5", "google/gemini-3.7-flash"];
 
 const EXTRACTOR_SYSTEM_PROMPT = `You are a meta-reasoning analyst inside a self-improving AI system. Several expert models independently answered the SAME question and DISAGREED. Compare their reasoning and distill ONE compact, TRANSFERABLE lesson (a "semantic advantage") that would help solve FUTURE similar problems — a natural-language form of reinforcement, not a fix to this single answer.
 

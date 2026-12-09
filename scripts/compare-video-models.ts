@@ -1,27 +1,19 @@
 /**
  * Head-to-head video-model comparison harness.
  *
- * Runs the SAME prompt through N candidate Google video models, saves each
+ * Runs the SAME prompt through N explicitly selected Google video models, saves each
  * output to data/video-model-comparison/<run-id>/<model>.mp4, and prints a
  * comparison table with latency, file size, resolution, and duration so Bob
  * can pick the winner by watching.
  *
- * Default candidates (Google video-gen model family as of May 2026 — edit the
- * MODELS const or pass --models to override):
- *   - veo-3.1-generate-preview        (Veo 3.1 top-tier, our current default)
- *   - veo-3.1-fast-generate-preview   (Veo 3.1 fast, lower-cost / faster)
- *   - veo-3.0-generate-001            (Veo 3.0 GA, previous-gen baseline)
- *
- * Note: "gemini-omni-flash" was a placeholder. The showdown confirmed Google
- * never shipped that literal id (52 models surveyed). "Omni Flash" in Bob's
- * vocabulary === Veo 3.1 top-tier. Pass it via --models if you want to
- * re-verify the 404; it's no longer in DEFAULT_MODELS.
+ * No default candidate is selected: Google's current video contract is on
+ * Interactions, while this legacy harness uses generateVideos and is blocked.
  *
  * Usage:
  *   GEMINI_OMNI_FLASH_ENABLED=true \
  *     npx tsx scripts/compare-video-models.ts \
  *     --prompt "a slow dolly across a sunlit coffee cup, cinematic, shallow depth of field" \
- *     [--models veo-3.1-generate-preview,veo-3.1-fast-generate-preview,veo-3.0-generate-001] \
+ *     --models <verified-model-id,...> \
  *     [--duration 6] \
  *     [--aspect 16:9]
  *
@@ -43,12 +35,7 @@ import * as path from "node:path";
 import { spawnSync } from "node:child_process";
 import { generateOmniFlashClip, OmniFlashError, isOmniFlashEnabled, getOmniFlashConfig } from "../server/video/gemini-omni-flash";
 import { getFfprobePath } from "../server/lib/ffmpeg-paths";
-
-const DEFAULT_MODELS = [
-  "veo-3.1-generate-preview",
-  "veo-3.1-fast-generate-preview",
-  "veo-3.0-generate-001",
-];
+import { assertModelNotRetiring } from "../shared/model-retirement-policy";
 
 type ArgMap = Record<string, string>;
 function parseArgs(argv: string[]): ArgMap {
@@ -137,7 +124,15 @@ function fmtMs(n?: number) { return n == null ? "—" : `${(n / 1000).toFixed(1)
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const prompt = args.prompt || "a slow dolly shot of a sunlit coffee cup on a wooden table, cinematic, shallow depth of field, 24fps";
-  const models = (args.models || DEFAULT_MODELS.join(",")).split(",").map(s => s.trim()).filter(Boolean);
+  const models = (args.models || "").split(",").map(s => s.trim()).filter(Boolean);
+  if (models.length === 0) {
+    console.error("[compare] No verified current Google video model is configured. Pass --models only after an Interactions-compatible adapter is available.");
+    process.exit(1);
+  }
+  // Refuse retired CLI selections before creating output artifacts or invoking
+  // any provider. Current Google video contracts use Interactions, not SDK
+  // generateVideos; this harness cannot safely substitute that API.
+  for (const model of models) assertModelNotRetiring(model);
   const durationSec = Math.max(1, Math.min(10, parseInt(args.duration || "6", 10)));
   const aspect = (args.aspect || "16:9") as "16:9" | "9:16" | "1:1";
 

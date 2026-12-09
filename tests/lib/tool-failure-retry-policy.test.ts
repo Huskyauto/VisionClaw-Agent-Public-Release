@@ -4,6 +4,16 @@ import { readFileSync } from "node:fs";
 import { getToolFailureRetryPolicy, recordToolFailureOutcome, copyToolFailureOutcome } from "../../server/lib/tool-failure-retry-policy";
 import { buildRetryTimeoutError, buildCommitConfirmedError } from "../../server/lib/action-ledger-retry";
 
+test("uncertain Drive filings and orchestration children suppress automatic duplicate recovery", () => {
+  for (const name of ["google_drive", "orchestrate"]) {
+    const policy = getToolFailureRetryPolicy(name, { error: "verification unavailable", requiresReconciliation: true });
+    assert.equal(policy.suppressAdaptiveRetry, true);
+    assert.match(policy.selfHealHint, /DO NOT retry/);
+    assert.match(policy.selfHealHint, /original child\/file receipt/);
+  }
+  assert.equal(getToolFailureRetryPolicy("google_drive", { error: "bad read parameter" }).suppressAdaptiveRetry, false);
+});
+
 test("second_opinion timeout is disclosed but never automatically retried", () => {
   const policy = getToolFailureRetryPolicy("second_opinion", {
     ok: false,

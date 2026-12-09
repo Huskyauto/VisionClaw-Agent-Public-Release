@@ -27,6 +27,7 @@ import {
   prepareChaptersForRecovery,
   type RenderManifest,
 } from "./video-job-recovery";
+import { hasLiveBwbJob, signalLiveBwbJobCancel } from "./lib/bwb-cancel";
 
 // R111 architect fix — process-unique instance marker. Generated once at module
 // load. Every DB mirror write stamps this; boot recovery + periodic sweeper
@@ -457,8 +458,9 @@ export function armPeriodicRecoverySweeper(): void {
 }
 
 // R111 — Caller (POST /api/video-jobs/:id/cancel) sets the flag; the runner
-// observes it at the next chapter boundary. Returns true if the flag was set
-// (which means the job is owned by this tenant AND was in an active state).
+// observes it at the next chapter boundary, and live BWB weekly children are
+// signalled cooperatively via job-bound cancel file + identity-verified SIGTERM.
+// Returns true if the flag was set (owned by this tenant AND in an active state).
 export async function requestCancel(jobId: string, tenantId: number): Promise<boolean> {
   if (!isValidJobId(jobId)) return false;
   // R111 architect fix — include 'ready_to_concat' so the cancelable status
@@ -469,7 +471,21 @@ export async function requestCancel(jobId: string, tenantId: number): Promise<bo
     eq(videoJobs.tenantId, tenantId),
     inArray(videoJobs.status, ["queued", "rendering", "ready_to_concat", "concating"]),
   )).returning({ jobId: videoJobs.jobId });
-  return result.length > 0;
+  if (result.length > 0) {
+    signalLiveBwbJobCancel(jobId, tenantId, "Cancelled by user");
+    return true;
+  }
+  return false;
+}
+
+export function hasLiveManagedVideoJob(jobId: string, tenantId: number): boolean {
+  if (!isValidJobId(jobId)) return false;
+  return hasLiveBwbJob(jobId, tenantId);
+}
+
+export function signalManagedVideoJobCancel(jobId: string, tenantId: number, reason?: string) {
+  if (!isValidJobId(jobId)) return { signalled: false, fileWritten: false, hadLiveChild: false, reason: "invalid_job_id" };
+  return signalLiveBwbJobCancel(jobId, tenantId, reason);
 }
 
 export function readJobState(jobId: string): VideoJobState | null {

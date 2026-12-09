@@ -341,7 +341,7 @@ Citation rules:
 - If the retrieved sources do not support a claim, label that statement as unverified.`;
 
   try {
-    const model = depth === "thorough" ? "gpt-5" : "gemini-2.5-flash";
+    const model = depth === "thorough" ? "gpt-5.4" : "gemini-2.5-flash";
     const resp = await replitOpenai.chat.completions.create({
       model,
       messages: [
@@ -349,9 +349,8 @@ Citation rules:
         { role: "user", content: synthesisPrompt },
       ],
       max_completion_tokens: 16384,
-      // gpt-5 rejects non-default temperature (only 1 supported) and replitOpenai
-      // is not param-adapted — set it only on the non-gpt-5 lane.
-      ...(model === "gpt-5" ? {} : { temperature: 0.2 }),
+      // This routed GPT model rejects non-default temperature; set it only on the Gemini lane.
+      ...(model === "gpt-5.4" ? {} : { temperature: 0.2 }),
     });
 
     const text = resp.choices?.[0]?.message?.content?.trim() || "";

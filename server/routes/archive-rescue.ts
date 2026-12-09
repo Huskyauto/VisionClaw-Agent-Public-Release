@@ -1,4 +1,6 @@
 import type { Express, Request, Response } from "express";
+import { createBudgetedAnthropic } from "../lib/budgeted-anthropic";
+import { currentTenantId, withTenantContext } from "../lib/tenant-context";
 import { db } from "../db";
 import { sql } from "drizzle-orm";
 import crypto from "crypto";
@@ -69,6 +71,17 @@ const checkoutBody = z.object({
 });
 
 async function runOcrInBackground(orderId: number, imagePaths: string[]): Promise<void> {
+  if (currentTenantId() !== null && currentTenantId() !== PLATFORM_OWNER_TENANT_ID) {
+    throw new Error("Archive OCR trusted tenant mismatch");
+  }
+  const found: any = await db.execute(sql`SELECT id FROM archive_rescue_orders
+    WHERE id=${orderId} AND tenant_id=${PLATFORM_OWNER_TENANT_ID} AND status='demo_requested' LIMIT 1`);
+  if (!(found.rows ?? found)[0]) throw new Error("Archive OCR order is not eligible");
+  return withTenantContext({ tenantId: PLATFORM_OWNER_TENANT_ID, source: "background-job" },
+    () => runOwnerOcr(orderId, imagePaths));
+}
+
+async function runOwnerOcr(orderId: number, imagePaths: string[]): Promise<void> {
   try {
     const { default: Anthropic } = await import("@anthropic-ai/sdk");
     if (!process.env.ANTHROPIC_API_KEY) {
@@ -78,17 +91,19 @@ async function runOcrInBackground(orderId: number, imagePaths: string[]): Promis
     }
     const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
     const sections: string[] = [];
+    let complete = true;
     for (let i = 0; i < imagePaths.length; i++) {
       const p = imagePaths[i];
       try {
         const buf = await fs.readFile(p);
         if (buf.length > 5 * 1024 * 1024) {
+          complete = false;
           sections.push(`--- Page ${i + 1} (${path.basename(p)}) ---\n[SKIPPED: file too large for OCR; resize upstream]`);
           continue;
         }
         const ext = p.toLowerCase().endsWith(".png") ? "image/png" : "image/jpeg";
-        const resp = await client.messages.create({
-          model: "claude-sonnet-4-5",
+        const resp = await createBudgetedAnthropic(client, {
+          model: "claude-sonnet-5",
           max_tokens: 4000,
           messages: [{
             role: "user",
@@ -101,10 +116,16 @@ async function runOcrInBackground(orderId: number, imagePaths: string[]): Promis
         const text = (resp.content as any[]).filter(c => c.type === "text").map(c => c.text).join("");
         sections.push(`--- Page ${i + 1} (${path.basename(p)}) ---\n${text}`);
       } catch (e: any) {
+        complete = false;
         sections.push(`--- Page ${i + 1} (${path.basename(p)}) ---\n[OCR ERROR: ${e?.message || "unknown"}]`);
       }
     }
     const summary = sections.join("\n\n");
+    if (!complete || !sections.length) {
+      await db.execute(sql`UPDATE archive_rescue_orders SET demo_ocr_summary=${summary},
+        status='ocr_failed',updated_at=NOW() WHERE id=${orderId} AND tenant_id=${PLATFORM_OWNER_TENANT_ID}`);
+      return; // Retain partial pages; never report incomplete OCR as delivered.
+    }
     await db.execute(sql`UPDATE archive_rescue_orders SET demo_ocr_summary = ${summary}, status = 'demo_delivered', updated_at = NOW() WHERE id = ${orderId} AND tenant_id = ${PLATFORM_OWNER_TENANT_ID}`);
     const to = ownerEmail();
     if (to) {
@@ -147,7 +168,7 @@ const OCR_DAILY_CAP = Number.isFinite(OCR_DAILY_CAP_RAW) && OCR_DAILY_CAP_RAW > 
 // burn the quota and lock out legitimate demos for the rest of the 24h window.
 // Cap reflects *delivered value*, not *system load*.
 async function dailyOcrUsedToday(): Promise<number> {
-  const r: any = await db.execute(sql`SELECT COUNT(*)::int AS n FROM archive_rescue_orders WHERE tenant_id = ${PLATFORM_OWNER_TENANT_ID} AND status IN ('demo_requested','demo_delivered') AND created_at >= NOW() - INTERVAL '24 hours'`);
+  const r: any = await db.execute(sql`SELECT COUNT(*)::int AS n FROM archive_rescue_orders WHERE tenant_id = ${PLATFORM_OWNER_TENANT_ID} AND status IN ('demo_requested','demo_delivered','ocr_failed') AND created_at >= NOW() - INTERVAL '24 hours'`);
   const rows = (r.rows || r) as any[];
   return Number(rows[0]?.n || 0);
 }
@@ -262,7 +283,7 @@ export function registerArchiveRescueRoutes(app: Express, helpers: Helpers) {
         // exclude 'ocr_failed' to match dailyOcrUsedToday() — cap reflects
         // delivered value, not system load. Including ocr_failed would let an
         // Anthropic outage burn the quota and lock out legitimate demos.
-        const capRes: any = await tx.execute(sql`SELECT COUNT(*)::int AS n FROM archive_rescue_orders WHERE tenant_id = ${PLATFORM_OWNER_TENANT_ID} AND status IN ('demo_requested','demo_delivered') AND created_at >= NOW() - INTERVAL '24 hours'`);
+        const capRes: any = await tx.execute(sql`SELECT COUNT(*)::int AS n FROM archive_rescue_orders WHERE tenant_id = ${PLATFORM_OWNER_TENANT_ID} AND status IN ('demo_requested','demo_delivered','ocr_failed') AND created_at >= NOW() - INTERVAL '24 hours'`);
         const usedToday = Number(((capRes.rows || capRes) as any[])[0]?.n || 0);
         if (usedToday >= OCR_DAILY_CAP) {
           return { kind: "cap_hit" as const, usedToday };

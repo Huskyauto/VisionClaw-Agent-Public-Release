@@ -148,8 +148,8 @@ function buildCacheKey(req: ReviewRequest): string {
 
 async function getReviewerClient(): Promise<{ client: any; modelId: string }> {
   const preferredModels = [
-    "gpt-5",
-    "claude-sonnet-4-5",
+    "gpt-5.4",
+    "claude-sonnet-5",
     "gpt-5.6-sol",
   ];
 

@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { ADMIN_TENANT_ID } from "../tenant-constants";
 import { ROOT, LIMITS, VERSION } from "./core";
 import { emptyCursor, type Cursor } from "./intake";
+import type { SynthesisAttempt } from "./recovery";
 
 export function assertOwner(tenant: unknown): asserts tenant is number {
   if (tenant !== ADMIN_TENANT_ID) throw new Error("Daily insights requires the platform owner");
@@ -16,7 +17,8 @@ export interface State {
   cursor: Cursor; inventory: Record<string, Receipt>; errors: string[];
   uncertainInputs?: Array<{ id: string; digest: string }>;
   firstLiveScheduled?: { at: string; reviewId: number; outputId: string };
-  active?: { token: string; until: number; day: string; calls: number; reviewId?: number; inputs?: Array<{ id: string; digest: string }> };
+  recovery?: { day: string; rounds: number; nextAt: number; attempts: SynthesisAttempt[] };
+  active?: { token: string; until: number; day: string; calls: number; reviewId?: number; inputs?: Array<{ id: string; digest: string }>; rejected?: boolean };
   last?: { status: string; at: string; reviewId?: number; outputId?: string; liveScheduled: boolean; detail?: string };
 }
 export const initialState = (): State => ({
@@ -28,21 +30,55 @@ export interface SavedReview {
   evidence: unknown[]; candidates: any[]; status: string; missing: string[];
   liveScheduled: boolean; smoke: boolean; handoffs?: Record<string, unknown>;
   deliveryVerified?: boolean;
+  synthesisExecution?: SynthesisAttempt[];
 }
 export function assertFence(s: State, token: string, now = Date.now()) {
   if (s.paused || s.active?.token !== token || s.active.until <= now) throw new Error("Daily insights paused or lease lost");
 }
 export function admit(s: State, day: string, now = Date.now()): string | null {
   if (s.paused || (s.active && s.active.until > now)) return null;
-  if (s.lastDay === day && !s.active?.reviewId) return null;
-  if (s.active?.calls && !s.active.reviewId) {
+  const retry = s.active?.rejected === true && s.recovery?.day === day &&
+    Number.isInteger(s.recovery.rounds) && s.recovery.rounds > 0 &&
+    s.recovery.rounds < 3 && Number.isFinite(s.recovery.nextAt) && s.recovery.nextAt <= now;
+  if (s.lastDay === day && !s.active?.reviewId && !retry) return null;
+  if (s.active?.calls && !s.active.reviewId && !s.active.rejected) {
     s.uncertainInputs = [...(s.uncertainInputs ?? []), ...(s.active.inputs ?? [])]
       .filter((v, i, a) => a.findIndex(p => p.digest === v.digest) === i);
   }
   s.active = { token: randomUUID(), until: now + LIMITS.minutes * 60_000,
-    day, calls: s.active?.reviewId ? s.active.calls : 0, reviewId: s.active?.reviewId };
+    day, calls: s.active?.reviewId ? s.active.calls : 0, reviewId: s.active?.reviewId,
+    ...(retry ? { rejected: true } : {}) };
   s.lastDay = day;
   return s.active.token;
+}
+
+export function reserveSynthesis(s: State, token: string, inputs: Array<{ id: string; digest: string }>, now = Date.now()) {
+  assertFence(s, token, now);
+  if (s.active!.calls !== 0) throw new Error("Synthesis admission already consumed");
+  // Clear safe rejection authority atomically BEFORE any new provider request.
+  s.active!.rejected = false;
+  s.active!.calls = 1;
+  s.active!.inputs = inputs;
+}
+
+/** Called only after all fixed lanes prove pre-dispatch unavailability or 429 rejection. */
+export function deferRejectedSynthesis(s: State, token: string, attempts: SynthesisAttempt[],
+  retryAfterMs = 0, now = Date.now()) {
+  assertFence(s, token, now);
+  if (s.active!.calls !== 1 || s.active!.reviewId || attempts.length !== 2 ||
+      attempts[0].lane !== "replit" || attempts[1].lane !== "profundo" ||
+      attempts.some(a => !["rejected_429", "unavailable_before_dispatch"].includes(a.outcome)) ||
+      !Number.isFinite(retryAfterMs) || retryAfterMs < 0) throw new Error("Invalid synthesis rejection evidence");
+  const day = s.active!.day;
+  const rounds = (s.recovery?.day === day ? s.recovery.rounds : 0) + 1;
+  if (!Number.isInteger(rounds) || rounds > 3) throw new Error("Synthesis rejection recovery exhausted");
+  s.recovery = { day, rounds, nextAt: now + Math.max(15 * 60_000, retryAfterMs), attempts };
+  s.active!.rejected = true;
+  s.active!.until = 0;
+  s.last = { status: rounds < 3 ? "waiting_provider_retry" : "providers_exhausted",
+    at: new Date(now).toISOString(), liveScheduled: false,
+    detail: `All fixed non-metered routes rejected/unavailable; round ${rounds}/3; ` +
+      (rounds < 3 ? `retry not before ${new Date(s.recovery.nextAt).toISOString()}` : "daily bound reached; owner attention required") };
 }
 export interface ReviewStore {
   read(): Promise<State>;
@@ -50,6 +86,7 @@ export interface ReviewStore {
   save(token: string, patch: Partial<Pick<State, "cursor" | "errors" | "inventory">>): Promise<void>;
   check(token: string): Promise<void>;
   reserveModel(token: string, inputs: Array<{ id: string; digest: string }>): Promise<void>;
+  deferRejected(token: string, attempts: SynthesisAttempt[], retryAfterMs: number): Promise<void>;
   prepare(token: string, review: SavedReview): Promise<number>;
   attachDelivery(token: string, reviewId: number, patch: { folderId?: string; outputId?: string }): Promise<void>;
   effect<T>(token: string | null, work: () => Promise<T>): Promise<T>;
@@ -101,10 +138,10 @@ export function createStore(tenant: number, smoke = false): ReviewStore & {
     save: (token, patch) => transaction(async s => { fence(s, token); Object.assign(s, patch); }),
     check: token => transaction(async s => { fence(s, token); }),
     reserveModel: (token, inputs) => transaction(async s => {
-      fence(s, token);
-      if (s.active!.calls !== 0) throw new Error("Synthesis admission already consumed");
-      s.active!.calls = 1; // Never refunded after an uncertain provider outcome.
-      s.active!.inputs = inputs;
+      reserveSynthesis(s, token, inputs);
+    }),
+    deferRejected: (token, attempts, retryAfterMs) => transaction(async s => {
+      deferRejectedSynthesis(s, token, attempts, retryAfterMs);
     }),
     prepare: (token, review) => transaction(async (s, execute) => {
       fence(s, token);

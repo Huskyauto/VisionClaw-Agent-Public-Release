@@ -6,17 +6,10 @@
  * `produce_video`, `plan_video_production`, `create_slideshow_video`,
  * `mpeg_produce`, `mpeg_produce_parallel`, `mpeg_concat`, `mpeg_add_audio`.
  *
- * ALL 8 definitions move verbatim (byte-clean inventory diff). Only 6 handlers
- * migrate (see handlers.ts): the mpeg_* quartet + produce_video +
- * plan_video_production. `generate_audio` and `create_slideshow_video` STAY
- * LEGACY because their switch arms use tools.ts module-scope helpers
- * (`db`/`sql`, `logSilentCatch`, the `_ffprobePath` alias) — moving those
- * helpers is out of scope for a mechanical slice (S5 write_file precedent: def
- * moves, handler stays legacy until its module-scope deps are addressed).
- *
- * Definitions are VERBATIM copies of the objects previously inline in
- * `server/tools.ts` TOOL_DEFINITIONS (no renames, no description edits, no
- * schema changes).
+ * The six handlers listed in handlers.ts are domain-migrated;
+ * `generate_audio` and `create_slideshow_video` remain in the legacy switch.
+ * Provider choices and media descriptions below reflect current supported
+ * routes, including fail-closed retired-model behavior.
  *
  * Contract: data/feature-contracts/tools-layer-split/spec.md
  */
@@ -27,16 +20,16 @@ export const generateAudioDefinition: ToolDefinition = {
   type: "function",
   function: {
     name: "generate_audio",
-    description: "Generate audio narration from text using text-to-speech. Default provider (R110.3+): Fish Audio s2-pro (primary, ~$0.001/scene, ~10 req/s capacity). Auto-cascades Fish → OpenAI → Edge on rate-limit/quota error. Saves the audio file and uploads to Google Drive. Use this to create voiceover narration for videos, podcasts, or audio content.",
+    description: "Generate audio narration from text using text-to-speech. Default provider: Fish Audio s2-pro. Automatic fallback uses only the existing authorized Fish/Edge lanes; retired OpenAI TTS is not selected. Saves the audio file and uploads to Google Drive.",
     parameters: {
       type: "object",
       properties: {
         text: { type: "string", description: "The text to convert to speech. Can be a full script or narration." },
-        voice: { type: "string", description: "Voice to use. For OpenAI: alloy, echo, fable, onyx, nova, shimmer. For ElevenLabs: any voice ID. Default: onyx." },
-        provider: { type: "string", enum: ["fish", "openai", "elevenlabs", "edge"], description: "TTS provider. Default (R110.3): fish (Fish Audio s2-pro, BYO FISH_AUDIO_API_KEY w/ API-credit wallet — Bob's primary, no OpenAI 429s). 'openai' = gpt-4o-mini-tts brand voice 'onyx' (rate-limited under burst). 'elevenlabs' = premium ElevenLabs. 'edge' = Microsoft Edge anonymous read-aloud (free, no key, no rate limits — last-resort fallback). Tool auto-cascades on any rate-limit / quota / 5xx so videos no longer fail for 'RATE LIMITED' alone." },
+        voice: { type: "string", description: "Voice to use: Fish reference/alias, ElevenLabs voice ID, or Edge voice name. Default: onyx." },
+        provider: { type: "string", enum: ["fish", "elevenlabs", "edge"], description: "TTS provider. Default: Fish Audio s2-pro. ElevenLabs and Edge are existing permitted lanes; automatic fallback never selects retired OpenAI TTS." },
         filename: { type: "string", description: "Output filename (without extension). Default: 'narration'" },
         project_id: { type: "number", description: "Project ID to attach the audio file to (optional)" },
-        strictVoice: { type: "boolean", description: "Brand-voice lock (R125+14+sec3). When true, the cross-provider cascade is DISABLED — if the requested provider/voice can't synthesize (e.g. Fish rate-limit), the tool returns an error INSTEAD of silently substituting a different provider's voice (OpenAI/Edge can't reproduce a Fish voice clone, so the cascade would otherwise ship a generic non-brand voice). Used by Built With Bob renders so a transient Fish failure fails the render rather than shipping in the wrong voice. Default false." },
+        strictVoice: { type: "boolean", description: "When true, any provider/voice failure returns an error; no alternate provider or voice is substituted. Used by Built With Bob renders to preserve the exact Fish voice. Default false." },
       },
       required: ["text"],
     },
@@ -59,16 +52,16 @@ export const produceVideoDefinition: ToolDefinition = {
           items: { type: "object", properties: {
             narration: { type: "string", description: "FINAL spoken-aloud script the audience will hear on this slide. NOT your planning notes. NOT 'I will explain X'. Write what the voice-over says VERBATIM, in second person if addressing the viewer (e.g. 'Three weeks in, the hunger is gone.'). 1-3 sentences per slide is the sweet spot. R98.5 VALIDATOR: tool will REJECT (success:false, no video built) any slide whose narration matches planning-prose patterns ('I'll explain', 'first I'll cover', 'in this video', 'today I'll', 'let me tell you about how I', 'we'll explore/look at') — Felix kept shipping meta-videos that describe the video instead of being the video. Also REJECTS if the video is mostly-silent (>30% of slides have empty narration while others have narration) — empty-narration slides become 2s holds with text-card fallback, producing the half-narrated/blue-card video Bob hit in production. R98.5 SELF-IMAGE RULE: if narration uses first-person speaker claims ('I'm Bob', 'my name is X', 'I lost N pounds', 'my journey') AND you have NOT supplied `image_path` for that slide, STOP and ask the user for a photo of themselves before calling produce_video. Don't invent a face for the user." },
             title: { type: "string", description: "Optional slide title overlay (used as fallback if image generation fails)." },
-            image_prompt: { type: "string", description: "R98.2 — Cinematic image prompt for THIS slide. The tool will pre-bake a real photographic/illustrative scene image via the gpt-image-2 / DALL-E 3 / Gemini cascade — NOT a flat blue background with text. Be specific: subject, setting, lighting, mood (e.g. 'A professional chef plating a colorful Mediterranean salad in a bright sunlit kitchen, shallow depth of field, food-magazine style'). If omitted, the prompt is auto-derived from narration + title — but providing it gives much better visuals." },
+            image_prompt: { type: "string", description: "Cinematic image prompt for THIS slide. Image generation uses the supported OpenAI Images API Sunburst model; retired DALL-E and Gemini generateContent image routes are not fallbacks. If image generation is unavailable, use an existing image_path or the renderer's current still-image fallback. Be specific about subject, setting, lighting, and mood." },
             image_path: { type: "string", description: "Optional pre-existing image file for this slide (workspace-relative path). Skips image generation entirely. Use for logos, headshots, charts you've already produced." },
           } },
-          description: "RECOMMENDED: Per-slide narration scripts. Each entry maps to one slide. Audio is generated per-slide and each slide displays for exactly as long as its narration. R98.2 visuals: by default the tool pre-bakes a real cinematic image for each slide via the gpt-image-2 / DALL-E 3 / Gemini cascade (same engine that powers high-end videos), with Ken Burns motion + crossfade transitions ON. To override, pass `image_prompt` per slide for art direction, or `image_path` to use an existing image. Pass `text_slides_only:true` (top-level) to opt out and use the cheap blue-background text cards instead. R98.1 FAIL-CLOSED: if TTS fails for any slide the tool returns success:false with the failed slide indices — it will NEVER ship a video with silent slides. The narration field MUST be the final voice-over text, NOT planning narrative.",
+          description: "RECOMMENDED: Per-slide narration scripts. Each entry maps to one slide, with audio-driven timing, Ken Burns motion, and crossfades. Generated visuals use the supported OpenAI Images API Sunburst model only; retired DALL-E and Gemini generateContent routes are not cascaded to. Pass image_prompt for art direction or image_path to use an existing image. If generation is unavailable, the current still-image fallback remains. Pass text_slides_only:true to opt out of image generation. TTS failures return success:false rather than shipping silent slides. Narration must be the final voice-over text, not planning notes.",
         },
         pdf_path: { type: "string", description: "Path to PDF slide deck (optional). If missing or corrupt, cinematic AI images are auto-generated per slide (R98.2)." },
         text_slides_only: { type: "boolean", description: "R98.2 — Set true to opt OUT of cinematic image generation and use the cheap blue/black text-card fallback. Default false (cinematic)." },
         title: { type: "string", description: "Video title (used in filename and metadata). Default: 'video'" },
-        voice_provider: { type: "string", enum: ["fish", "openai", "elevenlabs", "edge"], description: "TTS provider for narration. Default (R110.3): fish (Fish Audio s2-pro, primary). All providers auto-cascade to OpenAI → Edge on rate-limit/quota errors." },
-        voice: { type: "string", description: "Voice name. OpenAI: alloy/echo/fable/onyx/nova/shimmer. Default: onyx." },
+        voice_provider: { type: "string", enum: ["fish", "elevenlabs", "edge"], description: "TTS provider for narration. Default: Fish Audio. Automatic fallback uses only existing permitted Fish/Edge lanes; retired OpenAI TTS is not selected." },
+        voice: { type: "string", description: "Voice name for the selected Fish, ElevenLabs, or Edge provider. Default: onyx." },
         crossfade_ms: { type: "number", description: "Crossfade transition duration in milliseconds between slides. Default: 500. Set 0 for hard cuts." },
         transition_type: { type: "string", enum: ["fade", "fadeblack", "fadewhite", "wipeleft", "wiperight", "wipeup", "wipedown", "slideleft", "slideright", "dissolve", "pixelize", "radial", "circlecrop", "circleopen", "circleclose", "smoothleft", "smoothright", "zoomin"], description: "Transition type between slides. Default: 'fade'." },
         ken_burns: { type: "boolean", description: "Enable Ken Burns effect — slow zoom/pan on each slide for cinematic motion. Default: false." },
@@ -97,7 +90,7 @@ export const planVideoProductionDefinition: ToolDefinition = {
         tone: { type: "string", description: "Emotional register. Examples: 'educational and warm', 'dramatic cinematic', 'upbeat motivational', 'calm and authoritative', 'fun and playful'. Default: 'professional and engaging'." },
         style_notes: { type: "string", description: "Optional art direction passed verbatim to every image prompt. Examples: 'shot on 35mm film', 'photoreal documentary style', 'flat illustrated infographic style', 'consistent character: a 35-year-old woman with red hair'." },
         source_material: { type: "string", description: "Optional source text (article, transcript, script, notes) the director should ground the video in. Without this the director uses general knowledge of the topic." },
-        voice_preference: { type: "string", description: "Optional voice override. OpenAI: alloy/echo/fable/onyx/nova/shimmer. If omitted the director picks the best voice for the tone+audience." },
+        voice_preference: { type: "string", description: "Optional voice override for the selected supported TTS provider. If omitted the director picks the best voice for the tone and audience." },
         call_to_action: { type: "string", description: "Optional final-slide CTA. Example: 'Visit example.com to book a free consultation.' If omitted no CTA slide is added." },
       },
       required: ["topic"],
@@ -140,7 +133,7 @@ export const mpegProduceDefinition: ToolDefinition = {
   type: "function",
   function: {
     name: "mpeg_produce",
-    description: "HIGH-PERFORMANCE MPEG video production engine with PARALLEL TTS generation. Creates MP4 videos from scenes with narration, images, transitions, and Ken Burns effects. Has a generous 10-minute timeout so it can produce full-length videos without interruption. IMPORTANT: For scenes using a provided image file (like a logo), set imagePath — the engine will display it full-screen without cropping. For AI-generated visuals, set imagePrompt instead. R125+13.16: per-scene OPT-IN Veo (Google's top-tier video gen) via videoClipPrompt — use SELECTIVELY for hero scenes ($0.40-0.75/sec generated, capped at GEMINI_OMNI_FLASH_MAX_SCENES_PER_JOB=12 default), b-roll stays on the cheap still-image + Ken Burns path. Do NOT use introText or outroText. Set crossfadeMs to 0 for reliable playback. Use this for YouTube videos, intro/promo videos, explainer videos, and any standalone video content.",
+    description: "HIGH-PERFORMANCE MPEG video production engine with parallel TTS. Creates MP4 videos from scenes with narration, images, transitions, and Ken Burns effects. For scenes using a provided image, set imagePath; for generated stills, set imagePrompt. Optional videoClipPrompt requests are currently blocked: Google video uses the Interactions API, and this adapter has no verified compatible request/response contract. Such requests fall back to the existing still-image + Ken Burns path. Use for standalone video content.",
     parameters: {
       type: "object",
       properties: {
@@ -154,15 +147,15 @@ export const mpegProduceDefinition: ToolDefinition = {
               title: { type: "string", description: "On-screen title text for this scene" },
               imagePath: { type: "string", description: "Path to an existing image file to use as the scene background" },
               imagePrompt: { type: "string", description: "AI prompt to generate a scene background image (used if imagePath not provided)" },
-              videoClipPrompt: { type: "string", description: "R125+13.16 OPT-IN — text prompt for Google Veo 3.1 fast video clip (capped at 8s by adapter, audio drives final length). Per-scene gate; OMIT for cheap still-image+Ken Burns. Use for HERO scenes only (~$0.40-0.75/sec). Auto-falls-back to still-image on any Veo error/quota/wall-budget exceeded — never bricks a render. Per-job cap GEMINI_OMNI_FLASH_MAX_SCENES_PER_JOB (default 12)." },
+              videoClipPrompt: { type: "string", description: "Legacy Google video request. Currently blocked because current Google video models use Interactions and no compatible adapter contract is verified. The renderer reports migration required internally and uses its existing still-image + Ken Burns fallback." },
               durationOverride: { type: "number", description: "Force scene duration in seconds (otherwise auto-calculated from narration length)" },
               qualityTier: { type: "string", enum: ["hero", "broll"], description: "R99 Felix Visual Continuity — 'hero' = best-of-N candidates for image gen (default 3, env VIDEO_HERO_CANDIDATES), 'broll' = single-shot cheap. Omit → first scene auto-promotes to hero, rest are broll." },
             },
           },
           description: "Array of scenes. Each scene can have narration (auto-TTS), a title overlay, and an image (path or AI-generated). Scenes are assembled in order with transitions.",
         },
-        voice: { type: "string", description: "TTS voice name. OpenAI: alloy/echo/fable/onyx/nova/shimmer. ElevenLabs: any voice name. Default: onyx." },
-        voiceProvider: { type: "string", enum: ["fish", "openai", "elevenlabs", "edge"], description: "TTS provider. Default (R110.5): fish (Fish Audio s2-pro, primary — bypasses OpenAI rate limits). All providers auto-cascade Fish → OpenAI → Edge on rate-limit/quota errors." },
+        voice: { type: "string", description: "TTS voice name for the selected Fish, ElevenLabs, or Edge provider. Default: onyx." },
+        voiceProvider: { type: "string", enum: ["fish", "elevenlabs", "edge"], description: "TTS provider. Default: Fish Audio. Automatic fallback uses only existing permitted Fish/Edge lanes." },
         strictVoice: { type: "boolean", description: "Brand-voice lock (R125+14+sec3). When true, a Fish failure fails the render instead of cascading to a different provider's (non-brand) voice. Required for Built With Bob renders. Default false." },
         resolution: { type: "string", enum: ["720p", "1080p", "4k"], description: "Video resolution. Default: 1080p." },
         fps: { type: "number", description: "Frames per second. Default: 30." },
@@ -187,7 +180,7 @@ export const mpegProduceParallelDefinition: ToolDefinition = {
   type: "function",
   function: {
     name: "mpeg_produce_parallel",
-    description: "PARALLEL CHAPTER-BASED video production. Splits a video into chapters, each built by a separate parallel worker (TTS + images + encoding all concurrent), then concatenates into the final MP4. Has a generous 10-minute timeout so it can produce full-length videos without interruption. IMPORTANT: For scenes using a provided image file (like a logo), set imagePath — the engine will display it full-screen without cropping. For AI-generated visuals, set imagePrompt. R125+13.16: per-scene OPT-IN Veo via videoClipPrompt — hero scenes only, b-roll stays on still-image+Ken Burns ($0.40-0.75/sec, per-job cap GEMINI_OMNI_FLASH_MAX_SCENES_PER_JOB=12, auto-fallback on any error). Set crossfadeMs to 0 for reliable playback. Use for any video with multiple chapters or sections.",
+    description: "Parallel chapter-based video production. Chapters render concurrently and are concatenated into the final MP4. For existing images set imagePath; for generated stills set imagePrompt. Optional videoClipPrompt requests are currently blocked because Google video uses Interactions and no compatible adapter is verified; the existing still-image + Ken Burns fallback remains available.",
     parameters: {
       type: "object",
       properties: {
@@ -207,7 +200,7 @@ export const mpegProduceParallelDefinition: ToolDefinition = {
                     title: { type: "string", description: "On-screen title text for this scene" },
                     imagePath: { type: "string", description: "Path to an existing image file" },
                     imagePrompt: { type: "string", description: "AI prompt to generate a scene background image" },
-                    videoClipPrompt: { type: "string", description: "R125+13.16 OPT-IN — Google Veo 3.1 fast video clip (≤8s, audio drives final length). Use ONLY for hero scenes (~$0.40-0.75/sec). Auto-falls-back to still-image on Veo error/quota/wall-budget. Per-job cap GEMINI_OMNI_FLASH_MAX_SCENES_PER_JOB (default 12)." },
+                    videoClipPrompt: { type: "string", description: "Legacy Google video request. Currently blocked because current Google video models use Interactions and no compatible adapter contract is verified. The renderer uses its existing still-image + Ken Burns fallback." },
                     durationOverride: { type: "number", description: "Force scene duration in seconds" },
                     qualityTier: { type: "string", enum: ["hero", "broll"], description: "R99 Felix Visual Continuity — 'hero' = best-of-N candidates for image gen (default 3, env VIDEO_HERO_CANDIDATES), 'broll' = single-shot cheap. Omit → first scene auto-promotes to hero." },
                   },
@@ -221,7 +214,7 @@ export const mpegProduceParallelDefinition: ToolDefinition = {
         },
         maxParallelChapters: { type: "number", description: "Maximum concurrent chapter workers. Default: 4." },
         voice: { type: "string", description: "TTS voice. Default: onyx." },
-        voiceProvider: { type: "string", enum: ["fish", "openai", "elevenlabs", "edge"], description: "TTS provider. Default (R110.5): fish (Fish Audio s2-pro, primary — bypasses OpenAI rate limits). All providers auto-cascade Fish → OpenAI → Edge on rate-limit/quota errors." },
+        voiceProvider: { type: "string", enum: ["fish", "elevenlabs", "edge"], description: "TTS provider. Default: Fish Audio. Automatic fallback uses only existing permitted Fish/Edge lanes." },
         strictVoice: { type: "boolean", description: "Brand-voice lock (R125+14+sec3). When true, a Fish failure fails the render instead of cascading to a different provider's (non-brand) voice. Required for Built With Bob renders. Default false." },
         resolution: { type: "string", enum: ["720p", "1080p", "4k"], description: "Video resolution. Default: 1080p." },
         fps: { type: "number", description: "Frames per second. Default: 30." },

@@ -1,7 +1,7 @@
 import facts from "../../../docs/release-facts.json";
 
-export const CURRENT_SOURCE_RELEASE = "R138+sec";
-export const SOURCE_UPDATE_SUMMARY = `${CURRENT_SOURCE_RELEASE} — November 27, 2026 source update: Mellum background work, verified Spark relay, shared daily AI insights, source-bound release checks and safer source fetching.`;
+export const CURRENT_SOURCE_RELEASE = "R139+sec";
+export const SOURCE_UPDATE_SUMMARY = `${CURRENT_SOURCE_RELEASE} — December 9, 2026 source update: Owner Playbook Builder, weekly-recap cooperative cancel & crash recovery, shared Drive deadlines, advisory owner cost notices, guarded Lenovo recovery, owner model trials and cross-app security fixes.`;
 export const DEVELOPMENT_PLATFORM_SUMMARY =
   `${facts.metrics.registeredTools} total registered tools; ` +
   `${facts.metrics.declaredTables} declared / ${facts.metrics.liveTables} live development tables; ` +
@@ -12,6 +12,10 @@ export const DEVELOPMENT_PLATFORM_SUMMARY =
 export const CURRENT_PLATFORM_DESCRIPTION =
   `${SOURCE_UPDATE_SUMMARY} ${DEVELOPMENT_PLATFORM_SUMMARY} ` +
   "Scoped evidence is not whole-platform certification. " +
+  "December 9 cross-app review hardened tenant Drive share/info/status access, admin-only global screenshots, Playbook Builder link validation and UI state, Playbook/Legion timeout rejection handling, CheaperInference overrun accounting, outreach tenant-context precedence, Drive upload deadline state preservation, and owner spend-notice SQL normalization. " +
+  "Owner Playbook Builder (/admin/playbook-builder) provides private drafts, reviewed synthetic suites, retained run evidence, exact correction approvals, private exports and inspection tools without global skill activation. " +
+  "Weekly recap reliability repairs add cooperative whole-worker cancellation, affirmative owner-chat launch intent, offline crash-restart asset reuse, and whole-operation Drive transfer deadlines without replaying uncertain uploads. " +
+  "Advisory owner cost notices summarize previous-UTC-day recorded usage and deduplicated rapid-growth warnings via verified owner Gmail without changing caps or pausing work; guarded Lenovo recovery and manual owner model trials keep explicit owner approval gates. " +
   "Structured source extraction now uses the shared DNS-pinned HTTPS fetch boundary and refuses redirects before they can reach a private destination. Snapshot-policy failure refuses dispatch instead of bypassing undo requirements. " +
   "Owner-approved Lenovo background processing handles screened runbook work, not conversational answers or interactive troubleshooting. " +
   "Direct Lenovo remains primary; the production Spark relay completed a fixed arithmetic check with the approved Mellum model, measured tokens and confirmed accounting. " +

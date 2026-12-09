@@ -4,10 +4,21 @@ import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { resolveTenantDriveUploadSource } from "../../server/lib/tenant-drive-source";
+import { resolveTenantDriveUploadSource, assertCurrentDriveSourceBytes } from "../../server/lib/tenant-drive-source";
 
 const bytes = Buffer.from("tenant-owned source");
 const digest = (value: Buffer) => createHash("sha256").update(value).digest("hex");
+
+test("remote body validation requires exact available sizes and checksums, and cache reuse requires a checksum", () => {
+  assert.doesNotThrow(() => assertCurrentDriveSourceBytes(bytes, { size: String(bytes.length), sha256Checksum: digest(bytes) }, true));
+  assert.doesNotThrow(() => assertCurrentDriveSourceBytes(bytes, { size: bytes.length }));
+  assert.throws(() => assertCurrentDriveSourceBytes(bytes, { size: bytes.length }, true), /cache cannot be verified/);
+  for (const metadata of [
+    { size: "invalid" }, { size: bytes.length + 1 }, { md5Checksum: "invalid" },
+    { sha256Checksum: "0".repeat(64) }, { size: -1 }, { size: 0 },
+  ]) assert.throws(() => assertCurrentDriveSourceBytes(bytes, metadata));
+  assert.throws(() => assertCurrentDriveSourceBytes(Buffer.alloc(0), { size: 0 }), /empty/);
+});
 
 async function fixture() {
   const root = await mkdtemp(path.join(os.tmpdir(), "tenant-drive-source-"));

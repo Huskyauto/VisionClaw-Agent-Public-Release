@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import { encryptApiKey, decryptApiKey } from "./crypto";
 import { logSilentCatch } from "./lib/silent-catch";
 import { isPlatformGoogleConnectorTenant } from "./lib/google-connector-ownership";
+import { driveAwait, driveCheckpoint, driveFetch, driveOperationSignal } from "./lib/drive-operation";
 
 // R74.13d M3: pin OAuth callback URLs to a known allowlist. Without this, the
 // `Host:` header (attacker-controlled) could be used to redirect the OAuth
@@ -287,8 +288,9 @@ export async function exchangeCodeForTokens(
 async function syncGoogleTokenToDrive(token: string, tenantId: number, expiresInMs?: number): Promise<void> {
   if (!isPlatformGoogleConnectorTenant(tenantId)) return;
   try {
-    const { setDriveToken } = await import("./google-drive");
-    await setDriveToken(token, expiresInMs || 3500000);
+    const { setDriveToken } = await driveAwait(import("./google-drive"));
+    driveCheckpoint();
+    await driveAwait(setDriveToken(token, expiresInMs || 3500000));
     console.log("[oauth] Synced Google token to Drive module");
   } catch (err: any) {
     console.warn("[oauth] Drive sync failed (non-fatal):", err.message?.substring(0, 80));
@@ -304,6 +306,7 @@ function isGoogleProvider(provider: string): boolean {
 // receiving null, eliminating false-failure races where one call would
 // successfully refresh while another would erroneously report failure.
 const _refreshInFlight = new Map<string, Promise<string | null>>();
+const _driveRefreshInFlight = new WeakMap<AbortSignal, Map<string, Promise<string | null>>>();
 const _revivalCooldown = new Map<string, number>();
 const REVIVAL_COOLDOWN_MS = 60 * 1000;
 
@@ -314,10 +317,14 @@ function getRefreshLockKey(provider: string, tenantId: number): string {
 const MAX_REFRESH_FAILURES = 3;
 
 export async function refreshAccessToken(provider: string, tenantId: number): Promise<string | null> {
+  driveCheckpoint();
+  const signal = driveOperationSignal();
+  if (signal && !_driveRefreshInFlight.has(signal)) _driveRefreshInFlight.set(signal, new Map());
+  const flights = signal ? _driveRefreshInFlight.get(signal)! : _refreshInFlight;
   const lockKey = getRefreshLockKey(provider, tenantId);
-  const existing = _refreshInFlight.get(lockKey);
+  const existing = flights.get(lockKey);
   if (existing) {
-    return existing;
+    return driveAwait(existing);
   }
   const promise = (async (): Promise<string | null> => {
     try {
@@ -335,13 +342,13 @@ export async function refreshAccessToken(provider: string, tenantId: number): Pr
     // Replit with his Google account.
     if (isGoogleProvider(provider) && isPlatformGoogleConnectorTenant(tenantId)) {
       try {
-        const repair = await connectGoogleViaReplit(tenantId);
+        const repair = await driveAwait(connectGoogleViaReplit(tenantId));
         if (repair.success) {
-          const fresh = await db.execute(sql`
+          const fresh = await driveAwait(db.execute(sql`
             SELECT access_token FROM oauth_subscriptions
             WHERE provider = ${provider} AND tenant_id = ${tenantId} AND is_active = TRUE
             LIMIT 1
-          `);
+          `));
           const freshRow = (fresh as any).rows?.[0];
           if (freshRow?.access_token) {
             try { return decryptApiKey(freshRow.access_token); } catch (_silentErr) { logSilentCatch("server/oauth-subscriptions.ts", _silentErr); }
@@ -354,11 +361,12 @@ export async function refreshAccessToken(provider: string, tenantId: number): Pr
       }
     }
 
-    const rows = await db.execute(sql`
+    driveCheckpoint();
+    const rows = await driveAwait(db.execute(sql`
       SELECT * FROM oauth_subscriptions
       WHERE provider = ${provider} AND tenant_id = ${tenantId} AND is_active = TRUE
       LIMIT 1
-    `);
+    `));
     const sub = (rows as any).rows?.[0];
     if (!sub || !sub.refresh_token) return null;
 
@@ -367,10 +375,11 @@ export async function refreshAccessToken(provider: string, tenantId: number): Pr
       refreshToken = decryptApiKey(sub.refresh_token);
     } catch {
       console.warn(`[oauth] Refresh token decryption failed for ${provider} tenant ${tenantId} (stale after fork/restore), deactivating`);
-      await db.execute(sql`
+      driveCheckpoint();
+      await driveAwait(db.execute(sql`
         UPDATE oauth_subscriptions SET is_active = FALSE
         WHERE provider = ${provider} AND tenant_id = ${tenantId}
-      `).catch(() => {});
+      `).catch(() => {}));
       return null;
     }
     const body: Record<string, string> = {
@@ -382,7 +391,8 @@ export async function refreshAccessToken(provider: string, tenantId: number): Pr
       body.client_secret = config.clientSecret;
     }
 
-    const resp = await fetch(config.tokenUrl, {
+    driveCheckpoint();
+    const resp = await (signal ? driveFetch : fetch)(config.tokenUrl, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams(body).toString(),
@@ -390,16 +400,17 @@ export async function refreshAccessToken(provider: string, tenantId: number): Pr
 
     if (!resp.ok) {
       let errBody = "";
-      try { errBody = await resp.text(); } catch (_silentErr) { logSilentCatch("server/oauth-subscriptions.ts", _silentErr); }
+      try { errBody = await driveAwait(resp.text()); } catch (_silentErr) { logSilentCatch("server/oauth-subscriptions.ts", _silentErr); }
+      driveCheckpoint();
       const isInvalidGrant = errBody.includes("invalid_grant");
       const failures = (Number(sub.consecutive_failures) || 0) + 1;
       console.error(`[oauth] Refresh failed for ${provider} tenant ${tenantId}: ${resp.status} (failure ${failures}/${MAX_REFRESH_FAILURES})${isInvalidGrant ? " — invalid_grant (token revoked or expired)" : ""}`);
 
       if (isInvalidGrant || failures >= MAX_REFRESH_FAILURES) {
-        await db.execute(sql`
+        await driveAwait(db.execute(sql`
           UPDATE oauth_subscriptions SET is_active = FALSE, consecutive_failures = ${failures}
           WHERE provider = ${provider} AND tenant_id = ${tenantId}
-        `);
+        `));
         console.error(`[oauth] Deactivated ${provider} subscription for tenant ${tenantId}${isInvalidGrant ? " — refresh token is permanently invalid" : ` after ${failures} consecutive failures`}`);
 
         // R74.13z-quint+8 — Auto-revival via Replit connector. The user-OAuth
@@ -416,14 +427,14 @@ export async function refreshAccessToken(provider: string, tenantId: number): Pr
           _revivalCooldown.set(cooldownKey, Date.now());
           try {
             console.log(`[oauth] Attempting auto-revival via Replit connector for ${provider} tenant ${tenantId}...`);
-            const repair = await connectGoogleViaReplit(tenantId);
+            const repair = await driveAwait(connectGoogleViaReplit(tenantId));
             if (repair.success) {
               console.log(`[oauth] Auto-revived ${provider} for tenant ${tenantId} via Replit connector — no user action needed`);
-              const fresh = await db.execute(sql`
+              const fresh = await driveAwait(db.execute(sql`
                 SELECT access_token FROM oauth_subscriptions
                 WHERE provider = ${provider} AND tenant_id = ${tenantId} AND is_active = TRUE
                 LIMIT 1
-              `);
+              `));
               const freshRow = (fresh as any).rows?.[0];
               if (freshRow?.access_token) {
                 try { return decryptApiKey(freshRow.access_token); } catch (_silentErr) { logSilentCatch("server/oauth-subscriptions.ts", _silentErr); }
@@ -436,15 +447,15 @@ export async function refreshAccessToken(provider: string, tenantId: number): Pr
           }
         }
       } else {
-        await db.execute(sql`
+        await driveAwait(db.execute(sql`
           UPDATE oauth_subscriptions SET consecutive_failures = ${failures}
           WHERE provider = ${provider} AND tenant_id = ${tenantId}
-        `);
+        `));
       }
       return null;
     }
 
-    const data = await resp.json();
+    const data = await driveAwait(resp.json());
     let finalToken = data.access_token;
     let finalExpiresAt = Date.now() + (data.expires_in || 3600) * 1000;
 
@@ -459,7 +470,8 @@ export async function refreshAccessToken(provider: string, tenantId: number): Pr
     const encryptedAccess = encryptApiKey(finalToken);
     const encryptedRefresh = data.refresh_token ? encryptApiKey(data.refresh_token) : null;
 
-    await db.execute(sql`
+    driveCheckpoint();
+    await driveAwait(db.execute(sql`
       UPDATE oauth_subscriptions SET
         access_token = ${encryptedAccess},
         refresh_token = COALESCE(${encryptedRefresh}, refresh_token),
@@ -467,12 +479,13 @@ export async function refreshAccessToken(provider: string, tenantId: number): Pr
         last_refreshed = CURRENT_TIMESTAMP,
         consecutive_failures = 0
       WHERE provider = ${provider} AND tenant_id = ${tenantId}
-    `);
+    `));
 
     console.log(`[oauth] Refreshed ${provider} token for tenant ${tenantId}, next refresh in ~${Math.round((finalExpiresAt - Date.now()) / 60000)} min`);
 
     if (isGoogleProvider(provider) && isPlatformGoogleConnectorTenant(tenantId)) {
-      await syncGoogleTokenToDrive(finalToken, tenantId, finalExpiresAt - Date.now());
+      driveCheckpoint();
+      await driveAwait(syncGoogleTokenToDrive(finalToken, tenantId, finalExpiresAt - Date.now()));
     }
 
     return finalToken;
@@ -481,20 +494,21 @@ export async function refreshAccessToken(provider: string, tenantId: number): Pr
       return null;
     }
   })();
-  _refreshInFlight.set(lockKey, promise);
+  flights.set(lockKey, promise);
   try {
-    return await promise;
+    return await driveAwait(promise);
   } finally {
-    _refreshInFlight.delete(lockKey);
+    if (flights.get(lockKey) === promise) flights.delete(lockKey);
   }
 }
 
 export async function getSubscriptionAccessToken(provider: string, tenantId: number): Promise<string | null> {
-  const rows = await db.execute(sql`
+  driveCheckpoint();
+  const rows = await driveAwait(db.execute(sql`
     SELECT * FROM oauth_subscriptions
     WHERE provider = ${provider} AND tenant_id = ${tenantId} AND is_active = TRUE
     LIMIT 1
-  `);
+  `));
   const sub = (rows as any).rows?.[0];
   if (!sub) return null;
 
@@ -502,20 +516,21 @@ export async function getSubscriptionAccessToken(provider: string, tenantId: num
   const bufferMs = 5 * 60 * 1000;
 
   if (Date.now() + bufferMs >= expiresAt) {
-    const refreshed = await refreshAccessToken(provider, tenantId);
+    const refreshed = await driveAwait(refreshAccessToken(provider, tenantId));
     if (refreshed) return refreshed;
 
     if (isGoogleProvider(provider) && isPlatformGoogleConnectorTenant(tenantId)) {
       console.log(`[oauth] Google subscription refresh failed — attempting connector fallback repair`);
       try {
-        const result = await connectGoogleViaReplit(tenantId);
+        driveCheckpoint();
+        const result = await driveAwait(connectGoogleViaReplit(tenantId));
         if (result.success) {
           console.log(`[oauth] Google subscription auto-repaired via Replit connector`);
-          const freshRows = await db.execute(sql`
+          const freshRows = await driveAwait(db.execute(sql`
             SELECT access_token FROM oauth_subscriptions
             WHERE provider = ${provider} AND tenant_id = ${tenantId} AND is_active = TRUE
             LIMIT 1
-          `);
+          `));
           const freshSub = (freshRows as any).rows?.[0];
           if (freshSub?.access_token) {
             return decryptApiKey(freshSub.access_token);
@@ -532,15 +547,17 @@ export async function getSubscriptionAccessToken(provider: string, tenantId: num
     return decryptApiKey(sub.access_token);
   } catch (err: any) {
     console.warn(`[oauth] Token decryption failed for ${provider} tenant ${tenantId} (likely stale after fork/restore), deactivating`);
-    await db.execute(sql`
+    driveCheckpoint();
+    await driveAwait(db.execute(sql`
       UPDATE oauth_subscriptions SET is_active = FALSE
       WHERE provider = ${provider} AND tenant_id = ${tenantId}
-    `).catch(() => {});
+    `).catch(() => {}));
     return null;
   }
 }
 
 export async function connectGoogleViaReplit(tenantId: number): Promise<{ success: boolean; error?: string }> {
+  driveCheckpoint();
   if (!isPlatformGoogleConnectorTenant(tenantId)) {
     return { success: false, error: "The platform Google connector is available only to its owner; connect your own Google account." };
   }
@@ -568,11 +585,12 @@ export async function connectGoogleViaReplit(tenantId: number): Promise<{ succes
       url.searchParams.set('connector_names', 'google-drive');
       url.searchParams.set('environment', env);
 
-      const resp = await fetch(url.toString(), {
+      driveCheckpoint();
+      const resp = await (driveOperationSignal() ? driveFetch : fetch)(url.toString(), {
         headers: { 'Accept': 'application/json', 'X-Replit-Token': xReplitToken },
       });
       if (resp.ok) {
-        const data = await resp.json();
+        const data = await driveAwait(resp.json());
         if (data?.items?.[0]) { conn = data.items[0]; console.log(`[oauth] google-drive connector found via PRIMARY filtered query (env=${env})`); break; }
       }
 
@@ -584,11 +602,13 @@ export async function connectGoogleViaReplit(tenantId: number): Promise<{ succes
       const listUrl = new URL(`https://${hostname}/api/v2/connection`);
       listUrl.searchParams.set('include_secrets', 'false');
       listUrl.searchParams.set('environment', env);
-      const listResp = await fetch(listUrl.toString(), {
+      void resp.body?.cancel().catch(() => undefined);
+      driveCheckpoint();
+      const listResp = await (driveOperationSignal() ? driveFetch : fetch)(listUrl.toString(), {
         headers: { 'Accept': 'application/json', 'X-Replit-Token': xReplitToken },
       });
-      if (!listResp.ok) continue;
-      const listData = await listResp.json();
+      if (!listResp.ok) { void listResp.body?.cancel().catch(() => undefined); continue; }
+      const listData = await driveAwait(listResp.json());
       const candidate = (listData?.items || []).find((i: any) =>
         i?.connector_name === 'google-drive' && !i?.disabled &&
         typeof i?.settings?.oauth?.credentials?.access_token === 'string' &&
@@ -617,7 +637,8 @@ export async function connectGoogleViaReplit(tenantId: number): Promise<{ succes
     // 'google' (Gemini) and 'google-workspace' (Drive/Sheets/Mail/Cal) rows
     // share the same access token, so refreshing one revives the other.
     for (const prov of ["google-workspace", "google"]) {
-      await db.execute(sql`
+      driveCheckpoint();
+      await driveAwait(db.execute(sql`
         INSERT INTO oauth_subscriptions (provider, tenant_id, access_token, refresh_token, expires_at, token_type, scope, email, is_active)
         VALUES (${prov}, ${tenantId}, ${encryptedAccess}, ${encryptedRefresh}, ${expiresAt}, 'Bearer', 'google-drive', ${email || null}, TRUE)
         ON CONFLICT (provider, tenant_id) DO UPDATE SET
@@ -628,12 +649,13 @@ export async function connectGoogleViaReplit(tenantId: number): Promise<{ succes
           is_active = TRUE,
           consecutive_failures = 0,
           last_refreshed = CURRENT_TIMESTAMP
-      `);
+      `));
     }
 
     console.log(`[oauth] Connected Google via Replit integration for tenant ${tenantId} (google + google-workspace)`);
 
-    await syncGoogleTokenToDrive(token, tenantId, expiresAt - Date.now());
+    driveCheckpoint();
+    await driveAwait(syncGoogleTokenToDrive(token, tenantId, expiresAt - Date.now()));
 
     return { success: true };
   } catch (err: any) {

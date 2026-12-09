@@ -12,7 +12,29 @@ import {
 } from "../../scripts/lib/remote-release-contract";
 import { createRemoteReleasePlan } from "../../scripts/lib/remote-release-plan";
 import { hashBytes } from "../../scripts/lib/remote-release-evidence";
-import { runPrepublishRemoteGate } from "../../scripts/lib/prepublish-remote-gate";
+import { assertNativePublishingConfig, runPrepublishRemoteGate } from "../../scripts/lib/prepublish-remote-gate";
+
+test("native publishing config requires the actual protected recap publishing command", () => {
+  const source = `[deployment]
+deploymentTarget = "vm"
+run = ["npm", "run", "start"]
+build = ["env", "VISIONCLAW_PUBLISH_SNAPSHOT=1", "NODE_ENV=production", "npm", "run", "build:publish"]
+`;
+  assert.doesNotThrow(() => assertNativePublishingConfig(source));
+  for (const invalid of ["", source.replace("build:publish", "build"),
+    source.replace('deploymentTarget = "vm"', 'deploymentTarget = "static"'),
+    source.replace('["npm", "run", "start"]', '["npm", "run", "dev"]'),
+    source + source, source.replace('["env"', '[unknown')]) {
+    assert.throws(() => assertNativePublishingConfig(invalid));
+  }
+  const decoy = `note = '''\n${source}'''\n[deployment] # actual settings\n`
+    + `deploymentTarget = "vm"\nrun = ["npm", "run", "start"]\nbuild = ["npm", "run", "build"]\n`;
+  assert.throws(() => assertNativePublishingConfig(decoy));
+  assert.throws(() => assertNativePublishingConfig('private = "fixture-private-config-value'),
+    error => error instanceof Error && error.message === "Native publishing configuration is not valid TOML");
+  const cli = readFileSync("scripts/prepublish.ts", "utf8");
+  assert.match(cli, /assertNativePublishingConfig\(readFileSync\([^;]*\.replit[^;]*\)\)/);
+});
 
 const digest = "a".repeat(64);
 const head = "b".repeat(40);

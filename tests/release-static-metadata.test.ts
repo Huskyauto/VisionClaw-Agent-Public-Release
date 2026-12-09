@@ -89,6 +89,19 @@ test("the totals generator and static extractor agree on registered tools", () =
   assert.deepEqual(duplicates, []);
 });
 
+test("the main README overview does not retain stale registry or export claims", () => {
+  const text = fs.readFileSync("README.md", "utf8");
+  const overview = text.slice(text.indexOf("## Platform stats — dated development evidence"));
+  assert.match(overview, new RegExp(`${facts.metrics.registeredTools} total registered tools`, "i"));
+  const diagram = overview.match(/(\d+) personas · (\d+) tools · (\d+) models/);
+  assert.ok(diagram, "current service diagram must declare its measured inventory");
+  assert.deepEqual(diagram.slice(1).map(Number), [
+    facts.metrics.activePersonas, facts.metrics.registeredTools, facts.metrics.coreRegistryModels,
+  ]);
+  assert.match(overview, /complete registered tool-name inventory/);
+  assert.match(overview, /Comprehensive features exports are dated snapshots/);
+});
+
 test("public current-state documents link to the generated facts", () => {
   const readme = fs.readFileSync("README.md", "utf8");
   const roadmap = fs.readFileSync("ROADMAP.md", "utf8");

@@ -47,6 +47,7 @@ const MCP_API_KEY = _mcpKeyInfo.key;
 let mcpKeyLogged = false;
 
 const SENSITIVE_TOOLS = new Set([
+  "inspect_playbook_package", // Interactive Felix receipt required; Spark uses its scoped API read.
   "test_api_keys", "manage_api_keys", "admin_dashboard",
   "manage_tenants", "system_config", "exec", "execute_code",
   "send_email", "gmail_send", "whatsapp", "manage_billing",

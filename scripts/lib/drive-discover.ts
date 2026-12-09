@@ -401,12 +401,15 @@ export async function extractWeeklyDriveTranscripts(
   clips: DiscoveredDriveClip[],
   onTranscript?: (transcript: YouTubeTranscript) => Promise<void>,
   cachedTranscript?: (url: string) => YouTubeTranscript | undefined,
+  cancelOpts?: { checkCancel?: (stage: string) => Promise<void>; signal?: AbortSignal },
 ): Promise<{ transcripts: YouTubeTranscript[]; failures: { url: string; error: string }[] }> {
+  const { isBwbCancelError, isBwbCancelStateUnreadableError } = await import("../../server/lib/bwb-cancel");
   const transcripts: YouTubeTranscript[] = [];
   const failures: { url: string; error: string }[] = [];
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "bwb-drive-"));
   try {
     for (const c of clips) {
+      await cancelOpts?.checkCancel?.("transcription");
       const cached = cachedTranscript?.(`https://drive.google.com/file/d/${c.fileId}/view`);
       if (cached?.videoId === c.fileId && cached.transcript?.trim()) {
         transcripts.push(cached);
@@ -418,6 +421,7 @@ export async function extractWeeklyDriveTranscripts(
         console.log(`[drive-transcript] downloading "${c.name}" …`);
         const videoPath = path.join(workDir, `${c.fileId}.mp4`);
         await downloadDriveFile(c.fileId, videoPath);
+        await cancelOpts?.checkCancel?.("transcription");
         const mb = (fs.statSync(videoPath).size / 1048576).toFixed(1);
         console.log(`[drive-transcript]   downloaded ${mb}MB → extracting audio…`);
         // Every selected daily clip is reviewed, regardless of duration or
@@ -426,6 +430,7 @@ export async function extractWeeklyDriveTranscripts(
         // Extract audio so we don't ship a 150MB video to Scribe.
         const audioPath = path.join(workDir, `${c.fileId}.m4a`);
         const haveAudio = extractAudio(videoPath, audioPath);
+        await cancelOpts?.checkCancel?.("transcription");
         const r = await transcribeWords(haveAudio ? audioPath : videoPath);
         if (!r.success) throw new Error((r as any).error || "transcription failed");
         const text = ((r as any).text || "").trim();
@@ -443,6 +448,7 @@ export async function extractWeeklyDriveTranscripts(
         // second purchase or advance to the next clip.
         try { fs.rmSync(videoPath, { force: true }); fs.rmSync(audioPath, { force: true }); } catch { /* best effort */ }
       } catch (e: any) {
+        if (isBwbCancelError(e) || isBwbCancelStateUnreadableError(e)) throw e;
         const error = e?.message || String(e);
         console.warn(`[drive-transcript]   ✗ ${c.name} — ${error}`);
         failures.push({ url: c.name, error });

@@ -61,7 +61,9 @@ function isMutatingMethod(method?: string): boolean {
   return upper !== "GET" && upper !== "HEAD" && upper !== "OPTIONS";
 }
 
-export async function authFetch(url: string, init?: RequestInit): Promise<Response> {
+export async function authFetch(
+  url: string, init?: RequestInit, beforeDispatch?: () => void,
+): Promise<Response> {
   const requestIdentityVersion = authIdentityVersion;
   const headers = new Headers(init?.headers);
   const auth = getAuthHeaders();
@@ -75,6 +77,10 @@ export async function authFetch(url: string, init?: RequestInit): Promise<Respon
       headers.set("x-csrf-token", token);
     }
   }
+  // A caller's wall-clock deadline can expire during CSRF acquisition before
+  // its timeout callback runs. Check at the actual physical dispatch boundary.
+  beforeDispatch?.();
+  init?.signal?.throwIfAborted();
   const response = await fetch(url, { ...init, headers, credentials: "include" });
   assertCurrentIdentity(requestIdentityVersion);
   return response;

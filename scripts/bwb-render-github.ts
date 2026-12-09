@@ -22,6 +22,7 @@
  *   DELIVER=true                    also run deliverDigitalProduct on the result
  */
 import fs from "node:fs";
+import { isBwbScriptEntrypoint } from "./lib/bwb-script-runner";
 import path from "node:path";
 import { validateBwbScript, assertRenderableFormat, assertBobVoice, resolveBwbVoice } from "./lib/bwb-validate";
 import { reviewBwbPackaging } from "./lib/bwb-packaging";
@@ -31,6 +32,13 @@ import { createStableVideoSnapshot, validateRenderedVideo } from "./lib/video-ou
 import { setBwbPhase, updateBwbChapters } from "../server/lib/bwb-job-progress";
 import { ADMIN_TENANT_ID } from "../server/tenant-constants";
 import { createBwbRecovery } from "./lib/bwb-drive-recovery";
+import {
+  BWB_CANCEL_EXIT_CODE,
+  BWB_CANCEL_UNCERTAIN_EXIT_CODE,
+  createBwbCancellationController,
+  isBwbCancelError,
+  isBwbCancelStateUnreadableError,
+} from "../server/lib/bwb-cancel";
 
 const VOICE = resolveBwbVoice(process.env.BWB_VOICE);
 
@@ -49,6 +57,9 @@ interface VideoScript {
 function die(msg: string): never { console.error(`\n[gh-render] FAIL: ${msg}\n`); process.exit(1); }
 
 async function main(): Promise<number> {
+  const cancel = createBwbCancellationController();
+  try {
+  await cancel.check("render_startup", { forceDb: true });
   const scriptPath = process.env.SCRIPT;
   if (!scriptPath || !existsSyncEIO(scriptPath)) die("SCRIPT env var must point to an existing script JSON");
   const script: VideoScript = JSON.parse(readFileSyncEIO(scriptPath, "utf8"));
@@ -64,6 +75,7 @@ async function main(): Promise<number> {
   const outMp4 = `data/youtube/${script.videoId}-github-render.mp4`;
   const { chapters } = await renderOnGithubFarm({
     recovery,
+    cancel,
     toolAuthority: {
       tenantId: ADMIN_TENANT_ID, actor: "system", invokedVia: "video-render",
       internalPurpose: "Render the requested Built With Bob video",
@@ -88,6 +100,7 @@ async function main(): Promise<number> {
     // CLI runs). Fire-and-forget: the DB writer never throws (logSilentCatch) and
     // we don't await so a slow write can't stall the render poll loop.
     onProgress: (p) => {
+      if (cancel.isCancelled()) return;
       if (p.chapters && p.chapters.length) {
         void updateBwbChapters(p.chapters, { phase: p.phase, totalChapters: p.totalChapters });
       } else if (p.phase) {
@@ -98,6 +111,7 @@ async function main(): Promise<number> {
 
   // Optional delivery (otherwise just leave the MP4 on disk)
   if (process.env.DELIVER === "true") {
+    await cancel.check("post_render_thumbnail", { forceDb: true });
     // Bake a thumbnail for parity with the local builder (best-effort — a
     // missing thumbnail must not fail the render or the approval flow).
     let thumbnailPath: string | null = null;
@@ -109,7 +123,12 @@ async function main(): Promise<number> {
         if (!fs.existsSync(tp)) {
           console.log(`[gh-render] baking thumbnail...`);
           const { generateImage } = await import("../server/replit_integrations/image/client");
-          const result = await generateImage(script.thumbnailPrompt, { purpose: "customer_video_scene", isCustomerFacing: true, callerLabel: "bwb-render-github" });
+          const result = await generateImage(script.thumbnailPrompt, {
+            purpose: "customer_video_scene",
+            isCustomerFacing: true,
+            callerLabel: "bwb-render-github",
+            signal: cancel.signal,
+          });
           const m = result.match(/^data:([^;]+);base64,(.+)$/);
           if (!m) throw new Error(`generateImage returned non-data-URI (first 80): ${result.slice(0, 80)}`);
           fs.mkdirSync(path.dirname(tp), { recursive: true });
@@ -117,11 +136,13 @@ async function main(): Promise<number> {
         }
         thumbnailPath = tp;
       } catch (e: any) {
+        if (isBwbCancelError(e) || cancel.isCancelled() || e?.name === "AbortError") throw e;
         console.warn(`[gh-render] thumbnail bake failed (${e?.message || e}) — continuing without one`);
       }
       if (thumbnailPath) await recovery.file(thumbnailPath);
     }
 
+    await cancel.check("pre_delivery", { forceDb: true });
     let videoSnapshot: ReturnType<typeof createStableVideoSnapshot>;
     try {
       videoSnapshot = createStableVideoSnapshot(outMp4);
@@ -205,6 +226,23 @@ async function main(): Promise<number> {
     console.log(`[gh-render] (set DELIVER=true to ship via deliverDigitalProduct)`);
   }
   return 0;
+  } catch (err: any) {
+    if (isBwbCancelError(err) || cancel.isCancelled() || err?.name === "AbortError") {
+      const uncertain = (isBwbCancelError(err) && err.uncertainInFlight) || cancel.isUncertain();
+      console.error(`[gh-render] CANCELLED${uncertain ? " (uncertain in-flight outcome)" : ""}: ${err?.message || cancel.getReason() || "Cancelled by user"}`);
+      return uncertain ? BWB_CANCEL_UNCERTAIN_EXIT_CODE : BWB_CANCEL_EXIT_CODE;
+    }
+    if (isBwbCancelStateUnreadableError(err)) {
+      console.error(`[gh-render] FAIL: BWB recovery paused: ${err.message}`);
+      return 1;
+    }
+    throw err;
+  } finally {
+    cancel.dispose();
+  }
 }
 
-main().then((code) => process.exit(code)).catch((e) => { console.error("[gh-render] UNCAUGHT:", e); process.exit(2); });
+export function runBwbGithubCli() {
+  return main().then((code) => process.exit(code)).catch((e) => { console.error("[gh-render] UNCAUGHT:", e); process.exit(2); });
+}
+if (isBwbScriptEntrypoint("bwb-render-github")) void runBwbGithubCli();

@@ -424,7 +424,7 @@ const CAPABILITY_SECTIONS = [
       { icon: Monitor, label: "Slide Presentations", detail: "17 visual layouts including flowcharts, timelines, architecture diagrams, and metrics dashboards. 5 built-in themes. Native Google Slides with live TTS narration." },
       { icon: Eye, label: "Presentation Self-Correction", detail: "Vision-based QA scores every slide 1-10. If quality drops below 6, the system autonomously rebuilds — fixing layout, text overflow, and design issues without human intervention." },
       { icon: Mic, label: "Parallel MPEG Video Engine", detail: "Scene-based MP4 production: parallel chapter workers (up to 6 concurrent), each with own TTS + image pipeline. Ken Burns motion effects, crossfade transitions, background music mixing, auto-upload to Drive. 3-6x faster than sequential." },
-      { icon: Image, label: "Multi-Tier Image Cascade (R64.D)", detail: "Three image providers in a smart cascade: Gemini 2.5 Flash Image (fast/cheap default, ~7s) → OpenAI gpt-image-2 (premium quality fallback, ~16s) → DALL-E 3 (final fallback). Callers can flip to high-quality mode for hero shots and product photography, or force a specific model for A/B testing. Cache namespaced per quality tier so fast and high never cross-pollute." },
+      { icon: Image, label: "Current Image Routes", detail: "OpenAI Sunburst Images generation and reference editing, with existing authorized CheaperInference alternatives. Retired DALL-E routes are unavailable; Google image generation remains blocked pending a compatible Interactions adapter. Provider access and permissions still apply. Reference-file checks and quality-specific caching remain in place; legacy model names are not promises of provider availability." },
     ],
   },
   {
@@ -2677,9 +2677,9 @@ export default function LandingPage() {
 }
 
 function CookieConsent() {
-  const [dismissed, setDismissed] = useState(() =>
-    localStorage.getItem("cookie_consent_dismissed") === "true"
-  );
+  const [dismissed, setDismissed] = useState(() => {
+    try { return localStorage.getItem("cookie_consent_dismissed") === "true"; } catch { return true; }
+  });
 
   if (dismissed) return null;
 
@@ -2695,7 +2695,7 @@ function CookieConsent() {
         <Button
           size="sm"
           onClick={() => {
-            localStorage.setItem("cookie_consent_dismissed", "true");
+            try { localStorage.setItem("cookie_consent_dismissed", "true"); } catch { /* ignore restricted storage */ }
             setDismissed(true);
           }}
           data-testid="button-accept-cookies"

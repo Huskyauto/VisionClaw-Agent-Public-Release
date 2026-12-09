@@ -10,6 +10,7 @@ import { assertReportAudioUrl } from "./business-report-audio";
 import { compilationValidationFailure, compilationCorrectionStopReason } from "./company-compilation-checks";
 import { hasCompilationCorrectionApproval } from "./company-compilation-correction-policy";
 import { hasTargetedRepairApproval, TARGETED_COMPILATION_REPAIR_GRANT } from "./company-compilation-targeted-repair";
+import { ProjectProcessingWindowExpired, isProjectProcessingWindowExpired } from "./project-processing-window";
 
 export const PACKAGE_JOB_KIND = "company_report_package";
 const rows = (result: any) => result.rows || result;
@@ -42,16 +43,22 @@ export async function advanceCompanyReportPackage(job: AgentJob) {
   const tenantId = job.tenantId, state = job.payload.state as PackageState;
   if (!state?.intake || !state.reports || !Array.isArray(state.files)) throw new Error("Invalid package state");
   let leaseLost = false, renewing = false;
-  const live = async () => {
-    if (leaseLost || process.env.REPORT_EVIDENCE_HANDOFFS_DISABLED === "1") throw new Error("Package stopped or lease lost");
-    if (state.phase !== "blocked" && !packageWindowOpen(job.payload.processingWindowStartedAt || new Date(job.createdAt).toISOString()))
-      throw new Error("Package processing window expired");
+  const assertLease = async () => {
+    if (leaseLost) throw new Error("Package lease lost");
     const [row] = rows(await db.execute(sql`SELECT id FROM agent_jobs WHERE id=${job.id} AND tenant_id=${tenantId}
       AND kind=${PACKAGE_JOB_KIND} AND status='running' AND attempts=${job.attempts} AND lease_until>NOW()`));
     if (!row) { leaseLost = true; throw new Error("Package lease lost"); }
   };
+  const live = async () => {
+    await assertLease();
+    if (process.env.REPORT_EVIDENCE_HANDOFFS_DISABLED === "1") throw new Error("Package stopped");
+    if (!packageWindowOpen(job.payload.processingWindowStartedAt || new Date(job.createdAt).toISOString()))
+      throw new ProjectProcessingWindowExpired();
+  };
   const checkpoint = async () => {
-    await live();
+    // Persist already-dispatched results even when approval/pause now forbids
+    // new work. The exact tenant, attempt and live lease still fence every write.
+    await assertLease();
     const updated = rows(await db.execute(sql`UPDATE agent_jobs SET payload=jsonb_set(payload,'{state}',${JSON.stringify(state)}::jsonb)
       WHERE id=${job.id} AND tenant_id=${tenantId} AND kind=${PACKAGE_JOB_KIND}
       AND status='running' AND attempts=${job.attempts} AND lease_until>NOW() RETURNING id`));
@@ -81,8 +88,9 @@ export async function advanceCompanyReportPackage(job: AgentJob) {
   try {
     const processingStart = Date.parse(job.payload.processingWindowStartedAt || new Date(job.createdAt).toISOString());
     if (!Number.isFinite(processingStart) || Date.now() - processingStart > 24 * 60 * 60_000) {
-      state.phase = "blocked"; state.error = "Package exceeded its 24-hour processing window; retained work needs owner review.";
-      await checkpoint(); return { phase: state.phase };
+      const { holdProjectForApproval } = await import("./project-job-recovery");
+      await holdProjectForApproval(job);
+      return { deferred: true };
     }
     if (job.payload.productionVersion === 3) {
       if (state.phase !== "blocked" && state.phase !== "done") {
@@ -249,6 +257,16 @@ export async function advanceCompanyReportPackage(job: AgentJob) {
     return { deferred: true };
   } catch (error) {
     if (leaseLost) throw new Error("Package lost lease; no further dispatch allowed");
+    if (isProjectProcessingWindowExpired(error)) {
+      await checkpoint();
+      const { holdProjectForApproval } = await import("./project-job-recovery");
+      await holdProjectForApproval(job);
+      return { deferred: true };
+    }
+    const { deferCheckpointedProject } = await import("./project-job-recovery");
+    const { compilationResourceWait } = await import("./company-compilation-matrix");
+    if (compilationResourceWait(error) &&
+        await deferCheckpointedProject(job, error.cause, "compilation-preclaim")) return { deferred: true };
     state.phase = "blocked";
     const message = error instanceof Error ? error.message : "";
     const truncated = (error as any)?.code === "COMPILATION_TRUNCATED";

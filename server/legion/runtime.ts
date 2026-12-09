@@ -8,6 +8,7 @@ import { sanitizeSpawnEnv } from "../safety/spawn-env-guard";
 import { claimNodeIdentity } from "./node-store";
 import { startTailnetNode } from "./local-api";
 import { LEGION_TAG } from "./proxy-client";
+import { LegionSupervisorLifecycle } from "./supervisor-lifecycle";
 
 export function legionBackgroundConfiguration(env: NodeJS.ProcessEnv = process.env) {
   if (env.LEGION_BACKGROUND_ENABLED !== "1")
@@ -41,8 +42,9 @@ let stopping = false;
 let supervising: Promise<void> | undefined;
 let daemon: ChildProcess | undefined;
 let ready = false;
-let shutdown = new AbortController();
-export const legionShutdownSignal = () => shutdown.signal;
+let stopUnconfirmed = false;
+const lifecycle = new LegionSupervisorLifecycle();
+export const legionShutdownSignal = () => lifecycle.signal;
 export const legionRuntimeReady = () => ready && !stopping && legionBackgroundEnabled();
 
 interface Status { BackendState?: string; Version?: string; Self?: { Tags?: string[] } }
@@ -127,7 +129,7 @@ async function cycle() {
     await checkpoint(); // Never serve inference before identity is durable.
     ready = true;
     console.log(`[legion] supervised ${environment} node ready; fixed Ollama route only`);
-    void import("./warmup").then(module => module.warmLegionModel())
+    void lifecycle.warmup(() => import("./warmup"), () => ready && !stopping)
       .catch(() => console.warn("[legion] optional model warmup unavailable"));
     let lastWarmup = Date.now();
     let lastCheckpoint = Date.now();
@@ -135,7 +137,7 @@ async function cycle() {
       await delay(1000);
       if (Date.now() - lastWarmup >= 240_000) {
         lastWarmup = Date.now();
-        void import("./warmup").then(module => module.warmLegionModel())
+        void lifecycle.warmup(() => import("./warmup"), () => ready && !stopping)
           .catch(() => console.warn("[legion] optional model warmup unavailable"));
       }
       if (Date.now() - lastCheckpoint >= 30_000) {
@@ -158,6 +160,11 @@ async function cycle() {
         if (child?.pid) await checkpoint();
         await identity.releaseAfterStop();
       } else throw new Error("Legion stop unconfirmed; ownership retained");
+    } catch (error) {
+      // cycle failures are normally swallowed by the supervisor. Preserve
+      // uncertain stop/checkpoint evidence for the explicit recovery control.
+      stopUnconfirmed = true;
+      throw error;
     } finally {
       if (dir && (!child || observedStop)) await rm(dir, { recursive: true, force: true });
       daemon = undefined;
@@ -165,15 +172,15 @@ async function cycle() {
   }
 }
 
-export function startLegionSupervisor() {
-  if (supervising) return;
+export function startLegionSupervisor(options: { warmup?: boolean } = {}) {
+  if (supervising) return false;
   const configuration = legionBackgroundConfiguration();
   if (!configuration.enabled) {
     console.info(`[legion] supervisor disabled: ${configuration.reason}`);
-    return;
+    return false;
   }
+  if (!lifecycle.start(options.warmup !== false)) return false;
   stopping = false;
-  if (shutdown.signal.aborted) shutdown = new AbortController();
   supervising = (async () => {
     for (const backoff of [0, 5000, 30_000]) {
       if (stopping || !legionBackgroundEnabled()) return;
@@ -185,13 +192,22 @@ export function startLegionSupervisor() {
     }
     console.warn("[legion] restart limit reached; operator inspection required");
   })().finally(() => { supervising = undefined; });
+  return true;
 }
-export async function stopLegionSupervisor() {
+export async function stopLegionSupervisor(options: { forRecovery?: boolean } = {}) {
   stopping = true;
-  shutdown.abort();
+  lifecycle.stop(options.forRecovery !== true);
   ready = false;
   daemon?.kill("SIGTERM");
   await supervising;
   await pool?.end();
   pool = undefined;
+}
+
+/** This proves only this process's observed stop. Older instances still need
+ * the owner's independent shutdown confirmation; age is never evidence. */
+export async function stopLegionForOwnerRecovery() {
+  await stopLegionSupervisor({ forRecovery: true });
+  if (daemon || stopUnconfirmed)
+    throw new Error("Server connection stop/checkpoint remains unconfirmed; locks retained");
 }

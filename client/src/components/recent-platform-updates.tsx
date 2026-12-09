@@ -5,6 +5,26 @@ import releaseFacts from "../../../docs/release-facts.json";
 
 const updates = [
   {
+    title: "Owner Playbook Builder & Inspection Tools",
+    business: "The owner workshop at /admin/playbook-builder turns plain-text instructions into versioned drafts with reviewed synthetic test suites, retained run ledgers, exact correction approvals, and private archive exports—without auto-publishing or activating global skills.",
+    technical: "Adds owner-only Playbook Builder routes, signed exact-run queue handoffs, immutable revision/suite bindings, private Drive export verification, and playbook-inspection domain tools. Authoring and review work even while model execution is disabled; parent $1/165-call and provider limits remain.",
+  },
+  {
+    title: "Weekly Recap Reliability & Whole-Operation Drive Deadlines",
+    business: "Weekly recap jobs now honor cancellation across the whole worker without losing saved checkpoints, require explicit launch intent in owner chat so maintenance or read-only prompts never trigger paid builds, and reuse completed clips, transcripts, images, and render runs after restarts.",
+    technical: "Combines cooperative whole-worker cancel with PID-reuse guards (bwb-cancel), bounded affirmative owner-chat intent admission (bwb-web-chat-intent), crash-restart asset reuse preventing duplicate GitHub farm dispatches, and whole-operation Drive auth/upload/download deadlines without replaying uncertain uploads.",
+  },
+  {
+    title: "Advisory Owner Spend Notices, Model Trials & Guarded Lenovo Recovery",
+    business: "Owners receive a daily UTC cost breakdown and deduplicated rapid-growth alerts through verified Gmail without pausing active work, alongside manual owner model trials (GLM 5.4, MiniMax M4, GPT-6.2 Sol/Astra, CheaperInference) and an interactive Lenovo recovery checklist.",
+    technical: "Production health ticks observe agent_cost_ledger with durable dedupe claims and a production-only disable switch. Guarded Lenovo recovery requires explicit stop confirmations and exact snapshot matching under the shared inference lock. Owner model trials and CheaperInference discovery preserve reservation and no-uncertain-replay bounds.",
+  },
+  {
+    title: "December 9 Cross-App Code Review & Security Hardening",
+    business: "An application-wide code review tightened Drive file sharing and metadata access, restricted shared browser screenshots to platform admins, fixed Playbook Builder link safety and editing glitches, and hardened timeout and budget-overrun accounting.",
+    technical: "Enforced requireTenantDriveFileAccess on google_drive share/info and scoped non-admin status probes, gated /api/browser/screenshots/global/:filename to platform admins, added safeUrl() and stable step keys in Playbook Builder, guarded Playbook/Legion timeout promises against unhandled rejections, wired retainAggregateAiObservedOverrun into runCheaperBudgeted, fixed outreach spread precedence, and normalized empty tool_name in spend-notice SQL. Scoped review is not whole-platform certification.",
+  },
+  {
     title: "Mellum background work with a verified Spark backup",
     business: "Owner-approved Lenovo processing turns screened runbooks into source-backed reference material on an enabled overnight schedule. Your questions and interactive troubleshooting stay on the main assistant route; broader routine compaction remains separately gated.",
     technical: "Direct Lenovo remains primary. The installed Spark relay completed a real production arithmetic probe on the exact approved Mellum model, with token usage and ledger accounting confirmed. The minute schedule is enabled; actual outage-triggered switching is not proven. Unknown generation outcomes never authorize automatic replay.",

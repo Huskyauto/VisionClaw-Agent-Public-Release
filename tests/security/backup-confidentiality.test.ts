@@ -1,10 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { assertOwnerOnlyDriveAccess } from "../../server/lib/backup-confidentiality";
+import { notePacketReviewFilingReceipt } from "../../server/lib/packet-review-tool-policy";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 import { transformSync } from "esbuild";
+import * as driveOperations from "../../server/lib/drive-operation";
 
 test("backup access accepts inherited lower access belonging to the same direct owner", async () => {
   const owner = { type: "user", role: "owner", deleted: false,
@@ -76,14 +78,15 @@ function loadUploadFixture(options: { parentUnsafe?: boolean; fileUnsafe?: boole
   };
   const module = { exports: {} as any };
   vm.runInNewContext(transformSync(functions, { loader: "ts", format: "cjs" }).code, {
-    module, exports: module.exports, assertOwnerOnlyDriveAccess, driveRequest, URLSearchParams,
+    ...driveOperations,
+    module, exports: module.exports, assertOwnerOnlyDriveAccess, notePacketReviewFilingReceipt, driveRequest, URLSearchParams,
     Buffer, Date, console, DRIVE_API: "https://www.googleapis.com", VISIONCLAW_FOLDER_NAME: "fixture",
     getAccessToken: async () => "synthetic-token",
     buildDriveMultipartUploadBody: (args: any) => {
       assert.equal(args.metadata.parents[0], "fixture-folder");
       return args.fileBuffer;
     },
-    fetchWithTimeout: async (url: string, args: any) => {
+    driveFetch: async (url: string, args: any) => {
       uploads++;
       assert.match(url, /ignoreDefaultVisibility=true/);
       assert.equal(args.body.toString(), "synthetic backup");

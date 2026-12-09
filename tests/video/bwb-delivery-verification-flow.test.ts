@@ -12,10 +12,11 @@ import { spawnSync } from "node:child_process";
 import { build } from "esbuild";
 import { getFfprobePath } from "../../server/lib/ffmpeg-paths";
 import { FISH_VOICE_BOB_DIRECT } from "../../server/lib/fish-voice-ids";
+import { weeklyRenderHandoff } from "../helpers/bwb-weekly-handoff";
 
 const source = path.resolve("data/youtube/video-01-origin-story-v2.mp4");
 const probe = getFfprobePath();
-const wrapper = path.resolve("scripts/bwb-render-github.ts");
+const wrapper = path.resolve("scripts/bwb-weekly-render-github.ts");
 
 async function runFlow(mode: "success" | "corrupt" | "soft-fail" | "throw" | "backup-fail") {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bwb-delivery-flow-"));
@@ -26,7 +27,7 @@ async function runFlow(mode: "success" | "corrupt" | "soft-fail" | "throw" | "ba
       videoId: "weekly-offline-fixture", playlist: "The Build", title: "A steady week of showing up",
       scenes: [{ narration: "I kept showing up for my walks this week.", imagePath: "unused-fixture.png" }],
     }));
-    const bundle = path.join(dir, "wrapper.cjs");
+    const bundle = path.join(dir, "bwb-weekly-render-github.cjs");
     await build({
       entryPoints: [wrapper], outfile: bundle, bundle: true, platform: "node", format: "cjs", logLevel: "silent",
       plugins: [{
@@ -56,6 +57,7 @@ async function runFlow(mode: "success" | "corrupt" | "soft-fail" | "throw" | "ba
             ` : a.path.endsWith("bwb-job-progress") ? `
               export async function setBwbPhase(){}
               export async function updateBwbChapters(){}
+              export async function readBwbCancelState(){ return "active"; }
             ` : a.path.endsWith("delivery-pipeline") ? `
               import fs from "node:fs";
               import { createHash } from "node:crypto";
@@ -81,11 +83,14 @@ async function runFlow(mode: "success" | "corrupt" | "soft-fail" | "throw" | "ba
         },
       }],
     });
-    const child = spawnSync(process.execPath, [bundle], {
-      cwd: dir, env: {
-        PATH: process.env.PATH, SCRIPT: scriptPath, DELIVER: "true",
+    const handoff = await weeklyRenderHandoff(true, {
+        SCRIPT: scriptPath,
         FIXTURE_MODE: mode, BWB_ORCHESTRATOR_RUN_ID: "offline-fixture", BWB_JOB_KEY: "offline-fixture",
-      },
+    });
+    assert.equal(handoff.script, "scripts/bwb-weekly-render-github.ts");
+    assert.equal(handoff.env.DELIVER, "true", "the real builder must enable delivery without an inherited flag");
+    const child = spawnSync(process.execPath, [bundle], {
+      cwd: dir, env: { PATH: process.env.PATH, ...handoff.env },
       encoding: "utf8", timeout: 20_000, maxBuffer: 1024 * 1024,
     });
     assert.equal(child.error, undefined);

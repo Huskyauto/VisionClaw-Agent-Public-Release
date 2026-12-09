@@ -28,7 +28,7 @@ export type Lineage = "openai" | "anthropic" | "google" | "deepseek";
  * tree-of-thought.ts). The other three are already-in-registry models.
  */
 export const LINEAGE_DEFAULTS: Record<Lineage, string> = {
-  openai: "gpt-4o-mini",
+  openai: "gpt-5.4",
   anthropic: "claude-haiku-4-5-20251001",
   google: "gemini-2.5-flash",
   deepseek: "deepseek/deepseek-v3.2",

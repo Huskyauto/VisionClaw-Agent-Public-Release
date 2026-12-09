@@ -3,7 +3,13 @@
   "_reconciliation": "October 19: 803 -> 813, with the inline ceiling reduced to 170. November 8 follow-through: the same lexical counter finds 819. The six additions since that fixture are four company-package continuation/review/recovery registrations and two owner Engineering Reference registrations. Moving the auth-health registration is -1/+1, net zero. Inline ceiling remains 170; no conservation or safety guard was removed. Variable-path/loop-expanded handlers are not a runtime route inventory.",
   "_november17_reconciliation": "819 -> 823 verified against the last census commit: server/routes/agent-ready-package.ts +1 lexical loop registration; server/routes/auth-extra.ts +1 authenticated logout; server/routes/local-maintenance.ts +2 registrations. These are actual additions, not route moves. Inline count and its ceiling remain 170.",
   "_november26_reconciliation": "823 -> 827: four owner-only Daily AI Insights status, pause, smoke and promote registrations in server/routes/daily-ai-insights.ts. No pure move or inline growth; inline ceiling remains 170.",
-  "total": 835,
+  "_november29_reconciliation": "835 -> 839: four owner/admin-gated TubeAlfred status, start, complete and disconnect registrations in server/routes/tubealfred-oauth.ts. Genuine additions, not route moves; inline count and ceiling stay 170.",
+  "_november30_reconciliation": "839 -> 842: three owner/admin-gated recovery status, paid-request pause and exact-snapshot processing renewal registrations in server/routes/persona-cost.ts. No route moved or inline growth.",
+  "_december01_playbooks": "842 -> 845: owner-gated playbook list, action and private export download. No inline growth or moved route.",
+  "_december01_inspection": "845 -> 846: one exact-grant, credential-bound read-only API-v1 inspection route; no moved route or inline growth.",
+  "_december04_model_trials": "846 -> 848: two new owner-only Model Trials GET readiness and POST paid trial registrations. No route moved, no inline growth; inline ceiling remains 170.",
+  "_december06_legion_recovery": "848 -> 850: owner-session-only recovery GET inspection and POST exact-snapshot recovery in server/routes/legion-recovery.ts. Genuine additions, not a move; inline count and ceiling remain 170.",
+  "total": 850,
   "routesTsInline": 170,
   "inlineCeiling": 170
 }

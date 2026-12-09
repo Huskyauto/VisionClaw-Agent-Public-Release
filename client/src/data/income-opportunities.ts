@@ -1,3 +1,5 @@
+import { SPARK_REPLIT_PROGRAMS } from "../../../shared/spark-replit-business-programs";
+
 export type OpportunityCategory =
   | "Assessment"
   | "Monitoring"
@@ -23,6 +25,13 @@ export interface IncomeOpportunity {
 }
 
 export const INCOME_OPPORTUNITIES: IncomeOpportunity[] = [
+  ...SPARK_REPLIT_PROGRAMS.map(program => ({
+    slug: program.slug, name: program.name, category: program.category,
+    evidence: "Idea" as const,
+    buyer: program.buyer, problem: program.problem, entryOffer: program.entryOffer,
+    price: program.price, expansion: program.expansion, nextStep: program.nextStep,
+    actionPath: "/projects?workspace=spark-replit-income",
+  })),
   {
     slug: "ai-stack-decision-review",
     name: "AI Stack Decision Review",

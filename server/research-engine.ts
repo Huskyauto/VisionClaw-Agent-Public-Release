@@ -42,8 +42,8 @@ export const NIGHTLY_PROGRAM_NAMES = new Set([
 ]);
 
 const RESEARCH_COST_MODELS = [
-  "gpt-5",
-  "claude-sonnet-4-5",
+  "gpt-5.4",
+  "claude-sonnet-5",
   "gpt-5.6-sol",
 ];
 

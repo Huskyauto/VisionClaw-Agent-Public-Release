@@ -45,6 +45,7 @@ import {
   findFallbackModel,
 } from "../model-failover";
 import { logSilentCatch } from "./silent-catch";
+import { isSafeModelRejection } from "./project-model-recovery";
 import { MAX_PARAM_STRIPS, stripRejectedParam } from "./param-adaptation";
 
 export interface ResilientChatInput {
@@ -187,10 +188,11 @@ async function callWithParamAdaptation(
     try {
         return await client.chat.completions.create(
           createParams,
-          sdkMaxRetries === undefined ? { signal } : { signal, maxRetries: sdkMaxRetries },
+          { signal, maxRetries: 0 },
         );
     } catch (apiErr: any) {
       if (signal.aborted) throw apiErr; // deadline wins — no strip-retry
+      if (!isSafeModelRejection(apiErr, true)) throw apiErr;
       if (attempt >= maxParamStrips) throw apiErr;
       // Shared with the universal client-factory wrapper (see
       // ./param-adaptation). In practice the wrapped client usually strips the
@@ -329,6 +331,7 @@ export async function resilientChatCompletion(input: ResilientChatInput): Promis
     } catch (execErr: any) {
       // The caller's deadline ALWAYS wins — never fail over past an abort.
       if (input.signal.aborted) throw execErr;
+      if (!isSafeModelRejection(execErr)) throw await attachFriendly(execErr);
 
       lastError = execErr;
       const { reason, status } = classifyError(execErr);
@@ -411,11 +414,11 @@ export async function resilientChatCompletion(input: ResilientChatInput): Promis
         steps,
       };
     } catch (lastResortErr: any) {
-      // The super-expert failed too — surface the ORIGINAL exhaustion error
-      // (more representative of the systemic failure) with the escalation noted.
+      // Preserve the terminal attempt, especially uncertainty/partial output.
+      // An earlier safe rejection must never hide a later dispatched timeout.
       steps.push({ model: LAST_RESORT_MODEL, event: "route-error", detail: classifyError(lastResortErr).reason });
       console.warn(`[${label}] last-resort ${LAST_RESORT_MODEL} also failed: ${String(lastResortErr?.message || lastResortErr).slice(0, 200)}`);
-      lastError = lastError || lastResortErr;
+      lastError = lastResortErr;
     }
   }
 

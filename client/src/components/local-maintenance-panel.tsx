@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SparkRelayStatus, type SparkRelayData } from "./spark-relay-status";
+import { LegionRecoveryControl } from "./legion-recovery-control";
 
 type MaintenanceTask = "both" | "lenovo" | "surface";
 
@@ -189,6 +190,7 @@ export function LocalMaintenancePanel() {
       ) : data ? (
         <CardContent className="space-y-5 p-4 sm:p-5" data-testid="maintenance-content">
           {data.sparkRelay && <SparkRelayStatus data={data.sparkRelay} />}
+          <LegionRecoveryControl />
           <div className="grid gap-3 md:grid-cols-[1fr_auto]">
             <div className="rounded-md border border-border/80 bg-background/70 p-3.5">
               <div className="flex flex-wrap items-center gap-2">

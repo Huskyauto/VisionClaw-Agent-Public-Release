@@ -39,20 +39,27 @@ export async function enforceRateLimitGate(
   try {
     const rlTenant = typeof params._tenantId === "number" ? params._tenantId : undefined;
     if (rlTenant && !(params as any)._rateLimitChecked) {
-      const { checkToolRateLimitPaced, recordToolUsage, isExpensiveTool } = await import("../../tool-rate-limiter");
-      if (isExpensiveTool(name)) {
+      const { checkToolRateLimitPaced, reserveDriveToolUsage, recordToolUsage, isExpensiveTool } = await import("../../tool-rate-limiter");
+      if (isExpensiveTool(name) || name === "google_drive") {
+        // Trusted per-dispatch ALS from executeToolWithTimeout, never params.
+        const signal = name === "google_drive"
+          ? (await import("../../lib/tool-abort-context")).getCurrentToolAbortSignal()
+          : undefined;
         // PACE instead of KILL (Bob 2026-08-03) — pacing now lives in the
         // shared checkToolRateLimitPaced (tool-rate-limiter.ts) so this path
         // and guarded-tool-executor can't drift apart again (2026-08-08:
         // Felix's research runs were dying on the guarded path, which lacked
         // the pacing this middleware had). Minute-window-full waits once
         // (≤70s); hour/day ceilings still hard-deny.
-        const rl = await checkToolRateLimitPaced(rlTenant, name);
+        const rl = name === "google_drive"
+          ? await reserveDriveToolUsage(rlTenant, signal)
+          : await checkToolRateLimitPaced(rlTenant, name);
+        if (signal?.aborted) return { error: "Trusted execution deadline exceeded before dispatch" };
         if (!rl.allowed) {
           console.warn(`[executeTool] RATE LIMITED tool=${name} tenant=${rlTenant} reason=${rl.reason}`);
           return { error: `RATE LIMITED: ${rl.reason}${(await import("../../tool-rate-limiter")).rateLimitAlternatesHint(name, rl.window)}` };
         }
-        recordToolUsage(rlTenant, name);
+        if (name !== "google_drive") recordToolUsage(rlTenant, name);
         (params as any)._rateLimitChecked = true;
       }
     }
@@ -86,7 +93,7 @@ export async function enforceRateLimitGate(
       "generate_evidence_docket", "sandbox_run", "revenue_mission_draft_experiment",
       "jury_triage", "bwb_weekly_build",
     ]);
-    let expensive = HARDCODED_EXPENSIVE.has(name);
+    let expensive = name === "google_drive" || HARDCODED_EXPENSIVE.has(name);
     try {
       const mod = await import("../../tool-rate-limiter");
       // Prefer canonical exported snapshot (auto-derived from EXPENSIVE_TOOLS).

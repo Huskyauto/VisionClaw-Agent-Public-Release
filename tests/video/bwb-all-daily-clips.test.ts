@@ -16,10 +16,15 @@ async function offlineDrive(files: any[]) {
     plugins: [{
       name: "offline-bwb",
       setup(b) {
-        b.onResolve({ filter: /server\/(google-drive|video-editor|safety\/spawn-env-guard|lib\/ffmpeg-paths)$|^node:child_process$/ },
+        b.onResolve({ filter: /server\/(google-drive|video-editor|safety\/spawn-env-guard|lib\/ffmpeg-paths|lib\/bwb-job-progress)$|^node:child_process$|\.\/bwb-job-progress$/ },
           a => ({ path: a.path, namespace: "offline-bwb" }));
         b.onLoad({ filter: /.*/, namespace: "offline-bwb" }, a => ({
-          contents: a.path.endsWith("google-drive") ? `
+          contents: a.path.endsWith("bwb-job-progress") ? `
+            export async function readBwbCancelState(){ return "active"; }
+            export async function setBwbPhase(){}
+            export async function updateBwbChapters(){}
+            export async function bumpBwbHeartbeat(){}
+          ` : a.path.endsWith("google-drive") ? `
             export async function driveJson(){return {files:globalThis.fixture.files};}
             export async function driveRequest(url){
               globalThis.fixture.downloads.push(url);
@@ -41,6 +46,7 @@ async function offlineDrive(files: any[]) {
               globalThis.writeFileSync(args[args.length-1],new Uint8Array([1]));
               return {status:0};
             }
+            export function spawn(){ throw new Error("unexpected spawn in offline fixture"); }
           `,
         }));
       },

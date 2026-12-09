@@ -1,6 +1,8 @@
 import { MODEL_REGISTRY, type ModelInfo, getClientForModel, markSubscriptionFailed, markProviderUnhealthy, getUnhealthyProviders, resetProviderHealth, LAST_RESORT_MODEL, RETIRED_MODEL_IDS, isSyntheticEvaluationModel } from "./providers";
 
 import { logSilentCatch } from "./lib/silent-catch";
+import { isSafeModelRejection } from "./lib/project-model-recovery";
+import { isOwnerOnlyFinalDecisionModel } from "./model-registry";
 export type FailoverReason =
   | "rate_limit"
   | "billing"
@@ -238,6 +240,7 @@ export function findFallbackModel(
 ): ModelInfo | null {
   const failedModel = MODEL_REGISTRY.find((m) => m.id === failedModelId);
   if (!failedModel) return null;
+  if (isOwnerOnlyFinalDecisionModel(failedModelId)) return null;
 
   // LAST-RESORT guard (Bob 2026-07-01): the super-expert escalation model is
   // NEVER a generic failover candidate — it is METERED and reachable ONLY via
@@ -252,22 +255,29 @@ export function findFallbackModel(
       m.id !== LAST_RESORT_MODEL &&
       !RETIRED_MODEL_IDS.has(m.id) &&
       !isSyntheticEvaluationModel(m.id) &&
+      !isOwnerOnlyFinalDecisionModel(m.id) &&
+      (failedModel.capabilities ?? []).every(capability => m.capabilities?.includes(capability)) &&
       m.id !== "auto" &&
       !m.id.startsWith("auto-"),
   );
-  const candidates = excludeProviders
+  const eligible = excludeProviders
     ? base.filter((m) => !excludeProviders.has(m.provider))
     : base;
+  // Prefer included/cheap alternatives inside the existing quality tier. The
+  // normal resolver still enforces grants, prices and paid reservation.
+  const rank = (m: ModelInfo) => m.provider === "replit" || m.costClass === "free" ? 0 : m.costClass === "cheap" ? 1 : 2;
+  const candidates = [...eligible].sort((a, b) => rank(a) - rank(b));
 
   const sameTierSameProvider = candidates.find(
     (m) => m.id !== failedModelId && m.provider === failedModel.provider && m.tier === failedModel.tier
   );
-  if (sameTierSameProvider) return sameTierSameProvider;
+  if (sameTierSameProvider && rank(sameTierSameProvider) === 0) return sameTierSameProvider;
 
   const sameTierDiffProvider = candidates
     .filter((m) => m.id !== failedModelId && m.tier === failedModel.tier && m.provider !== failedModel.provider)
-    .sort((a, b) => PROVIDER_PRIORITY.indexOf(a.provider) - PROVIDER_PRIORITY.indexOf(b.provider));
+    .sort((a, b) => rank(a) - rank(b) || PROVIDER_PRIORITY.indexOf(a.provider) - PROVIDER_PRIORITY.indexOf(b.provider));
   if (sameTierDiffProvider.length > 0) return sameTierDiffProvider[0];
+  if (sameTierSameProvider) return sameTierSameProvider;
 
   const fallbackTiers = TIER_FALLBACK_ORDER[failedModel.tier] || [];
   for (const tier of fallbackTiers) {
@@ -376,7 +386,10 @@ export async function executeWithFailover<T>(
           failoverReason: `${primaryProvider} unhealthy`,
           failoverClassification: "auth",
         };
-      } catch (_silentErr) { logSilentCatch("server/model-failover.ts", _silentErr); }
+      } catch (_silentErr) {
+        if (!isSafeModelRejection(_silentErr)) throw _silentErr;
+        logSilentCatch("server/model-failover.ts", _silentErr);
+      }
     }
   }
 
@@ -405,7 +418,7 @@ export async function executeWithFailover<T>(
       }
     }
 
-    if (shouldFailover(reason)) {
+    if (shouldFailover(reason) && isSafeModelRejection(execError)) {
       const excludedProviders = new Set<string>();
       if (primaryProvider) excludedProviders.add(primaryProvider);
       if (errProvider && errProvider !== primaryProvider) excludedProviders.add(errProvider);
@@ -434,6 +447,7 @@ export async function executeWithFailover<T>(
             failoverClassification: reason,
           };
         } catch (fbError: any) {
+          if (!isSafeModelRejection(fbError)) throw fbError;
           const fbClassified = classifyError(fbError);
           const fbMsg = String(fbError?.message || "");
           console.warn(`[failover] ${fallback.id} (${fallback.provider}) failed: ${fbClassified.reason} — ${fbMsg.slice(0, 60)}`);

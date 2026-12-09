@@ -1,5 +1,59 @@
 # Daily AI Insights — owner operations
 
+## Shared daily quota exclusion (unpublished)
+
+Daily AI Insights is outside the ordinary shared $30/day allowance. Its fixed
+owner CLI establishes the trusted workload scope, including normal resumption;
+no request flag or job metadata can opt other work in. Nested paid requests
+retain bounded reservations, actual-cost accounting, uncertain holds and the
+paid-request stop. Existing included-only synthesis routes, model access,
+daily admission, pause, lease, cooldown and uncertainty rules are unchanged.
+The owner recovery panel shows its recorded costs and covered holds separately.
+See `docs/project-recovery-budget-coverage.md`; this is not free inference,
+permission to retry uncertain work, or proof the unpublished code is live.
+
+## Morning intake repair — November 29 (unpublished)
+
+Production's November 29 scheduled output contained zero inputs. Its retained
+second-sweep cursor visited dates only through November 28, while the November
+29 folder already held reports from four contributors. A carried month listing
+does not discover a folder created after that listing; completing that sweep
+did not refresh it during the same daily admission.
+
+Each run now spends at most half the existing ten-page listing budget on a
+fresh canonical root/month/today probe, checkpoints discovered files, and reads
+today's reports ahead of older pending files. Historical continuation remains
+durable and receives the remaining page budget. An incomplete daily probe is
+an explicit coverage warning, not proof that contributors did not upload.
+Newer validated revisions supersede earlier revisions in synthesis; original
+Drive files and existing receipts remain unchanged.
+
+Offline regressions reproduce the missed-folder/backlog case and exercise
+paginated daily discovery plus revision selection. Daily admission, pause,
+owner authorization, byte/read budgets and uncertain-outcome quarantine are
+unchanged. This source correction is not proof of production activation.
+An owner-authorized manual recovery review is separate from the failed
+scheduled output and must not be represented as a successful cron rerun or
+used to reset production admission/uncertain-input records.
+
+Verification: all 30 focused daily-insights and packaged capability-reader
+checks passed; stale-string and agent-wiring gates passed (existing advisory
+warnings only). Scoped independent review found no safety blocker and one LOW
+limitation: fresh-probe continuation and terminal-gap detail are temporary
+until normal warning persistence, although discovered file IDs are checkpointed
+after each page and historical continuation stays durable. The daily priority
+probe intentionally starts fresh next admission; very large current-day
+hierarchies can remain incomplete within its bounded allocation and are reported
+as such. No claim of exhaustive hierarchy coverage is made.
+
+The separate substantive November 29 manual recovery review was filed in the
+existing day folder and verified by exact content read-back:
+https://docs.google.com/document/d/REDACTED_DRIVE_FILE_ID/edit .
+It uses four contributors' reports and Claude's corrected v002; CUE Bot was
+absent from the day folder when checked. Original reports and scheduled notice
+were preserved. Production inventory/admission/quarantine records were not
+mutated, and no additional application model synthesis was dispatched.
+
 ## Unpublished closure checks — November 26
 
 All 58 focused daily/reports checks passed locally after these corrections:
@@ -47,10 +101,19 @@ live in owner-scoped PostgreSQL completed job records, not ephemeral disk.
 Source files, permissions and external bot schedules are not changed.
 
 The current filing guide is
-`project-assets/daily-ai-insights/00-READ-FIRST__daily-ai-insights-agent-guide__v002.md`.
-The staged v003 roster amendment in that directory adds `claude` alongside
-`muse-spark`, `grok-bot`, `instinct-bot` and `cue-bot`, without changing protocol
-1.1 or overwriting the shared historical guide. It is not claimed uploaded.
+`project-assets/daily-ai-insights/00-READ-FIRST__daily-ai-insights-agent-guide__v004.md`.
+It consolidates v002 and the staged v003 roster amendment, explicitly includes
+all five contributors, and corrects heading/metadata instructions without
+changing protocol 1.1. It was uploaded to the existing shared root and verified
+by exact content read-back on November 27:
+https://docs.google.com/document/d/REDACTED_DRIVE_FILE_ID/edit .
+Earlier guides and reports were preserved. The companion copy-and-send message
+is prepared separately; bot acknowledgment or direct distribution is not claimed.
+That guide correction alone did not repair or verify production discovery,
+highest-revision selection, late-arrival handling or the empty morning review.
+The November 29 source repair above addresses fresh daily discovery and
+highest-validated-revision selection; production activation still requires
+publication and subsequent operational evidence.
 Invalid/mismatched reports are not processed; status identifies their Drive IDs.
 
 ## Schedule and activation evidence
@@ -99,8 +162,23 @@ source change or publication. It reads at most 20 files/1 MiB, discovers at most
 synthesis quality, bot access, live scheduling or implementation.
 
 ## Evidence and handoff
-Real daily synthesis uses one existing flat/subscription model dispatch, SDK
-retries disabled, metered fallback forbidden. Six guarded primary-citation
+Real daily synthesis pins Replit GPT-5.4 first, then the existing Profundo
+Claude Sonnet 5 flat lane only after an explicit HTTP 429 rejection without
+partial-output/usage evidence, or before-dispatch route unavailability.
+SDK/parameter-adaptation retries are disabled and Profundo's optional retry
+is not enabled. Metered fallback remains forbidden.
+Both rejected/unavailable routes persist a delayed recovery record: at most
+three rounds per Chicago day (two route attempts each), at least 15 minutes
+apart and no earlier than a supplied Retry-After. The existing heartbeat
+resumes eligible rounds under the same owner pause and lease controls.
+The private status API exposes route outcomes, round count and retry time;
+exhaustion is `providers_exhausted`, not a completed review.
+Timeouts, aborts, partial output, invalid synthesis, and uncertain transport
+failures do not enable another generation; existing quarantine remains.
+Successful reviews persist the actual route/model receipt before delivery.
+This source repair does not clear prior production quarantine or retry today's
+consumed attempt; publication and operational recovery are separate.
+Six guarded primary-citation
 retrieval attempts maximum; retrieval or a quote match is NOT independent truth.
 Report section excerpts are bounded and omissions explicitly disclosed.
 Existing-platform comparison uses a small fixed source sample; missing features

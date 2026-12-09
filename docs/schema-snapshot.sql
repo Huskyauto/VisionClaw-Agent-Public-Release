@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict ywHBDhwqT1mh7Fcj74eEDKEa3vbEGAjk0ghjW6ttD4PELHyBPyLUCRDLsbuTNMU
+\restrict ol30qNXLMx0VQhgfZtLCpoG90ipcoRYtyq6rmcMlVcEuYVr1Vv9wP50c9zEHISU
 
 -- Dumped from database version 16.10
 -- Dumped by pg_dump version 16.10
@@ -5076,7 +5076,7 @@ CREATE TABLE public.heartbeat_tasks (
     cron_expression text DEFAULT '*/30 * * * *'::text NOT NULL,
     enabled boolean DEFAULT true NOT NULL,
     prompt_content text NOT NULL,
-    model text DEFAULT 'gpt-5-nano'::text NOT NULL,
+    model text DEFAULT 'gpt-5.4'::text NOT NULL,
     last_run_at timestamp without time zone,
     next_run_at timestamp without time zone,
     created_at timestamp without time zone DEFAULT now() NOT NULL,
@@ -7802,6 +7802,31 @@ CREATE SEQUENCE public.plans_id_seq
 --
 
 ALTER SEQUENCE public.plans_id_seq OWNED BY public.plans.id;
+
+
+--
+-- Name: playbook_artifacts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.playbook_artifacts (
+    id text NOT NULL,
+    tenant_id integer NOT NULL,
+    book_id text NOT NULL,
+    sha256 text NOT NULL,
+    data text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: playbook_workspaces; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.playbook_workspaces (
+    tenant_id integer NOT NULL,
+    state jsonb NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
 
 
 --
@@ -15603,6 +15628,22 @@ ALTER TABLE ONLY public.plans
 
 
 --
+-- Name: playbook_artifacts playbook_artifacts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.playbook_artifacts
+    ADD CONSTRAINT playbook_artifacts_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: playbook_workspaces playbook_workspaces_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.playbook_workspaces
+    ADD CONSTRAINT playbook_workspaces_pkey PRIMARY KEY (tenant_id);
+
+
+--
 -- Name: policy_audit policy_audit_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -19403,6 +19444,20 @@ CREATE INDEX idx_plans_tenant_status ON public.plans USING btree (tenant_id, sta
 
 
 --
+-- Name: idx_playbook_artifacts_tenant_book; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_playbook_artifacts_tenant_book ON public.playbook_artifacts USING btree (tenant_id, book_id);
+
+
+--
+-- Name: idx_playbook_workspaces_tenant; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_playbook_workspaces_tenant ON public.playbook_workspaces USING btree (tenant_id);
+
+
+--
 -- Name: idx_pn_tenant_plan; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -22159,6 +22214,22 @@ ALTER TABLE ONLY public.plans
 
 
 --
+-- Name: playbook_artifacts playbook_artifacts_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.playbook_artifacts
+    ADD CONSTRAINT playbook_artifacts_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+
+--
+-- Name: playbook_workspaces playbook_workspaces_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.playbook_workspaces
+    ADD CONSTRAINT playbook_workspaces_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+
+--
 -- Name: policy_audit policy_audit_matched_policy_id_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -22920,5 +22991,5 @@ ALTER TABLE public.skill_optimization_versions ENABLE ROW LEVEL SECURITY;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict ywHBDhwqT1mh7Fcj74eEDKEa3vbEGAjk0ghjW6ttD4PELHyBPyLUCRDLsbuTNMU
+\unrestrict ol30qNXLMx0VQhgfZtLCpoG90ipcoRYtyq6rmcMlVcEuYVr1Vv9wP50c9zEHISU
 

@@ -142,10 +142,13 @@ export async function extractWeeklyTranscripts(
   urls: string[],
   onTranscript?: (transcript: YouTubeTranscript) => Promise<void>,
   cachedTranscript?: (url: string) => YouTubeTranscript | undefined,
+  cancelOpts?: { checkCancel?: (stage: string) => Promise<void>; signal?: AbortSignal },
 ): Promise<{ transcripts: YouTubeTranscript[]; failures: { url: string; error: string }[] }> {
+  const { isBwbCancelError, isBwbCancelStateUnreadableError } = await import("../../server/lib/bwb-cancel");
   const transcripts: YouTubeTranscript[] = [];
   const failures: { url: string; error: string }[] = [];
   for (const url of urls) {
+    await cancelOpts?.checkCancel?.("transcription");
     const cached = cachedTranscript?.(url);
     if (cached?.url === url && cached.transcript?.trim()) {
       transcripts.push(cached);
@@ -158,6 +161,7 @@ export async function extractWeeklyTranscripts(
       console.log(`[yt-transcript]   ✓ "${t.title}" (${t.durationSeconds}s, ${t.transcript.length} chars)`);
       transcripts.push(t);
     } catch (e: any) {
+      if (isBwbCancelError(e) || isBwbCancelStateUnreadableError(e)) throw e;
       const error = e?.message || String(e);
       console.warn(`[yt-transcript]   ✗ ${url} — ${error}`);
       failures.push({ url, error });

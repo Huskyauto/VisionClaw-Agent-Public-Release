@@ -1,4 +1,5 @@
 import { extractBwbWeekWindow, extractBwbWeightFacts, isBwbWeeklyRecapBrief } from "../build-video-from-brief";
+import { hasAffirmativeBwbWeeklyCreationIntent } from "./bwb-web-chat-intent";
 
 type FelixIdentity = { id: number; name: string };
 type PolicyResult = { action: string; reason?: string };
@@ -17,7 +18,7 @@ export async function launchBwbWeeklyRecapFromOwnerWebChat(
   content: string,
   deps: BwbOwnerWebChatDeps,
 ): Promise<{ jobId: string; response: string; toolOutput: any } | null> {
-  if (!isBwbWeeklyRecapBrief(content) || !deps.ownerAuthorized) return null;
+  if (!deps.ownerAuthorized || !hasAffirmativeBwbWeeklyCreationIntent(content) || !isBwbWeeklyRecapBrief(content)) return null;
   if (deps.tenantId !== 1) throw new Error("BWB owner web-chat launch requires owner tenant 1");
 
   const felix = await deps.resolveFelix();

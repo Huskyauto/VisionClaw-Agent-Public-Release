@@ -144,8 +144,9 @@ function isRetryableProfundoFailure(err: unknown): boolean {
 }
 
 /**
- * Background-only resilience boundary. A transient failure from the Profundo
- * flat-rate lane is retried exactly once through the existing zero-cost fallback.
+ * Background-only resilience boundary. Standard routine models prefer pinned
+ * included lanes, then eligible existing grants, only on proven rejection.
+ * Native timeouts and partial output are never automatically replayed.
  */
 export async function createBackgroundCompletion(
   params: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming,
@@ -154,6 +155,12 @@ export async function createBackgroundCompletion(
   const requestedModel = String(params?.model || "");
   const resolve = options.resolve ?? resolveClientForModel;
   if (!resolve) throw new Error("[providers] recovery lane was not configured");
+  if (["gpt-5.4", "claude-sonnet-5"].includes(requestedModel)) {
+    const [{ recoverBackgroundCompletion }, { cheaperAutomaticAllowed }] = await Promise.all([
+      import("./lib/project-model-recovery"), import("./lib/cheaper-inference-automatic"),
+    ]);
+    return recoverBackgroundCompletion(params, options.tenantId, resolve, cheaperAutomaticAllowed(options.tenantId));
+  }
   const first = await resolve(requestedModel, options.tenantId);
   try {
     return await first.client.chat.completions.create({ ...params, model: first.actualModelId });
@@ -162,7 +169,8 @@ export async function createBackgroundCompletion(
     const usedProfundo =
       first.route === "profundo" ||
       Reflect.get(first.client, PROFUNDO_CLIENT_MARKER) === true;
-    if (!usedProfundo || !isRetryableProfundoFailure(err)) throw err;
+    const { isSafeModelRejection } = await import("./lib/project-model-recovery");
+    if (!usedProfundo || !isRetryableProfundoFailure(err) || !isSafeModelRejection(err)) throw err;
     markProviderImmediatelyUnhealthy(
       "profundo",
       `background retry: ${String(details.message || "transient failure").slice(0, 60)}`,

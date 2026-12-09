@@ -29,6 +29,11 @@ import { existsSyncEIO } from "./eio-read";
  * prod image built before this change) so behaviour degrades to the previous
  * path rather than hard-failing on a missing file.
  */
+/** Generic render modules stay dormant when imported by the weekly-only host. */
+export function isBwbScriptEntrypoint(name: string): boolean {
+  const base = path.basename(process.argv[1] || "");
+  return base === `${name}.ts` || base === `${name}.cjs`;
+}
 export function bwbScriptCommand(scriptRelPath: string): { cmd: string; args: string[] } {
   const base = path.basename(scriptRelPath).replace(/\.[cm]?ts$/, "");
   const isProd =

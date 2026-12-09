@@ -1,4 +1,6 @@
 import { db } from "../db";
+import { currentTenantId, withTenantContext } from "./tenant-context";
+import { createBudgetedAnthropic } from "./budgeted-anthropic";
 import { sql } from "drizzle-orm";
 import { getGmailDirectAccessToken } from "./gmail-direct-token";
 import fs from "fs/promises";
@@ -14,7 +16,7 @@ const GMAIL_INBOX_ID = GMAIL_INGEST_ADDRESS ? `gmail:${GMAIL_INGEST_ADDRESS}` : 
 // R125+13.7 (architect LOW closed): env-overridable so operations can swap
 // providers without a deploy if Anthropic is degraded. Default stays pinned
 // to the model the smoke tests + cost math were tuned for.
-const CLASSIFIER_MODEL = process.env.INBOX_CLASSIFIER_MODEL || "claude-sonnet-4-5";
+const CLASSIFIER_MODEL = process.env.INBOX_CLASSIFIER_MODEL || "claude-sonnet-5";
 const BWB_IDEAS_DIR = path.join(process.cwd(), "data", "youtube", "scripts");
 const MAX_BODY_FOR_CLASSIFY = 8000;
 
@@ -119,7 +121,7 @@ function buildAllowlistQuery(allowlist: Set<string>, sinceDays: number): string 
  * Single-call structured classification. Anthropic JSON mode.
  * Returns kind + confidence + 1-sentence summary + rationale.
  */
-async function classifyMessage(opts: { from: string; subject: string; body: string }): Promise<Classification> {
+async function classifyMessage(opts: { tenantId: number; from: string; subject: string; body: string }): Promise<Classification> {
   const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
   const body = opts.body.slice(0, MAX_BODY_FOR_CLASSIFY);
 
@@ -150,12 +152,12 @@ ${body.replace(/<\/?UNTRUSTED_EMAIL>/gi, "[tag-stripped]")}
 
 Return STRICT JSON only.`;
 
-  const resp = await client.messages.create({
+  const resp = await withTenantContext({ tenantId: opts.tenantId, source: "background-job" }, () => createBudgetedAnthropic(client, {
     model: CLASSIFIER_MODEL,
     max_tokens: 400,
     system: sys,
     messages: [{ role: "user", content: user }],
-  });
+  }));
 
   const text = resp.content
     .filter((b: any) => b.type === "text")
@@ -307,6 +309,7 @@ export async function ingestGmailInbox(opts?: {
 }): Promise<IngestSummary> {
   const t0 = Date.now();
   const tenantId = opts?.tenantId ?? ADMIN_TENANT_ID;
+  if (currentTenantId() !== null && currentTenantId() !== tenantId) throw new Error("Inbox ingestion trusted tenant mismatch");
   const sinceDays = opts?.sinceDays ?? 2;
   const dryRun = opts?.dryRun ?? false;
   const maxMessages = opts?.maxMessages ?? 100;
@@ -457,7 +460,7 @@ export async function ingestGmailInbox(opts?: {
 
     let classification: Classification;
     try {
-      classification = await classifyMessage({ from, subject, body: text || html.replace(/<[^>]+>/g, " ") });
+      classification = await classifyMessage({ tenantId, from, subject, body: text || html.replace(/<[^>]+>/g, " ") });
     } catch (e: any) {
       summary.errors.push({ where: "classify", error: e.message, messageId: id });
       continue;

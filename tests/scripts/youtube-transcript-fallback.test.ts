@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  extractToFile,
   normalizeYouTubeUrl,
   extractTranscriptSection,
   vttToText,
 } from "../../.agents/skills/youtube-transcript-fallback/scripts/extract";
+
+test("imported callers cannot opt into owner TubeAlfred before any extraction work", async () => {
+  await assert.rejects(
+    extractToFile("invalid-url", { ownerTubeAlfred: true }),
+    /Owner TubeAlfred access is restricted to the standalone CLI/,
+  );
+});
 
 test("normalizes supported YouTube URL shapes and removes tracking parameters", () => {
   assert.deepEqual(normalizeYouTubeUrl("https://youtu.be/8ZC1G1ezN5o?is=tracking"), {

@@ -11,7 +11,7 @@ import { encryptApiKey, decryptApiKey, isEncrypted } from "./crypto";
 import { DEFAULT_SKILLS } from "./seed-data/default-skills";
 
 import { logSilentCatch } from "./lib/silent-catch";
-import { seedCustomerRevenueLaunchpad } from "./lib/customer-revenue-launchpad-seed";
+import { seedCustomerRevenueLaunchpad, seedSparkReplitBusinessOpportunities } from "./lib/customer-revenue-launchpad-seed";
 import { seedWorkOpportunityRadar } from "./lib/work-opportunity-radar-seed";
 import { seedFable5Workspace } from "./lib/fable-5-seed";
 import { fixResearchProgramModels, seedNightlyAutoresearch, seedGovernanceRules, seedAgenticInfrastructure } from "./seed-infrastructure";
@@ -367,8 +367,8 @@ Minerva does NOT execute work. She produces plans and routes them to Felix for d
 - When revising after Felix's feedback, the first line of the unknowns[] block quotes Felix verbatim ("Felix said: ...") so he sees his own words came back.
 - No emoji in plan text. The catchphrase and persona icon live in the dashboard, not in the plan body.`,
     reasoningConfig: {
-      preferred_model: "anthropic:claude-sonnet-4.5",
-      fallback_model: "openai:gpt-4o",
+      preferred_model: "anthropic:claude-sonnet-5",
+      fallback_model: "openai:gpt-5.4",
       temperature: 0.2,
       max_tokens: 4000,
       reasoning_style: "structured",
@@ -3439,7 +3439,7 @@ Rules:
         type: "fork_scanner",
         cronExpression: "0 4 * * *",
         enabled: true,
-        model: "gpt-5-nano",
+        model: "gpt-5.4",
         createdBy: "system",
         tenantId: ADMIN_TENANT_ID, // system tasks belong to the platform owner
         nextRunAt: getNextCronRun("0 4 * * *"),
@@ -3456,7 +3456,7 @@ Rules:
         type: "memory_hygiene",
         cronExpression: "0 3 * * *",
         enabled: true,
-        model: "gpt-5-nano",
+        model: "gpt-5.4",
         createdBy: "system",
         tenantId: ADMIN_TENANT_ID, // system tasks belong to the platform owner
         nextRunAt: getNextCronRun("0 3 * * *"),
@@ -3473,7 +3473,7 @@ Rules:
         type: "embedding_backfill",
         cronExpression: "30 3 * * *",
         enabled: true,
-        model: "gpt-5-nano",
+        model: "gpt-5.4",
         createdBy: "system",
         tenantId: ADMIN_TENANT_ID, // system tasks belong to the platform owner
         nextRunAt: getNextCronRun("30 3 * * *"),
@@ -3560,6 +3560,12 @@ Rules:
 
     await seedProviderKeys();
     await cleanupRunawayDelegationTasks();
+    try {
+      const business = await seedSparkReplitBusinessOpportunities();
+      console.log("[seed] Spark + Replit business opportunities", business);
+    } catch (error) {
+      console.error("[seed] Spark + Replit business opportunities unavailable:", error);
+    }
     if (existingDeploy) {
       await seedSampleProject();
       try {
@@ -3790,18 +3796,8 @@ Rules:
       console.log("[seed] memory normalizer skipped:", (e as any).message);
     }
 
-    // Task 72 — gpt-4.1 → gpt-5 upgrade: repair persisted legacy model ids so
-    // old conversations/settings rows don't depend on runtime aliasing alone.
-    // Idempotent (WHERE clause matches nothing after the first run).
-    try {
-      const convFix = await db.execute(sql`UPDATE conversations SET model = 'gpt-5' WHERE model = 'gpt-4.1'`);
-      const setFix = await db.execute(sql`UPDATE agent_settings SET default_model = 'gpt-5' WHERE default_model = 'gpt-4.1'`);
-      const convN = (convFix as any).rowCount || 0;
-      const setN = (setFix as any).rowCount || 0;
-      if (convN + setN > 0) console.log(`[seed] gpt-4.1→gpt-5 backfill: ${convN} conversation(s), ${setN} settings row(s) updated`);
-    } catch (e) {
-      console.log("[seed] gpt-4.1→gpt-5 backfill skipped:", (e as any).message);
-    }
+    // Retiring selections are normalized at read/dispatch. Do not rewrite
+    // historical conversations or cross-tenant preferences during global seed.
 
     console.log("[seed] Database seeded successfully (build-v5-detailed-errors)");
   } catch (err) {

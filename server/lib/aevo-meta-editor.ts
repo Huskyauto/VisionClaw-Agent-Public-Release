@@ -336,19 +336,17 @@ export async function gatherEvidence(opts: {
 export type LlmCallback = (prompt: string, system: string) => Promise<string>;
 
 export const defaultLlmCallback: LlmCallback = async (prompt, system) => {
-  const Anthropic = (await import("@anthropic-ai/sdk")).default;
-  const anthropic = new Anthropic();
-  const result: any = await anthropic.messages.create({
-    model: "claude-haiku-4-5",
+  const { createBackgroundCompletion } = await import("../providers");
+  // Routine proposals use included lanes, not an unscoped native paid SDK.
+  // Existing held-out evaluation/jury approval remains outside this callback.
+  const result = await createBackgroundCompletion({
+    model: "gpt-5.4",
     max_tokens: 8000,
-    system,
-    messages: [{ role: "user", content: prompt }],
+    messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
   });
-  const txt = (result.content || [])
-    .filter((b: any) => b.type === "text")
-    .map((b: any) => b.text)
-    .join("\n");
-  return txt.trim();
+  const text = result.choices?.[0]?.message?.content;
+  if (typeof text !== "string" || !text.trim()) throw new Error("AEvo proposal returned no usable text");
+  return text.trim();
 };
 
 const META_SYSTEM_PROMPT = `You are AEvo, a meta-editor for output-skill playbooks in the VisionClaw platform.

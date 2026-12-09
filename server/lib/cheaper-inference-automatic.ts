@@ -77,12 +77,12 @@ export function parseCheaperCatalog(body: any): CheaperCatalogEntry[] {
   const discoveryEndpoints: Record<string, string> = {
     decision: "/v1/decisions", embedding: "/v1/embeddings",
     speech: "/v1/audio/speech", transcription: "/v1/audio/transcriptions", realtime: "/v1/realtime",
-    rerank: "/v1/rerank",
+    rerank: "/v1/rerank", extraction: "/v1/extractions",
   };
   return body.data.flatMap((m: any): CheaperCatalogEntry[] => {
     if (typeof m?.id !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,119}$/.test(m.id) ||
         ids.has(m.id) || !["text", "image", "video", ...Object.keys(discoveryEndpoints)].includes(m.type) ||
-        !(m.type === "text" ? ["/v1/chat/completions", "/v1/responses", "/v4/ai/batch"] :
+        !(m.type === "text" ? ["/v1/chat/completions", "/v1/responses", "/v4/ai/batch", "/v1/completions"] :
           m.type === "image" ? ["/v1/images/generations", "/v1/images/edits", "/v1/chat/completions"] :
           Object.hasOwn(discoveryEndpoints, m.type) ? [discoveryEndpoints[m.type]] :
           ["/v1/videos/generations"]).includes(m.endpoint)) {
@@ -101,7 +101,7 @@ export function parseCheaperCatalog(body: any): CheaperCatalogEntry[] {
     // Recognized discovery-only modality, not a chat/media dispatch capability.
     // Validate its identity and exact endpoint, but never admit it for inference.
     if (Object.hasOwn(discoveryEndpoints, m.type) ||
-        (m.type === "text" && m.endpoint === "/v4/ai/batch") ||
+        (m.type === "text" && ["/v4/ai/batch", "/v1/completions"].includes(m.endpoint)) ||
         (m.type === "image" && ["/v1/images/edits", "/v1/chat/completions"].includes(m.endpoint))) return [];
     const context = m.type !== "text" ? 0 : Number(m.context_length);
     if (m.type === "text" && (!Number.isSafeInteger(context) || context < 1 || context > 10_000_000)) {
@@ -177,7 +177,7 @@ export function cheaperRequestMaximum(payload: any, entry: CheaperCatalogEntry):
     Buffer.byteLength(JSON.stringify(payload), "utf8") * 4 + messages.length * 64 + 4096);
   const cost = (inputBound * entry.maximumInput +
     payload.max_completion_tokens * entry.maximumOutput) / 1_000_000;
-  if (!Number.isFinite(cost) || cost < 0 || cost > 20) throw new Error("CheaperInference request exceeds the $20 shared budget bound");
+  if (!Number.isFinite(cost) || cost < 0 || cost > 20) throw new Error("CheaperInference request exceeds the $20 per-request bound");
   return Math.max(0.01, cost);
 }
 
@@ -185,6 +185,7 @@ interface BudgetDeps {
   reserve: (args: { tenantId: number; attemptKey: string; maximumCostCents: number }) =>
     Promise<{ id: number; attemptKey: string }>;
   settle: (args: { tenantId: number; reservationId: number; attemptKey: string; actualCostCents: number }) => Promise<unknown>;
+  overrun?: (args: { tenantId: number; reservationId: number; attemptKey: string; observedCostCents: number }) => Promise<unknown>;
 }
 
 /** Independent admission authority, not a ledger row; uncertain attempts stay held. */
@@ -198,19 +199,31 @@ export async function runCheaperBudgeted(
     throw new Error("CheaperInference paid admission requires owner scope and a proven request bound");
   }
   const module = injected ? undefined : await import("../agentic/aggregate-ai-spend-budget");
-  const deps = injected ?? { reserve: module!.reserveAggregateAiSpend, settle: module!.settleAggregateAiSpend };
+  const deps = injected ?? {
+    reserve: module!.reserveAggregateAiSpend,
+    settle: module!.settleAggregateAiSpend,
+    overrun: module!.retainAggregateAiObservedOverrun,
+  };
+  const maximumCostCents = Math.ceil(maximumUsd * 100);
   const held = await deps.reserve({ tenantId, attemptKey: `cheaperinference:${randomUUID()}`,
-    maximumCostCents: Math.ceil(maximumUsd * 100) });
+    maximumCostCents });
   const finish = async (usage: any) => {
     const cost = usageCost(usage);
     if (typeof cost !== "number" || !Number.isFinite(cost) || cost < 0) {
       console.warn("[cheaper-budget] No usable receipt; retaining the reservation");
       return;
     }
+    const actualCostCents = Math.ceil(cost * 100);
     // No retry and no release on failure; a persisted hold still protects the cap.
     try {
-      await deps.settle({ tenantId, reservationId: held.id, attemptKey: held.attemptKey,
-        actualCostCents: Math.ceil(cost * 100) });
+      if (actualCostCents > maximumCostCents) {
+        await deps.overrun?.({ tenantId, reservationId: held.id, attemptKey: held.attemptKey,
+          observedCostCents: actualCostCents });
+        console.error("[cheaper-budget] Observed usage exceeded reservation; retained overrun");
+      } else {
+        await deps.settle({ tenantId, reservationId: held.id, attemptKey: held.attemptKey,
+          actualCostCents });
+      }
     } catch (error) {
       console.error("[cheaper-budget] Settlement failed; reservation remains held", error);
     }

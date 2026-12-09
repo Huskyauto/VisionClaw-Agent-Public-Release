@@ -21,6 +21,8 @@ import { sql } from "drizzle-orm";
 import { resolveOwnerEmail } from "../server/lib/owner-email";
 import { scenarioDecision, scenarioValidationSummary } from "../server/lib/ideabrowser-scenario-decision";
 import Anthropic from "@anthropic-ai/sdk";
+import { withTenantContext as withOwnerScenarioContext } from "../server/lib/tenant-context";
+import { ADMIN_TENANT_ID } from "../server/auth";
 import * as fs from "fs";
 import * as path from "path";
 import {
@@ -35,7 +37,7 @@ const SIM_N = Math.max(5, Math.min(30, Number(process.env.SIM_N) || 12));
 const REPORT_TOP = Math.max(1, Math.min(SIM_N, Number(process.env.REPORT_TOP) || 5));
 const SCENARIO_CONCURRENCY = 3;
 
-(async () => {
+withOwnerScenarioContext({ tenantId: ADMIN_TENANT_ID, source: "cron" }, async () => {
   const today = new Date().toISOString().slice(0, 10);
   console.log(`[master-scenario] ${today} — full archive sweep starting (simulate top ${SIM_N} by composite, report top ${REPORT_TOP})`);
 
@@ -292,7 +294,7 @@ const SCENARIO_CONCURRENCY = 3;
   console.log(`[master-scenario] SUMMARY pool=${poolSize} simulated=${candidates.length} scenarios_ok=${results.length} scenarios_failed=${failed}`);
   console.log(`[master-scenario] DONE — winner #${winner.projectId} "${winner.name}" E[profit] $${winner.expectedProfitUsd.toLocaleString()} ROI ${winner.roi}x`);
   process.exit(0);
-})().catch((e) => {
+}).catch((e) => {
   console.error("[FATAL]", e);
   process.exit(1);
 });

@@ -15,9 +15,9 @@ import { logSilentCatch } from "./lib/silent-catch";
 import { redactPiiForStorage, redactObjectForStorage } from "./storage-helpers/pii-redaction-guard";
 import { assertMemoryValueNotTombstoned } from "./memory/tombstones";
 const PANEL: Array<{ id: string; lens: string; model: string }> = [
-  { id: "claude", lens: "ux",        model: "claude-sonnet-4-5" },
+  { id: "claude", lens: "ux",        model: "claude-sonnet-5" },
   { id: "openai", lens: "technical", model: "gpt-5.6-sol" },
-  { id: "gemini", lens: "strategic", model: "gemini-3-pro-preview" },
+  { id: "gemini", lens: "strategic", model: "gemini-3.1-pro-preview" },
 ];
 
 const LENS_PROMPTS: Record<string, string> = {

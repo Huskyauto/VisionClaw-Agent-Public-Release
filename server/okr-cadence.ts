@@ -84,7 +84,7 @@ Every key result MUST be measurable and every objective MUST have an owner.`;
 
     const res = await runLlmTask({
       prompt,
-      model: "anthropic/claude-sonnet-4.5",
+      model: "claude-sonnet-5",
       temperature: 0.3,
       maxTokens: 1400,
       timeoutMs: 90_000,

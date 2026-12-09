@@ -28,7 +28,7 @@
  *   GATE_CHALLENGER  model under test           (default: moa.DEFAULT_AGGREGATOR)
  *   GATE_BASELINE    prior flagship to beat     (default: claude-opus-4-7)
  *   GATE_ROUNDS      aggregation rounds          (default: 3)
- *   GATE_JUDGE       neutral judge model         (default: gpt-4.1 — honors strict JSON)
+ *   GATE_JUDGE       neutral judge model         (default: gpt-5.4)
  *   GATE_THRESHOLD   regression margin (points)  (default: 0.3; 0 = any drop regresses)
  *   GATE_MIN_COVERAGE minimum judged fraction    (default: 0.5)
  *
@@ -53,7 +53,7 @@ function numEnv(name: string, fallback: number, min?: number): number {
   return n;
 }
 const ROUNDS = Math.round(numEnv("GATE_ROUNDS", 3, 1));
-const JUDGE = process.env.GATE_JUDGE || "gpt-5";
+const JUDGE = process.env.GATE_JUDGE || "gpt-5.4";
 const THRESHOLD = numEnv("GATE_THRESHOLD", 0.3, 0);
 const MIN_COVERAGE = numEnv("GATE_MIN_COVERAGE", 0.5, 0);
 const OUT_DIR = "stress-test-output";

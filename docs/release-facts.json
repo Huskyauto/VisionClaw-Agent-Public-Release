@@ -1,20 +1,20 @@
 {
   "schemaVersion": 1,
-  "releaseDate": "2026-11-27",
+  "releaseDate": "2026-12-04",
   "evidenceEnvironment": "development",
   "metrics": {
-    "registeredTools": 428,
+    "registeredTools": 429,
     "publicDocumentedTools": 386,
     "activePersonas": 18,
     "dbSeededSkills": 63,
     "totalSkills": 68,
-    "activeCapabilities": 150,
-    "declaredTables": 202,
-    "liveTables": 283,
+    "activeCapabilities": 152,
+    "declaredTables": 204,
+    "liveTables": 285,
     "governanceRules": 41,
-    "platformIndexes": 905,
-    "nonPrimaryKeyIndexes": 628,
+    "platformIndexes": 909,
+    "nonPrimaryKeyIndexes": 630,
     "aiProviders": 6,
-    "coreRegistryModels": 102
+    "coreRegistryModels": 96
   }
 }

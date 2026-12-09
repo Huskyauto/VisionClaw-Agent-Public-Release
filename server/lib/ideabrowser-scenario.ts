@@ -1,3 +1,4 @@
+import { createBudgetedAnthropic } from "./budgeted-anthropic";
 /**
  * Shared IdeaBrowser money-scenario simulation core.
  *
@@ -165,7 +166,7 @@ export function parseScenarioOutput(raw: string, c: Candidate): Scenario {
 
 export async function runValidation(client: Anthropic, c: Candidate, s: Scenario): Promise<Validation | null> {
   try {
-    const msg = await client.messages.create({
+    const msg = await createBudgetedAnthropic(client, {
       model: await resolveScorerModel(client),
       max_tokens: 1200,
       messages: [{
@@ -183,7 +184,7 @@ export async function runValidation(client: Anthropic, c: Candidate, s: Scenario
 
 export async function runScenario(client: Anthropic, c: Candidate): Promise<Scenario | null> {
   try {
-    const msg = await client.messages.create({
+    const msg = await createBudgetedAnthropic(client, {
       model: await resolveScorerModel(client),
       max_tokens: 800,
       messages: [{

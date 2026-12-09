@@ -106,7 +106,23 @@ describe("aggregateBinVerdicts — pure aggregation", () => {
   });
 });
 
-it("A/B target rollout recovers from a transient Profundo failure instead of skipping the case", async () => {
+it("A/B target rollout does not replay an ambiguous provider failure", async () => {
+  let resolutions = 0;
+  await assert.rejects(runEvaluatorTarget("candidate", "input", { targetModel: "gpt-5.6-sol", tenantId: 17 },
+    (params, options) => createBackgroundCompletion(params, {
+      tenantId: options.tenantId,
+      resolve: async () => {
+        resolutions++;
+        return { route: "profundo", actualModelId: "gpt-5.6-sol",
+          client: { chat: { completions: { create: async () => {
+            throw Object.assign(new Error("ambiguous upstream outcome"), { status: 503 });
+          } } } } } as any;
+      },
+    })), /ambiguous upstream outcome/);
+  assert.equal(resolutions, 1);
+});
+
+it("A/B target rollout recovers from a proven Profundo rejection instead of skipping the case", async () => {
   resetProviderHealth("profundo");
   const routes: string[] = [];
   let resolutions = 0;
@@ -125,7 +141,7 @@ it("A/B target rollout recovers from a transient Profundo failure instead of ski
                 completions: {
                   create: async () => {
                     routes.push("profundo");
-                    throw Object.assign(new Error("temporary Profundo outage"), { status: 503 });
+                    throw Object.assign(new Error("request rejected: quota exhausted"), { status: 429 });
                   },
                 },
               },

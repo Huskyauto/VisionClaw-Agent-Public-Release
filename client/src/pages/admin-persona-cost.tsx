@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ProjectRecoveryStatus } from "@/components/project-recovery-status";
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -52,16 +53,22 @@ export default function AdminPersonaCostPage() {
 
   if (isLoading) {
     return (
+      <>
+      <ProjectRecoveryStatus />
       <div className="flex items-center justify-center min-h-[60vh]">
         <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
       </div>
+      </>
     );
   }
   if (error || !data) {
     return (
+      <>
+      <ProjectRecoveryStatus />
       <div className="p-8 text-center text-muted-foreground" data-testid="text-error">
         Failed to load: {(error as any)?.message || "unknown error"}
       </div>
+      </>
     );
   }
 
@@ -70,6 +77,7 @@ export default function AdminPersonaCostPage() {
   return (
     <div className="h-full overflow-y-auto">
     <div className="container mx-auto p-6 space-y-6 max-w-7xl">
+      <ProjectRecoveryStatus />
       <div className="flex items-start justify-between flex-wrap gap-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Per-Agent Cost Dashboard</h1>

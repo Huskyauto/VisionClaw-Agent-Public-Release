@@ -1,4 +1,5 @@
 import { storage } from "./storage";
+import { restrictPacketReviewToolDefinitions } from "./lib/packet-review-tool-policy";
 import { ownerOnlyAccess, tenantAccessAllowed } from "./lib/owner-only-access";
 import { buildExperimentGuidance } from "./lib/build-experiment-guidance";
 import { observePreparedHistory } from "./lib/prompt-history-comparison";
@@ -118,6 +119,8 @@ interface ChatEngineOptions {
   blockedTools?: Set<string>;
   depth?: number;
   toolFilter?: string[];
+  /** Internal CEO packet workers only: omit optional always-included tools. */
+  strictToolFilter?: true;
   leanContext?: boolean;
   pageContext?: unknown;
   radioChannel?: string;
@@ -1957,6 +1960,8 @@ export interface ChatEngineResult {
   model: string;
   toolsUsed?: ToolExecution[];
   observedModel?: string;
+  /** Every served model in this turn, including earlier rounds/failovers. */
+  workerModels?: string[];
   citations?: Citation[];
 }
 export async function processMessage(
@@ -2897,10 +2902,11 @@ You are replying via WhatsApp. Adapt your style:
   const routedResult = enableTools
     ? (hasToolFilter
         ? (() => {
-            const filterSet = new Set([...opts!.toolFilter!, ...LEAN_ALWAYS_INCLUDE]);
+            const strictPacketFilter = opts?.strictToolFilter === true && opts?.source === "subagent:ceo-orchestrator";
+            const filterSet = new Set([...opts!.toolFilter!, ...(strictPacketFilter ? [] : LEAN_ALWAYS_INCLUDE)]);
             const filtered = allTools.filter(t => filterSet.has(t.function.name));
             console.log(`[tool-router] Lean filter: ${filtered.length}/${allTools.length} tools (filter: ${opts!.toolFilter!.join(",")})`);
-            return { tools: filtered, matchedCategories: ["filtered"], totalAvailable: allTools.length };
+            return { tools: strictPacketFilter ? restrictPacketReviewToolDefinitions(filtered) : filtered, matchedCategories: ["filtered"], totalAvailable: allTools.length };
           })()
         : isSubagent
           ? { tools: allTools, matchedCategories: ["all"], totalAvailable: allTools.length }
@@ -2960,9 +2966,9 @@ You are replying via WhatsApp. Adapt your style:
           getClientForModel(lane.modelId, tenantId, {
             providerLane: lane.providerLane, requiresTools: enableTools,
             meteredOverride: lane.providerLane === "xai",
-            // Only the explicitly approved, pinned Meta lane may reserve paid
-            // owner credits; legacy expert lanes still forbid paid substitution.
-            forbidMeteredFallback: lane.providerLane !== "meta-direct",
+            // Only named owner-wallet lanes may reserve paid credits; the
+            // transport still enforces its own opt-in, catalog and spend guards.
+            forbidMeteredFallback: !["meta-direct", "cheaperinference"].includes(lane.providerLane),
           })))
     : null;
   let { client: activeClient, actualModelId: activeModelId } = initialExpert
@@ -3458,7 +3464,7 @@ Never hide failures behind vague language. The user trusts you because you're tr
               getClientForModel(lane.modelId, tenantId, {
                 providerLane: lane.providerLane, requiresTools: useTools,
                 meteredOverride: lane.providerLane === "xai",
-                forbidMeteredFallback: lane.providerLane !== "meta-direct",
+                forbidMeteredFallback: !["meta-direct", "cheaperinference"].includes(lane.providerLane),
               })));
         } catch (resolutionError) {
           throw expertFailureHistory?.toExhaustedError() ?? resolutionError;
@@ -5025,6 +5031,7 @@ Never hide failures behind vague language. The user trusts you because you're tr
     conversationId,
     model: activeModelId,
     observedModel,
+    workerModels: [...workerModels],
     toolsUsed: executedTools.length > 0 ? executedTools : undefined,
     citations: collectedCitations.length > 0 ? collectedCitations : undefined,
   };

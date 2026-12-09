@@ -11,6 +11,8 @@ import { ROOT, sha, LIMITS } from "../server/daily-ai-insights/core";
 import express from "express";
 import { createServer } from "node:http";
 import { registerDailyAiInsightsRoutes } from "../server/routes/daily-ai-insights";
+import { SynthesisRejected } from "../server/daily-ai-insights/recovery";
+import { deferRejectedSynthesis } from "../server/daily-ai-insights/store";
 
 const filename = "2026-11-26__muse-spark__report__daily-ai-insights__v001.md";
 function report(revision = 1) {
@@ -59,6 +61,26 @@ test("recursive intake retains page continuation and late-file backlog", async (
   await discover(cursor, list, 2);
   assert.deepEqual(cursor.pending.map(f => f.id).sort(), ["correction", "late"]);
   assert.equal(cursor.folders.length, 0);
+});
+
+test("the fresh daily probe follows paginated month/day folders without walking unrelated dates", async () => {
+  const cursor = emptyCursor();
+  const listed: string[] = [];
+  await discover(cursor, async (folder, token) => {
+    listed.push(`${folder}:${token ?? ""}`);
+    if (folder === ROOT && !token) return { files: [], nextPageToken: "root-next" };
+    if (folder === ROOT) return { files: [
+      { id: "old-month", name: "2026-10", mimeType: "application/vnd.google-apps.folder" },
+      { id: "month", name: "2026-11", mimeType: "application/vnd.google-apps.folder" },
+    ] };
+    if (folder === "month") return { files: [
+      { id: "old-day", name: "2026-11-25", mimeType: "application/vnd.google-apps.folder" },
+      { id: "day", name: "2026-11-26", mimeType: "application/vnd.google-apps.folder" },
+    ] };
+    return { files: [{ id: "today-file", name: filename }] };
+  }, 5, async () => {}, "2026-11-26");
+  assert.deepEqual(listed, [`${ROOT}:`, `${ROOT}:root-next`, "month:", "day:"]);
+  assert.deepEqual(cursor.pending.map(file => file.id), ["today-file"]);
 });
 
 test("development smoke read-backs a review without invoking a model", async () => {
@@ -316,6 +338,28 @@ function lifecycleFixture() {
   };
 }
 
+test("scheduled provider rejection persists delayed recovery instead of stranding the daily claim", async () => {
+  const f = lifecycleFixture();
+  let failures = 0;
+  f.store.deferRejected = async (token: string, attempts: any, delay: number) =>
+    deferRejectedSynthesis(f.state, token, attempts, delay);
+  f.store.fail = async () => { failures++; };
+  const previous = process.env.NODE_ENV; process.env.NODE_ENV = "production";
+  try {
+    const result = await runReview(1, { scheduled: true }, {
+      ...f, synthesize: async () => { throw new SynthesisRejected([
+        { lane: "replit", outcome: "rejected_429" },
+        { lane: "profundo", outcome: "rejected_429" },
+      ]); },
+    });
+    assert.equal(result.status, "waiting_provider_retry");
+    assert.equal(f.state.recovery?.rounds, 1);
+    assert.equal(f.state.active?.rejected, true);
+    assert.equal(failures, 0);
+    assert.equal(f.getSaved(), undefined, "rejection is not a completed review");
+  } finally { process.env.NODE_ENV = previous; }
+});
+
 test("pause during provider preparation prevents the later paid dispatch", async () => {
   const f = lifecycleFixture();
   const previous = process.env.NODE_ENV; process.env.NODE_ENV = "production";
@@ -446,6 +490,48 @@ async function intakeFixture(files: any[], read: (f: any) => Promise<string>, in
   return { state: s, saved: saved! };
 }
 
+test("today's folder is refreshed ahead of an older completed sweep and its backlog", async () => {
+  const s = initialState();
+  s.cursor.folders = [{ id: "yesterday" }];
+  s.cursor.visited.push("month", "yesterday");
+  s.cursor.pending = Array.from({ length: 25 }, (_, i) => ({
+    id: `old-${i}`, name: filename.replaceAll("2026-11-26", "2026-11-25"),
+  }));
+  let saved: SavedReview | undefined;
+  let pages = 0;
+  const store: any = {
+    read: async () => structuredClone(s),
+    claim: async (day: string) => admit(s, day),
+    check: async (t: string) => assertFence(s, t),
+    save: async (_t: string, patch: any) => Object.assign(s, structuredClone(patch)),
+    reserveModel: async () => assert.fail("smoke cannot spend"),
+    prepare: async (_t: string, r: SavedReview) => { saved = r; return 1; },
+    attachDelivery: async (_t: string, _id: number, patch: any) => Object.assign(saved!, patch),
+    review: async () => saved,
+    complete: async () => {},
+    fail: async (_t: string, detail: string) => assert.fail(detail),
+  };
+  await runReview(1, { smoke: true }, {
+    store, now: () => new Date("2026-11-26T14:00:00Z"),
+    drive: {
+      list: async folder => {
+        pages++;
+        return { files: folder === ROOT
+          ? [{ id: "month", name: "2026-11", mimeType: "application/vnd.google-apps.folder" }]
+          : folder === "month"
+            ? [{ id: "today", name: "2026-11-26", mimeType: "application/vnd.google-apps.folder" }]
+            : folder === "today" ? [{ id: "fresh", name: filename }] : [] };
+      },
+      read: async f => f.id === "fresh" ? report() : report().replaceAll("2026-11-26", "2026-11-25"),
+      dateFolder: async () => "out-day", allocate: async () => "out", deliver: async () => {},
+    },
+  });
+  assert.ok(saved!.inputs.some(input => input.id === "fresh"), "old backlog cannot hide today's report");
+  assert.ok(!saved!.missing.includes("muse-spark"));
+  assert.ok(pages <= LIMITS.pages, "fresh and historical discovery share the existing page budget");
+  assert.ok(s.cursor.pending.some(file => file.id === "old-24"), "historical backlog is retained");
+});
+
 test("same-ID changed bytes and late reports are reviewed with exact fresh identities", async () => {
   const text = report() + "\nA newly corrected source claim.";
   const late = report().replaceAll("2026-11-26", "2026-11-01");
@@ -457,6 +543,19 @@ test("same-ID changed bytes and late reports are reviewed with exact fresh ident
   assert.equal(result.saved.inputs.find(r => r.id === "same")!.digest, sha(text));
   assert.match(result.saved.markdown, /changed bytes under an existing file ID/);
   assert.equal(result.saved.inputs.find(r => r.id === "late")!.date, "2026-11-01");
+});
+
+test("only the newest validated revision of a contributor report reaches synthesis inputs", async () => {
+  const latestName = filename.replace("v001", "v002");
+  const result = await intakeFixture([{ id: "first", name: filename }, { id: "corrected", name: latestName }],
+    async f => report(f.id === "corrected" ? 2 : 1));
+  assert.deepEqual(result.saved.inputs.map(input => input.id), ["corrected"]);
+  assert.ok(!result.state.cursor.pending.some(file => file.id === "first"));
+  const prior = parseReport({ id: "corrected", name: latestName }, report(2));
+  const retained = await intakeFixture([{ id: "first", name: filename }], async () => report(),
+    { corrected: { ...prior, reviewId: 9, outputId: "previous-output" } });
+  assert.equal(retained.saved.inputs.length, 0, "retained correction also prevents an older revision from returning");
+  assert.equal(retained.state.inventory.corrected.reviewId, 9, "previous receipt is preserved");
 });
 
 test("conflicting revisions never get processed receipts or promotion candidates", async () => {

@@ -1,4 +1,5 @@
 import path from "path";
+import { packetReviewUploadFailure } from "./lib/packet-review-tool-policy";
 import { currentToolAuthority, prepareToolInvocation, snapshotToolAuthority, withToolAuthority, type ToolAuthority } from "./tools/invocation-authority";
 import { withTenantContext } from "./lib/tenant-context";
 import { ADMIN_TENANT_ID as TOOL_ADMIN_TENANT_ID } from "./tenant-constants";
@@ -199,6 +200,7 @@ import {
   agentCostSummaryDefinition,
 } from "./tools/domains/cost-ledger";
 import { businessPilotDefinition } from "./tools/domains/business-pilots";
+import { playbookInspectionDefinition } from "./tools/domains/playbook-inspection";
 import { copilotChatDefinition } from "./tools/domains/copilot";
 import {
   learnFromReferenceDefinition,
@@ -1791,7 +1793,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
           platform: { type: "string", enum: ["x", "linkedin", "instagram", "facebook", "blog", "general"], description: "Target platform (affects recommended dimensions/style)" },
           folder_label: { type: "string", description: "Google Drive folder name for organization (default: 'Social Media Images')" },
           purpose: { type: "string", enum: ["customer_pdf", "customer_slide", "customer_video_scene", "marketing", "social_post", "ad_creative", "brand_asset", "ecommerce_product", "thumbnail", "preview", "internal_debug", "bulk_batch", "scratch"], description: "R74.11 cost-aware quality routing. Customer-facing → premium model (gpt-image-2). Internal/preview → economy model (Gemini Flash). Omit when unknown to default to high quality." },
-          image_model: { type: "string", enum: ["cheaperinference/nano-banana", "cheaperinference/grok-imagine"], description: "Owner only: fixed-unit paid square image via CheaperInference, sharing the $20 UTC-day cap. No references/edits. Omit for the existing quality cascade." },
+          image_model: { type: "string", enum: ["cheaperinference/nano-banana", "cheaperinference/grok-imagine"], description: "Owner only: fixed-unit paid square image via CheaperInference with bounded spend reservation and ordinary shared daily admission, including existing owner/protected exceptions. No independent $20 daily cap. No references/edits. Omit for the existing quality cascade." },
           reference_image_paths: { type: "array", items: { type: "string" }, description: "R99.1 — Optional list of local image file paths to attach as references. When provided, the call routes through gpt-image-2's multi-image edits endpoint so the model literally sees the references (not just a text description). Hard cap 4 images per call. Used by Felix Visual Continuity (mpeg-engine) to keep recurring characters and environments visually consistent across scenes." },
         },
         required: ["prompt"],
@@ -2327,6 +2329,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   copilotChatDefinition,
   agentCostSummaryDefinition,
   businessPilotDefinition,
+  playbookInspectionDefinition,
   // Tools-layer-split S20: agentic domain — self_heal trio migrated to
   // server/tools/domains/agentic/ (definitions verbatim, original positions).
   selfHealDefinition,
@@ -4440,7 +4443,7 @@ Score each category 1-10:
 
 Return JSON: {"readability": N, "layout": N, "visual_impact": N, "completeness": N, "overall": N, "issues": ["Slide X: specific problem", ...], "strengths": ["strength1", ...]}`,
                 input: { slideCount: slides.length, thumbnailCount: thumbChecks.length },
-                model: "google/gemini-2.0-flash-001",
+                model: "google/gemini-3.7-flash",
                 maxTokens: 2048,
                 timeoutMs: 30000,
                 images: thumbChecks,
@@ -5514,7 +5517,7 @@ RULES:
       // Facebook accounts (project 16, owner tenant). Bind to the caller's tenant
       // and refuse anyone outside the admin/owner tenant so a trusted persona in
       // another tenant can't drive owner-account social publishing.
-      const adminTenant = Number(process.env.ADMIN_TENANT_ID) || 1;
+      const adminTenant = TOOL_ADMIN_TENANT_ID;
       // FAIL-CLOSED tenant binding: require a numeric tenant context equal to the
       // owner tenant. A missing/undefined _tenantId must NOT pass — otherwise an
       // unstamped invocation path would bypass the owner-account publishing guard.
@@ -5656,6 +5659,12 @@ RULES:
       // are threaded to the detached build via BWB_JOB_ID/BWB_TENANT_ID; every
       // progress write is never-throw and bumps updated_at (heartbeat vs reaper).
       const { newBwbJobId, createBwbJob, claimBwbLaunchJob, failBwbJob } = await import("./lib/bwb-job-progress");
+      const {
+        newBwbCancelToken,
+        registerLiveBwbJob,
+        unregisterLiveBwbJob,
+        isBwbCancelExitCode,
+      } = await import("./lib/bwb-cancel");
       const launchKey = typeof params._launchKey === "string" && /^owner-web-chat:[a-zA-Z0-9:._-]{8,180}$/.test(params._launchKey)
         ? params._launchKey
         : null;
@@ -5690,6 +5699,8 @@ RULES:
         };
       env.BWB_JOB_ID = bwbJobId;
       env.BWB_TENANT_ID = String(adminTenant);
+      const cancelToken = newBwbCancelToken();
+      env.BWB_CANCEL_TOKEN = cancelToken;
       // OBSERVABILITY (2026-06-07): previously spawned with stdio:"ignore", which
       // discarded the ENTIRE detached build's stdout+stderr — so when the recap
       // failed in prod, nothing reached the deployment logs and the only window
@@ -5738,6 +5749,9 @@ RULES:
         }
         child.once("spawn", () => {
           spawnConfirmed = true;
+          if (child.pid) {
+            registerLiveBwbJob({ jobId: bwbJobId, tenantId: adminTenant, pid: child.pid, cancelToken });
+          }
           resolve();
         });
         const earlyWindow = setTimeout(() => { settled = true; }, 90_000);
@@ -5760,15 +5774,19 @@ RULES:
           if (!spawnConfirmed) reject(new Error(failure));
         };
         child.on("error", (err: any) => {
+          unregisterLiveBwbJob(bwbJobId, child.pid);
           if (settled) return;
           settled = true;
           clearTimeout(earlyWindow);
           handleEarlyFailure(`failed to start: ${err?.message || String(err)}`);
         });
         child.on("exit", (code: number | null, signal: NodeJS.Signals | null) => {
+          unregisterLiveBwbJob(bwbJobId, child.pid);
           if (settled) return;
           settled = true;
           clearTimeout(earlyWindow);
+          // Cooperative cancellation exits 75/76 — never re-spawn and never overwrite its truthful status.
+          if (isBwbCancelExitCode(code)) return;
           let mainStarted = true;
           try { mainStarted = fs.existsSync(orchStartedFlag); } catch { mainStarted = true; }
           if (code !== 0 || !mainStarted) {
@@ -6011,7 +6029,11 @@ RULES:
       // "The model doing the work is never the model deciding it's done."
       // Fail-open: any failure leaves `completion` null and never blocks real work.
       let completion: Awaited<ReturnType<typeof import("./agentic/completion-evaluator").evaluateCompletion>> | null = null;
-      if (typeof tId === "number" && tId > 0) {
+      const missingPacketEvidence = (executed.reviewEvidence?.issues.length || 0) > 0;
+      const requiresReconciliation = executed.reviewEvidence?.requiresReconciliation === true ||
+        (executed.unsettledChildConversationIds?.length || 0) > 0 ||
+        executed.steps.some(s => /outcome uncertain|reconcil.*original/i.test(s.error || ""));
+      if (!missingPacketEvidence && (!executed.reviewEvidence || executed.reviewReportEvidence) && typeof tId === "number" && tId > 0) {
         try {
           const { buildGoalContract } = await import("./agentic/goal-contract");
           const { evaluateCompletion } = await import("./agentic/completion-evaluator");
@@ -6033,6 +6055,7 @@ RULES:
             const models = new Set<string>();
             // 1) actual recorded execution models (ground truth)
             for (const s of executed.steps) {
+              for (const served of s.workerModels || []) if (served) models.add(served);
               const m = (s as any).model;
               if (typeof m === "string" && m.trim()) models.add(m.trim());
             }
@@ -6088,6 +6111,7 @@ RULES:
               regressed: !!(s as any)._regressed,
             })),
             summarySnippet: summary.slice(0, 2000),
+            ...(executed.reviewReportEvidence ? { packetReviewContent: executed.reviewReportEvidence } : {}),
             deliverableLinks: keptLinks,
             elapsedMs: (executed as any).startedAt ? Date.now() - (executed as any).startedAt : 0,
             workerModels,
@@ -6107,7 +6131,17 @@ RULES:
         evaluatorDegraded: completion.evaluatorDegraded || false,
         evaluatorModel: completion.evaluatorModel,
       } : undefined;
-      const verificationDirective = (completion && completion.verdict !== "done")
+      const packetQualityIssues = executed.reviewEvidence
+        ? (await import("./lib/packet-review-evidence")).packetReviewQualityIssues(completion) : [];
+      if (packetQualityIssues.length && executed.status === "complete") {
+        executed.status = "failed";
+        summary = synthesizeResults(executed);
+      }
+      const verificationDirective = missingPacketEvidence
+        ? `PACKET REVIEW INCOMPLETE: ${executed.reviewEvidence!.issues.join("; ")}. Preserve retained work. Verified filing is technical evidence only, not independent simulation-quality approval. Do not repeat any unknown upload or running child; reconcile existing receipts first.`
+        : packetQualityIssues.length
+        ? `${packetQualityIssues.join(" ")} Preserve exact filed bytes; do not rerun the simulation or upload to repair missing judgment. Obtain only the outstanding independent content evaluation.`
+        : (completion && completion.verdict !== "done")
         ? (completion.verdict === "completed_unverified"
           // Sol #3 — the work FINISHED within budget, but the independent judge
           // was unavailable for a run flagged consequential. Wording differs from
@@ -6120,22 +6154,29 @@ RULES:
         const linkBlock = keptLinks.map(l => {
           if (l.includes("presentation")) return `Google Slides: ${l}`;
           if (l.includes("/document/")) return `Google Doc: ${l}`;
-          if (l.includes("drive.google.com/file")) return `Drive File (PDF/PPTX): ${l}`;
+          if (l.includes("drive.google.com/file")) return `Drive file: ${l}`;
           return l;
         }).join("\n");
         try {
           const { notifyAndLog } = await import("./activity-logger");
           const slidesLink = keptLinks.find(l => l.includes("presentation")) || keptLinks[0];
-          await notifyAndLog(tId, "presentation_created", "Presentation Created",
+          if (!executed.reviewEvidence || executed.status === "complete") await notifyAndLog(tId, "presentation_created", "Presentation Created",
             `${executed.objective} — ${keptLinks.length} deliverable(s) ready`,
             { notifType: "success", category: "task", actorName: "Felix",
               resourceType: "presentation", actionUrl: slidesLink });
         } catch (_silentErr) { logSilentCatch("server/tools.ts", _silentErr); }
         return {
           DELIVERABLE_LINKS: linkBlock,
-          MANDATORY_INSTRUCTION: "You MUST copy-paste every link above into your response. The user needs these links. Do NOT summarize or omit any link.",
+          MANDATORY_INSTRUCTION: executed.reviewEvidence
+            ? "Present the saved batch receipts, exact coverage and VERIFICATION_DIRECTIVE. A filed batch is not proof of a completed or independently verified whole review."
+            : "You MUST copy-paste every link above into your response. The user needs these links. Do NOT summarize or omit any link.",
           planId: executed.id,
           status: executed.status,
+          ...(executed.unsettledChildConversationIds ? { unsettledChildConversationIds: [...executed.unsettledChildConversationIds] } : {}),
+          requiresReconciliation,
+          ...(requiresReconciliation ? { error: "Original child or filing outcome is uncertain; reconcile retained child/file receipts before a new attempt." } : {}),
+          ...(executed.reviewEvidence ? { REVIEW_EVIDENCE: executed.reviewEvidence } : {}),
+          ...(executed.reviewEvidence ? { PACKET_QUALITY_ISSUES: packetQualityIssues } : {}),
           stepsCompleted: executed.steps.filter(s => s.status === "complete").length,
           totalSteps: executed.steps.length,
           briefSummary: summary.slice(0, 3000),
@@ -6147,6 +6188,11 @@ RULES:
         planId: executed.id,
         objective: executed.objective,
         status: executed.status,
+        ...(executed.unsettledChildConversationIds ? { unsettledChildConversationIds: [...executed.unsettledChildConversationIds] } : {}),
+        requiresReconciliation,
+        ...(requiresReconciliation ? { error: "Original child or filing outcome is uncertain; reconcile retained child/file receipts before a new attempt." } : {}),
+        ...(executed.reviewEvidence ? { REVIEW_EVIDENCE: executed.reviewEvidence } : {}),
+        ...(executed.reviewEvidence ? { PACKET_QUALITY_ISSUES: packetQualityIssues } : {}),
         stepsCompleted: executed.steps.filter(s => s.status === "complete").length,
         stepsFailed: executed.steps.filter(s => s.status === "failed").length,
         totalSteps: executed.steps.length,
@@ -6154,7 +6200,7 @@ RULES:
         summary: summary.slice(0, 20000),
         ...(completionField ? { COMPLETION_EVALUATION: completionField } : {}),
         ...(verificationDirective ? { VERIFICATION_DIRECTIVE: verificationDirective } : {}),
-        COMPLETION_INSTRUCTION: "You MUST present the COMPLETE deliverable to the user. Extract all findings, data, analysis, links, and recommendations from the summary above and present them in a well-organized response. The user should NOT have to ask again. If an INDEPENDENT VERIFICATION / VERIFICATION_DIRECTIVE is present above, honor it: state plainly what is incomplete or unverified rather than claiming full success. If steps failed, try delegate_task to fill the gaps. Never just say 'the orchestration completed' — deliver the actual content. EXIT REASONING REQUIRED: You MUST end with a clear status block explaining: (1) What was accomplished — specific deliverables, links, and files created. (2) What failed or was skipped, and WHY (specific error or reason). (3) What the user should do next, or confirm everything is complete. The user must NEVER be left wondering what happened or why you stopped.",
+        COMPLETION_INSTRUCTION: "Present the actual retained deliverable, sources, findings and verified links, not merely a step counter. Honor VERIFICATION_DIRECTIVE and REVIEW_EVIDENCE: incomplete or unverified work is not done. If requiresReconciliation is true, DO NOT retry, re-delegate or substitute work automatically; reconcile the original child and receipts before any new action. Ordinary proven pre-dispatch failures may use corrected authorized parameters. End with what was accomplished, what failed or remains unverified and why, and the specific next recovery step.",
         steps: executed.steps.map(s => ({
           taskId: s.taskId,
           description: s.description,
@@ -6165,6 +6211,7 @@ RULES:
           startedAt: s.startedAt,
           completedAt: s.completedAt,
           retried: !!(s as any)._retryCount,
+          childConversationId: s.childConversationId,
         })),
       };
     }
@@ -6339,6 +6386,14 @@ RULES:
       // instead so the caller's reliability gate (e.g. mpeg-engine TTS retries)
       // blocks the render rather than shipping in the wrong voice.
       const strictVoice = params.strictVoice === true;
+      if (provider === "openai") {
+        try {
+          const { assertModelNotRetiring } = await import("../shared/model-retirement-policy");
+          assertModelNotRetiring("gpt-4o-mini-tts");
+        } catch (err) {
+          return { error: errorMessage(err, "OpenAI TTS model selection is retired; choose Fish, ElevenLabs, or Edge explicitly.") };
+        }
+      }
 
       const filename = (params.filename || "narration").replace(/[^a-zA-Z0-9_-]/g, "_");
       const fs = await import("fs");
@@ -6350,13 +6405,13 @@ RULES:
       let ext = "mp3";
       let usedProvider: string = provider;
 
-      // R110.2 — Tiered TTS fallback cascade. Final tier is Fish Audio
-      // (s2-pro, BYO API key). Edge TTS is also wired but Microsoft 403s
+      // R110.2 — Tiered TTS fallback cascade. Existing authorized Fish Audio
+      // (s2-pro) and Edge TTS are retained; retired OpenAI speech is excluded.
+      // Edge TTS is also wired but Microsoft 403s
       // datacenter IPs on the synth WebSocket so it's effectively a no-op
       // from Replit; kept as a 4th tier in case prod egress changes or the
       // call originates from a non-blocked region.
       const { synthesizeFishAudio, isFishFallbackEligibleError } = await import("./lib/fish-audio-tts");
-      const isEdgeFallbackEligibleError = isFishFallbackEligibleError;
       const { synthesizeEdgeTts, mapVoiceToEdge } = await import("./lib/edge-tts");
       const tryFishFallback = async (reason: string): Promise<Buffer | null> => {
         if (!process.env.FISH_AUDIO_API_KEY) return null;
@@ -6368,25 +6423,6 @@ RULES:
           return r.buffer;
         } catch (fishErr) {
           console.error(`[generate_audio] Fish Audio fallback failed: ${errorMessageSlice(fishErr, 160)}`);
-          return null;
-        }
-      };
-      const tryOpenAIFallback = async (reason: string): Promise<Buffer | null> => {
-        const apiKey = process.env.OPENAI_API_KEY;
-        if (!apiKey) return null;
-        try {
-          console.warn(`[generate_audio] Cascading to OpenAI gpt-4o-mini-tts — ${reason.slice(0, 120)}`);
-          const { createMeteredOpenAIClient } = await import("./providers");
-          const client = createMeteredOpenAIClient({ apiKey, providerLabel: "openai-tool-tts-fallback" });
-          const voice = params.voice || "onyx";
-          const response = await client.audio.speech.create({ model: "gpt-4o-mini-tts", voice: voice as any, input: text, response_format: "mp3" });
-          const ab = await response.arrayBuffer();
-          const buf = Buffer.from(ab);
-          console.log(`[generate_audio] OpenAI fallback succeeded (${buf.length} bytes)`);
-          usedProvider = "openai";
-          return buf;
-        } catch (oaErr) {
-          console.error(`[generate_audio] OpenAI fallback failed: ${errorMessageSlice(oaErr, 160)}`);
           return null;
         }
       };
@@ -6402,16 +6438,13 @@ RULES:
           return null;
         }
       };
-      // R110.3 — Fish is now primary. Cascade order from any non-Fish provider:
-      // Fish → OpenAI → Edge. Cascade order from Fish primary:
-      // OpenAI → Edge (don't loop back to Fish).
+      // Authorized automatic fallback order: try Fish when eligible, then
+      // Edge. Never substitute retired OpenAI TTS or an unapproved voice lane.
       const tryAnyFallback = async (reason: string, skipFish = false): Promise<Buffer | null> => {
         if (!skipFish) {
           const fish = await tryFishFallback(reason);
           if (fish) return fish;
         }
-        const oa = await tryOpenAIFallback(reason);
-        if (oa) return oa;
         return await tryEdgeFallback(reason);
       };
 
@@ -6423,9 +6456,9 @@ RULES:
             console.error(`[generate_audio] strictVoice set but FISH_AUDIO_API_KEY not configured — refusing to substitute a non-brand voice`);
             return { error: "strictVoice: FISH_AUDIO_API_KEY not configured and cross-provider fallback is disabled (would ship a non-brand voice)" };
           }
-          console.warn(`[generate_audio] FISH_AUDIO_API_KEY not configured — falling back to OpenAI → Edge`);
+          console.warn(`[generate_audio] FISH_AUDIO_API_KEY not configured — falling back to Edge`);
           const buf = await tryAnyFallback("FISH_AUDIO_API_KEY not configured", true);
-          if (!buf) return { error: "FISH_AUDIO_API_KEY not configured and OpenAI/Edge fallbacks failed" };
+          if (!buf) return { error: "FISH_AUDIO_API_KEY not configured and Edge fallback failed" };
           audioBuffer = buf;
         } else {
           try {
@@ -6444,9 +6477,9 @@ RULES:
               console.error(`[generate_audio] strictVoice set and Fish Audio failed (${errMsg.slice(0, 120)}) — refusing to cascade to a non-brand voice`);
               return { error: `strictVoice: Fish Audio failed (${errMsg.slice(0, 120)}) and cross-provider fallback is disabled (would ship a non-brand voice)` };
             }
-            console.warn(`[generate_audio] Fish Audio primary failed (${errMsg.slice(0, 120)}), cascading to OpenAI → Edge`);
+            console.warn(`[generate_audio] Fish Audio primary failed (${errMsg.slice(0, 120)}), cascading to Edge`);
             const buf = await tryAnyFallback(`Fish Audio primary failed: ${errMsg.slice(0, 100)}`, true);
-            if (!buf) return { error: `Fish Audio primary failed (${errMsg.slice(0, 120)}) and all fallbacks (OpenAI, Edge) also failed` };
+            if (!buf) return { error: `Fish Audio primary failed (${errMsg.slice(0, 120)}) and Edge fallback also failed` };
             audioBuffer = buf;
           }
         }
@@ -6458,38 +6491,13 @@ RULES:
           return { error: `Edge TTS failed: ${errorMessageSlice(edgeErr, 200)}` };
         }
       } else if (provider === "openai") {
-        const apiKey = process.env.OPENAI_API_KEY;
-        if (!apiKey) {
-          const buf = await tryAnyFallback("OPENAI_API_KEY not configured");
-          if (!buf) return { error: "OPENAI_API_KEY not configured and Edge TTS fallback failed" };
-          audioBuffer = buf;
-        } else {
-          try {
-            // Round 35 — was raw `new OpenAI(...)`; now metered so the
-            // chars billed by gpt-4o-mini-tts land in the cost ledger.
-            const { createMeteredOpenAIClient } = await import("./providers");
-            const client = createMeteredOpenAIClient({ apiKey, providerLabel: "openai-tool-tts" });
-            const voice = params.voice || "onyx";
-            const response = await client.audio.speech.create({ model: "gpt-4o-mini-tts", voice: voice as any, input: text, response_format: "mp3" });
-            const ab = await response.arrayBuffer();
-            audioBuffer = Buffer.from(ab);
-          } catch (ttsErr) {
-            const errMsg = errorMessage(ttsErr);
-            // R110.2 — auto-cascade to Edge on any rate-limit / 5xx / quota.
-            if (isEdgeFallbackEligibleError(errMsg)) {
-              const buf = await tryAnyFallback(`OpenAI TTS rate-limited/transient: ${errMsg.slice(0, 100)}`);
-              if (!buf) return { error: `OpenAI TTS failed (${errMsg.slice(0, 120)}) and Edge TTS fallback also failed` };
-              audioBuffer = buf;
-            } else {
-              return { error: `OpenAI TTS failed: ${errMsg.slice(0, 200)}` };
-            }
-          }
-        }
+        return { error: "OpenAI TTS is retired. Select Fish, ElevenLabs, or Edge explicitly; no voice substitution was made." };
       } else {
         // provider === "elevenlabs" (or anything else)
         const ELEVENLABS_BASE = "https://api.elevenlabs.io";
         const key = process.env.ELEVENLABS_API_KEY;
         if (!key) {
+          if (strictVoice) return { error: "strictVoice: ELEVENLABS_API_KEY not configured; cross-provider fallback is disabled to preserve the requested voice." };
           const buf = await tryAnyFallback("ELEVENLABS_API_KEY not configured");
           if (!buf) return { error: "ELEVENLABS_API_KEY not configured and Edge TTS fallback failed" };
           audioBuffer = buf;
@@ -6516,6 +6524,9 @@ RULES:
           }
 
           if (!elResponse.ok && (elResponse.status === 404 || elResponse.status === 422)) {
+            if (strictVoice) {
+              return { error: `strictVoice: ElevenLabs voice "${voiceId}" was rejected (${elResponse.status}); no alternate voice or provider was substituted.` };
+            }
             console.warn(`[generate_audio] ElevenLabs voice "${voiceId}" failed (${elResponse.status}), trying fallback voice "Sarah"`);
             const fallbackVoiceId = "EXAVITQu4vr4xnSDxMaL";
             try {
@@ -6538,33 +6549,11 @@ RULES:
           if (!elResponse.ok) {
             const elStatus = elResponse.status;
             const elBody = (await elResponse.text()).slice(0, 300);
-            console.warn(`[generate_audio] ElevenLabs failed (${elStatus}: ${elBody.slice(0, 80)}), falling back to OpenAI TTS`);
-            const oaiKey = process.env.OPENAI_API_KEY;
-            let openaiOk = false;
-            if (oaiKey) {
-              try {
-                // Round 35 — metered factory for the ElevenLabs→OpenAI
-                // TTS fallback path so chars land in the cost ledger.
-                const { createMeteredOpenAIClient } = await import("./providers");
-                const client = createMeteredOpenAIClient({ apiKey: oaiKey, providerLabel: "openai-tool-tts-fallback" });
-                const oaiResp = await client.audio.speech.create({ model: "gpt-4o-mini-tts", voice: "onyx" as any, input: text, response_format: "mp3" });
-                const oaiAb = await oaiResp.arrayBuffer();
-                audioBuffer = Buffer.from(oaiAb);
-                usedProvider = "openai";
-                openaiOk = true;
-                console.log(`[generate_audio] OpenAI TTS fallback succeeded (${audioBuffer.length} bytes)`);
-              } catch (fallbackErr) {
-                console.warn(`[generate_audio] OpenAI fallback also failed (${errorMessageSlice(fallbackErr, 100)}), cascading to Edge TTS`);
-              }
-            }
-            if (!openaiOk) {
-              // R110.2 — Final tier: Edge TTS (free, no key, no rate limit).
-              const buf = await tryAnyFallback(`ElevenLabs ${elStatus} + OpenAI fallback unavailable`);
-              if (!buf) {
-                return { error: `All TTS providers failed. ElevenLabs (${elStatus}): ${elBody}. OpenAI fallback: ${oaiKey ? "errored" : "no API key"}. Edge TTS fallback: failed.` };
-              }
-              audioBuffer = buf;
-            }
+            if (strictVoice) return { error: `strictVoice: ElevenLabs failed (${elStatus}: ${elBody.slice(0, 120)}); cross-provider fallback is disabled to preserve the requested voice.` };
+            console.warn(`[generate_audio] ElevenLabs failed (${elStatus}: ${elBody.slice(0, 80)}), falling back through authorized Fish/Edge lanes`);
+            const buf = await tryAnyFallback(`ElevenLabs ${elStatus}`);
+            if (!buf) return { error: `All TTS providers failed. ElevenLabs (${elStatus}): ${elBody}. Fish/Edge fallback failed.` };
+            audioBuffer = buf;
           } else {
             const ab = await elResponse.arrayBuffer();
             audioBuffer = Buffer.from(ab);
@@ -9498,6 +9487,8 @@ export async function executeToolWithTimeout(name: string, params: Record<string
     return result;
   } catch (err) {
     executionError = err;
+    const uncertainReviewFiling = packetReviewUploadFailure(name, params, err);
+    if (uncertainReviewFiling) return uncertainReviewFiling;
     // Action Ledger S5 — reconcile-first timeout retry (contract plan.md § S5).
     // Engages ONLY when ALL of: the race timed out; the dispatch was ledgered
     // (middleware registered its attempt on OUR signal — unforgeable, we

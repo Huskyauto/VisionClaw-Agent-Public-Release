@@ -2,7 +2,7 @@
 
 > Auto-generated from `server/tools.ts` by `scripts/generate-public-docs.ts`. Do not hand-edit.
 
-**386 public tools** wired into the persona dispatcher. Every call passes through the destructive-tool policy gate (`server/safety/destructive-tool-policy.ts`) and the AHB intent gate before execution. Tools flagged `trustedPersonasOnly:true` (introspection, raw SQL/shell, secret-rotation, undo, mass-comms) are intentionally **excluded** from this index so adversarial agents cannot fingerprint internal-only surface; 42 such tools are filtered.
+**386 public tools** wired into the persona dispatcher. Every call passes through the destructive-tool policy gate (`server/safety/destructive-tool-policy.ts`) and the AHB intent gate before execution. Tools flagged `trustedPersonasOnly:true` (introspection, raw SQL/shell, secret-rotation, undo, mass-comms) are intentionally **excluded** from this index so adversarial agents cannot fingerprint internal-only surface; 43 such tools are filtered.
 
 | Tool | Description |
 |------|-------------|
@@ -134,7 +134,7 @@
 | `forecast_ticker` | Generate a directional market forecast for a single stock/crypto symbol over the next N trading days. Pulls 90 days of free OHLC history, computes SMAs + volatility, then asks an LLM analyst for a calibrated trend (bu... |
 | `fork_conversation` | Fork (clone) a conversation to create a branch. Copies all messages up to an optional limit into a new conversation. Use to try different approaches, save state before risky operations, or branch a discussion. |
 | `format_post` | R79 (MarTech Bundle, after Charlie Hills' post-formatter MIT) — render a topic into a ready-to-publish post using a named copy framework: PAS (Problem/Agitate/Solution), AIDA (Attention/Interest/Desire/Action), BAB (B... |
-| `generate_audio` | Generate audio narration from text using text-to-speech. Default provider (R110.3+): Fish Audio s2-pro (primary, ~$0.001/scene, ~10 req/s capacity). Auto-cascades Fish → OpenAI → Edge on rate-limit/quota error. Saves ... |
+| `generate_audio` | Generate audio narration from text using text-to-speech. Default provider: Fish Audio s2-pro. Automatic fallback uses only the existing authorized Fish/Edge lanes; retired OpenAI TTS is not selected. Saves the audio f... |
 | `generate_chart` | Generate an interactive chart that will be rendered inline in the chat. Use when the user asks for data visualization, comparisons, trends, or any visual representation of data. |
 | `generate_content_matrix` | R79 (MarTech Bundle, after Charlie Hills' content-matrix MIT) — build a pillars x formats grid (Justin Welsh style) producing 32+ specific post ideas in one call. Default 8 formats: list / story / contrarian / how-to ... |
 | `generate_dashboard` | Generate an interactive HTML dashboard that will be rendered in a live canvas inside the chat. Use for rich visualizations, status boards, KPI displays, data tables, or any complex visual output that goes beyond a sim... |
@@ -155,7 +155,7 @@
 | `get_usage_analytics` | Pull this tenant's chat-usage analytics for the last N days: total sessions/messages, estimated tokens in/out, estimated cost in USD, breakdown by model, tool-usage histogram, activity by hour-of-day and day-of-week, ... |
 | `get_user_info` | Get the current user's account information including their name, email, and plan. Use this when you need to send files, reports, or communications to the current user and need their email address. |
 | `get_voice_profile` | R79 — fetch a stored voice profile (about-me + voice + pillars + audience) for the current tenant. Use to inspect what is currently in force or to copy a profile into another channel-specific persona. Returns null whe... |
-| `google_drive` | Manage files in Google Drive. R98: when `projectId` is given on upload, the file lands DIRECTLY in the project's named Drive folder (e.g. '[Your Product]') and a project_files DB row is auto-written for later lookup ... |
+| `google_drive` | Manage tenant-owned Drive files. For source reviews use authorized folderId + pagination, then download/read exact bytes. Search hits are not verified reviews. |
 | `google_workspace` | Access Google Workspace services: Gmail, Calendar, Contacts, Sheets, Docs, and Slides. Requires Google account to be connected via Settings > General > Connect Subscription. Use this for reading/sending emails, managi... |
 | `grade_deliverable` | R98.13 W3 — VISION/AUDIO QUALITY GRADER. Per-format rubric scoring (0-100) with detailed issues + critique for auto-revise. Video: ffprobe + black-detect + AV-drift + meta-narration scan. Audio: ffprobe + LUFS + end-c... |
 | `graph_memory` | Structured graph-based memory system with trigger conditions, rollback, and identity persistence. Unlike flat vector embeddings, graph memory organizes knowledge in hierarchical nodes with parent-child relationships, ... |
@@ -227,8 +227,8 @@
 | `monid_run` | Execute a Monid endpoint with structured input. Endpoints are PAID per call ($0.001–$0.05 typical) — ONLY call after monid_inspect confirms the right endpoint AND tells you the exact param shape. Mapping is 1:1: inspe... |
 | `mpeg_add_audio` | Use when finalizing a video deliverable that needs voice-over, music bed, or sound mix — typically AFTER produce_video has rendered the visual track and generate_audio has produced the narration. Two modes: replace or... |
 | `mpeg_concat` | Concatenate multiple video clips into a single MP4. Supports transitions between clips. Use for joining separate video segments, combining b-roll, or assembling multi-part videos. |
-| `mpeg_produce` | HIGH-PERFORMANCE MPEG video production engine with PARALLEL TTS generation. Creates MP4 videos from scenes with narration, images, transitions, and Ken Burns effects. Has a generous 10-minute timeout so it can produce... |
-| `mpeg_produce_parallel` | PARALLEL CHAPTER-BASED video production. Splits a video into chapters, each built by a separate parallel worker (TTS + images + encoding all concurrent), then concatenates into the final MP4. Has a generous 10-minute ... |
+| `mpeg_produce` | HIGH-PERFORMANCE MPEG video production engine with parallel TTS. Creates MP4 videos from scenes with narration, images, transitions, and Ken Burns effects. For scenes using a provided image, set imagePath; for generat... |
+| `mpeg_produce_parallel` | Parallel chapter-based video production. Chapters render concurrently and are concatenated into the final MP4. For existing images set imagePath; for generated stills set imagePrompt. Optional videoClipPrompt requests... |
 | `nudge_self` | Self-nudge — record a fact about the user, the project, or your own behavior that you noticed without being asked. Stored in long-term memory so future sessions remember it. Use sparingly for genuinely useful observat... |
 | `openalex_search` | R125+4 — Search OpenAlex, the universal scholarly graph (250M+ works, replaces the discontinued Microsoft Academic Graph). FREE public JSON API, polite mailto pool. Returns normalized ScholarResult[] with citation cou... |
 | `orchestrate` | CEO Orchestrator: Break a complex, multi-step objective into a DAG execution plan and delegate each step to the right specialist persona. Use this when a request requires multiple departments (research + writing, anal... |

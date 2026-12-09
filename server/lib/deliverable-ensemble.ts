@@ -49,14 +49,13 @@ export const DRAFTER_ALLOWLIST = new Set([
   "deepseek/deepseek-v4.1-flash",  // .00015/.00060
   "z-ai/glm-5.2",                  // metered OpenRouter route
   "google/gemini-3.7-flash",       // .00075/.00375
-  "moonshotai/kimi-k2.6",          // .00058/.00244
   "deepseek/deepseek-v3.2",        // .00027/.0004
   "z-ai/glm-5.1",                  // .00095/.003
 ]);
 export const AGGREGATOR_ALLOWLIST = new Set([
   "gpt-5.6-sol",        // MoA fallback aggregator; registry-known
   "google/gemini-3.7-flash",
-  "claude-sonnet-4-5",
+  "claude-sonnet-5",
 ]);
 
 const DEFAULT_DRAFTERS = [

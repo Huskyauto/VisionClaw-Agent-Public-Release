@@ -824,7 +824,7 @@ export async function produceVideo(options: MpegJobOptions): Promise<MpegJobResu
       if (veoOk) {
         veoScenesUsed++;
         segmentPaths.push(segPath);
-        steps.push(`Scene ${i + 1}: rendered via Veo (${process.env.GEMINI_OMNI_FLASH_MODEL || "veo-3.1-fast-generate-preview"})`);
+        steps.push(`Scene ${i + 1}: rendered via Google video (${process.env.GEMINI_OMNI_FLASH_MODEL || "configured model"})`);
         continue;
       }
       console.warn(`[mpeg-engine] Scene ${i + 1} Veo path failed — falling back to still+kenBurns`);

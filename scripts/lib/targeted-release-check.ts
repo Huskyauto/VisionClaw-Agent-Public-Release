@@ -15,7 +15,52 @@ const KNOWN_RISK_TESTS = [
 ];
 
 const AREA_TESTS: Record<string, string[]> = {
+  "december-model-refresh": [
+    "tests/providers/minimax-m4.test.ts",
+    "tests/providers/model-trials.test.ts",
+    "tests/providers/model-trial-routes.test.ts",
+    "tests/cost/shared-completion-budget.test.ts",
+    "tests/cost/aggregate-ai-spend-budget.test.ts",
+    "tests/unit/model-retirement-policy.test.ts",
+    "tests/security/owner-only-access.test.ts",
+    "tests/lib/stream-create-timeout.test.ts",
+    ...BWB_VERIFICATION_TESTS,
+  ],
+  "glm-full-upgrade": [
+    "tests/providers/glm-5-4-upgrade.test.ts",
+    "tests/unit/frontier-jury-lanes.test.ts",
+    "tests/unit/owner-jury-api-route.test.ts",
+    "tests/unit/glm-5.3-flash-evaluation.test.ts",
+    "tests/providers/cheaper-inference.test.ts",
+    "tests/lib/stream-create-timeout.test.ts",
+    "tests/cost/cost-ledger.test.ts",
+    "tests/cost/shared-completion-budget.test.ts",
+    "tests/unit/param-adaptation.test.ts",
+    "tests/unit/model-retirement-policy.test.ts",
+    "tests/unit/model-retirement-callers.test.ts",
+    "tests/security/ahb-regression.test.ts",
+    ...BWB_VERIFICATION_TESTS,
+  ],
+  "tubealfred-owner-knowledge": [
+    "tests/scripts/youtube-transcript-fallback.test.ts",
+    "tests/security/owner-only-access.test.ts",
+    "tests/security/tubealfred-connection.test.ts",
+    "tests/security/tubealfred-http.test.ts",
+    "tests/security/tubealfred-oauth.test.ts",
+    "tests/security/tubealfred-routes.test.ts",
+    "tests/security/tubealfred-transcript.test.ts",
+    "tests/security/knowledge-refresh-backfill.test.ts",
+    "tests/security/platform-managed-knowledge-guard.test.ts",
+    "tests/security/mcp-context-ingress.test.ts",
+    "tests/security/mcp-credential-storage.test.ts",
+  ],
   "legion-offload": [
+    "tests/providers/legion-recovery.test.ts", "tests/providers/legion-recovery-store.test.ts",
+    "tests/providers/legion-recovery-routes.test.ts", "tests/providers/legion-node-state.test.ts",
+    "tests/providers/legion-supervisor-lifecycle.test.ts", "tests/client/legion-recovery-request.test.ts",
+    "tests/client/auth-cache-isolation.test.ts",
+    "tests/providers/local-maintenance-routes.test.ts",
+    ...BWB_VERIFICATION_TESTS,
     "tests/providers/spark-relay-alerts.test.ts",
     "tests/providers/spark-relay-contract.test.ts", "tests/providers/spark-relay-fallback.test.ts",
     "tests/providers/spark-relay-api.test.ts", "tests/providers/spark-relay-worker.test.ts",
@@ -30,6 +75,7 @@ const AREA_TESTS: Record<string, string[]> = {
     "tests/providers/simple-runbook-rule.test.ts", "tests/providers/local-slots.test.ts",
   ],
   auth: [
+    "tests/security/owner-only-access.test.ts",
     "tests/security/tenant-auth-revocation.test.ts",
     "tests/lib/mcp-api-keys.test.ts",
     "tests/security/mcp-credential-storage.test.ts",
@@ -77,12 +123,18 @@ const AREA_TESTS: Record<string, string[]> = {
   ],
   "harness-benchmark": ["tests/lib/harness-bench-core.test.ts", "tests/unit/felix-outcome-loop-integration.test.ts"],
   "google-workspace": [
+    "tests/security/tenant-drive-access.test.ts",
+    "tests/security/release-blocker-boundaries.test.ts",
+    "tests/security/tenant-drive-source.test.ts",
+    "tests/security/drive-private-download-flow.test.ts",
     "tests/security/google-workspace-slides-sharing.test.ts",
     "tests/lib/google-connector-ownership.test.ts",
     "tests/lib/gmail-owner-inbox-delivery.test.ts",
     "tests/lib/google-drive-permissions.test.ts",
     "tests/lib/google-drive-multipart-upload.test.ts",
     "tests/security/google-drive-recovery-contract.test.ts",
+    "tests/unit/google-drive-deadlines.test.ts",
+    "tests/unit/google-drive-auth-deadlines.test.ts",
   ],
   "scheduled-replay": [
     "tests/unit/golden-path-replay-authority.test.ts",
@@ -119,18 +171,36 @@ const AREA_TESTS: Record<string, string[]> = {
     "tests/unit/subscription-jury-recovery.test.ts",
   ],
   "plan-ownership": ["tests/security/release-plan-access.test.ts"],
+  "packet-review": ["tests/orchestration/packet-review-recovery.test.ts",
+    "tests/unit/drive-tool-admission.test.ts", "tests/unit/tool-rate-limit-pacing.test.ts",
+    "tests/tools/middleware-rate-limit.test.ts",
+    "tests/security/drive-review-filing.test.ts", "tests/lib/tool-failure-retry-policy.test.ts"],
   "memory-ownership": ["tests/security/storage-required-tenant-boundaries.test.ts"],
   "model-intelligence": ["tests/lib/research-model-intelligence.test.ts", "tests/unit/research-evidence-instructions.test.ts"],
   "glm54-development-trial": ["tests/lib/glm54-development-trial.test.ts"],
-  "daily-insights": ["tests/daily-ai-insights.test.ts", "tests/deployment/daily-insights-capabilities.test.ts",
+  "daily-insights": ["tests/daily-ai-insights.test.ts", "tests/daily-ai-insights-recovery.test.ts", "tests/deployment/daily-insights-capabilities.test.ts",
     "tests/lib/persona-sync-completion.test.ts", "tests/security/persona-tools-doc-order.test.ts"],
   "layout-review": ["tests/unit/glm54-layout-review.test.ts"],
   "company-package-status": ["tests/lib/company-package-cost-summary.test.ts", "tests/lib/company-package-v3-api.test.ts"],
   "idea-decisions": ["tests/lib/ideabrowser-scenario.test.ts", "tests/lib/ideabrowser-scenario-decision.test.ts",
     "tests/revenue-idea-catalog.test.ts"],
+  "spark-replit-business": [
+    "tests/spark-replit-business-programs.test.ts",
+    "tests/customer-revenue-launchpad-seed.test.ts",
+    "tests/security/agent-knowledge-redaction-guard.test.ts",
+    "tests/income-opportunities-page.test.ts",
+    "tests/revenue-idea-catalog.test.ts",
+    "tests/revenue-idea-start-flow.test.ts",
+  ],
   "invoice-pilot": ["tests/lib/invoice-pilot-evaluation.test.ts", "tests/invoice-pilot-cli.test.ts"],
   "report-guard": ["tests/unit/report-regression-guard.test.ts"],
-  "provider-routing": ["tests/providers/cheaper-inference.test.ts", "tests/providers/cheaper-inference-automatic.test.ts"],
+  "provider-routing": [
+    "tests/providers/cheaper-inference.test.ts", "tests/providers/cheaper-inference-automatic.test.ts",
+    "tests/providers/cheaper-catalog-discovery.test.ts", "tests/unit/felix-model-policy.test.ts",
+    "tests/unit/felix-expert-failure.test.ts", "tests/unit/felix-rate-limit-recovery.test.ts",
+    "tests/cost/protected-workflow-quota.test.ts", "tests/cost/aggregate-ai-spend-budget.test.ts",
+    "tests/lib/paid-stream-recovery-policy.test.ts", ...BWB_VERIFICATION_TESTS,
+  ],
   "upload-sandbox": ["tests/security/uploads-read-tenant-gate.test.ts", "tests/security/uploads-http-path.test.ts"],
   "watchlist-authority": ["tests/security/watchlist-route-authority.test.ts"],
   "republication-fixes": ["tests/security/republication-finding-fixes.test.ts"],
@@ -218,6 +288,15 @@ const AREA_TESTS: Record<string, string[]> = {
     "tests/lib/report-hypothesis-backup.test.ts",
   ],
   "provider-runtime": [
+    "tests/security/ahb-regression.test.ts",
+    "tests/unit/legacy-model-alias-normalization.test.ts",
+    "tests/unit/param-adaptation.test.ts",
+    "tests/unit/claude-model-mapping.test.ts",
+    "tests/unit/claude-bridge-parsing.test.ts",
+    "tests/unit/model-retirement-policy.test.ts",
+    "tests/unit/model-retirement-callers.test.ts",
+    "tests/unit/model-retirement-media.test.ts",
+    "tests/scripts/model-retirement-audit.test.ts",
     "tests/providers/gpt-6-2.test.ts",
     "tests/providers/gpt-6-astra-access.test.ts",
     "tests/providers/surface-transport.test.ts",
@@ -261,9 +340,57 @@ const AREA_TESTS: Record<string, string[]> = {
   ],
   "billing-runtime": [
     "tests/cost/owner-jury-ceiling.test.ts",
+    "tests/cost/owner-spend-notices.test.ts",
     "tests/unit/subscription-jury-recovery.test.ts",
     "tests/lib/company-package-cost-summary.test.ts",
     "tests/lib/revenue-missions-guards.test.ts",
+  ],
+  "playbooks": [
+    "tests/tools/registry-invariants.test.ts",
+    "tests/lib/business-pilot-agent.test.ts",
+    "tests/security/tool-policy-enforcement.test.ts",
+    "tests/security/tool-policy-coverage.test.ts",
+    "tests/security/ahb-regression.test.ts",
+    "tests/playbooks/inspection.test.ts",
+    "tests/tools/playbook-inspection-menu.test.ts",
+    "tests/playbooks/launch.test.ts",
+    "tests/playbooks/contracts.test.ts",
+    "tests/playbooks/core.test.ts",
+    "tests/playbooks/runner.test.ts",
+    "tests/playbooks/recovery.test.ts",
+    "tests/playbooks/routes.test.ts",
+    "tests/playbooks/export.test.ts",
+    "tests/playbooks/adapters.test.ts",
+    "tests/scripts/weekly-maintenance.test.ts",
+    "tests/security/knowledge-refresh-backfill.test.ts",
+    "tests/security/route-census.test.ts",
+    ...BWB_VERIFICATION_TESTS,
+  ],
+  "project-recovery": [
+    "tests/lib/bineval.test.ts",
+    "tests/lib/company-package-production.test.ts",
+    "tests/unit/last-resort-model.test.ts",
+    "tests/unit/resilient-output-failover.test.ts",
+    "tests/cost/cost-ledger.test.ts",
+    "tests/cost/shared-completion-budget.test.ts",
+    "tests/cost/aggregate-ai-spend-budget.test.ts",
+    "tests/cost/protected-workflow-quota.test.ts",
+    "tests/cost/protected-workflow-accounting.test.ts",
+    "tests/cost/storefront-scheduled-quota.test.ts",
+    "tests/lib/recurring-next-run.test.ts",
+    "tests/lib/recurring-claim.test.ts",
+    "tests/unit/project-model-recovery.test.ts",
+    "tests/unit/project-job-recovery.test.ts",
+    "tests/unit/project-recovery-owner-controls.test.ts",
+    "tests/unit/profundo-background-fallback.test.ts",
+    "tests/unit/provider-stream-ledger.test.ts",
+    "tests/unit/param-adaptation.test.ts",
+    "tests/lib/company-compilation-corrections.test.ts",
+    "tests/lib/company-compilation-matrix.test.ts",
+    "tests/lib/company-package-publication.test.ts",
+    "tests/providers/gpt-6-astra-access.test.ts",
+    "tests/security/route-census.test.ts",
+    ...BWB_VERIFICATION_TESTS,
   ],
 };
 
@@ -271,6 +398,7 @@ const AREA_TESTS: Record<string, string[]> = {
 // feature happens to be listed last in the path table.
 AREA_TESTS["shared-release-entrypoints"] = [...new Set([
   ...AREA_TESTS["daily-insights"], ...AREA_TESTS["layout-review"],
+  ...AREA_TESTS["project-recovery"],
   ...AREA_TESTS["company-package-status"], ...AREA_TESTS["idea-decisions"],
   ...AREA_TESTS["provider-routing"], ...AREA_TESTS["upload-sandbox"],
   ...AREA_TESTS["verification-harness"], ...AREA_TESTS["public-interface"],
@@ -289,7 +417,7 @@ AREA_TESTS["shared-release-entrypoints"] = [...new Set([
   ...AREA_TESTS["proposal-verifier-runtime"],
 ])];
 
-const PATH_AREAS: Record<string, string> = {
+const PATH_AREAS: Record<string, string | string[]> = {
   "shared/schema.ts": "shared-release-entrypoints",
   "server/routes/api-v1.ts": "shared-release-entrypoints",
   "server/tenant-constants.ts": "shared-release-entrypoints",
@@ -306,6 +434,7 @@ const PATH_AREAS: Record<string, string> = {
   "tests/security/proposal-verifier-isolation-routing.test.ts": "proposal-verifier-runtime",
   "BRAND.md": "public-interface",
   ".agents/skills/post-edit-code-review/SKILL.md": "release-tooling",
+  ".agents/skills/_registry.json": "release-tooling",
   ".agents/skills/post-edit-pipeline/SKILL.md": "release-tooling",
   "scripts/lib/release-runtime-artifacts.ts": "release-tooling",
   "scripts/lib/remote-release-tree.ts": "release-tooling",
@@ -340,6 +469,7 @@ const PATH_AREAS: Record<string, string> = {
   "server/context-window-guard.ts": "chat-runtime",
   "server/firecrawl.ts": "network",
   "server/google-drive.ts": "google-workspace",
+  "server/lib/tenant-drive-access.ts": "google-workspace",
   "server/insights-engine.ts": "daily-insights",
   "server/job-spool.ts": "queue-runtime",
   "server/lib/agent-working-context.ts": "working-context",
@@ -402,6 +532,15 @@ const PATH_AREAS: Record<string, string> = {
   "server/dream-consolidation.ts": "legion-offload",
   "server/legion/nightly-policy.ts": "legion-offload",
   "server/legion/runtime.ts": "legion-offload",
+  "client/src/lib/queryClient.ts": ["auth", "legion-offload"],
+  ...Object.fromEntries([
+    "server/legion/recovery.ts", "server/legion/recovery-store.ts", "server/legion/recovery-runtime.ts",
+    "server/legion/supervisor-lifecycle.ts", "client/src/lib/legion-recovery-request.ts",
+    "tests/providers/legion-supervisor-lifecycle.test.ts", "tests/client/legion-recovery-request.test.ts",
+    "server/routes/legion-recovery.ts", "client/src/components/legion-recovery-control.tsx",
+    "tests/providers/legion-recovery.test.ts", "tests/providers/legion-recovery-store.test.ts",
+    "tests/providers/legion-recovery-routes.test.ts", "docs/operations/legion-owner-recovery.md",
+  ].map(path => [path, "legion-offload"])),
   "server/legion/warmup.ts": "legion-offload",
   "server/legion/routine-contract.ts": "legion-offload",
   "server/legion/routine-offload.ts": "legion-offload",
@@ -449,6 +588,7 @@ const PATH_AREAS: Record<string, string> = {
   "server/daily-ai-insights/handoff.ts": "daily-insights",
   "server/daily-ai-insights/intake.ts": "daily-insights",
   "server/daily-ai-insights/review.ts": "daily-insights",
+  "server/daily-ai-insights/recovery.ts": "daily-insights",
   "server/daily-ai-insights/runner.ts": "daily-insights",
   "server/daily-ai-insights/store.ts": "daily-insights",
   "server/routes/daily-ai-insights.ts": "daily-insights",
@@ -576,6 +716,7 @@ const PATH_AREAS: Record<string, string> = {
   "scripts/build.ts": "release-tooling",
   "scripts/lib/build-data-policy.ts": "release-tooling",
   "package.json": "release-tooling",
+  "package-lock.json": "packaging",
   "docs/release-facts.json": "public-interface",
   "docs/release-facts-input.json": "public-interface",
   "client/index.html": "public-interface",
@@ -587,12 +728,204 @@ const PATH_AREAS: Record<string, string> = {
   "client/src/pages/admin-ai-stack-decision-review.tsx": "public-interface",
   "client/src/pages/landing.tsx": "public-interface",
 };
-for (const file of BWB_VERIFICATION_INPUTS) PATH_AREAS[file] = "bwb";
-for (const file of MEDIA_VERIFICATION_INPUTS) PATH_AREAS[file] = "media-verification";
-for (const [area, tests] of Object.entries(AREA_TESTS)) {
-  for (const file of tests) PATH_AREAS[file] = area;
+function addPathArea(file: string, area: string) {
+  const previous = PATH_AREAS[file];
+  PATH_AREAS[file] = [...new Set([
+    ...(Array.isArray(previous) ? previous : previous ? [previous] : []), area,
+  ])];
 }
-for (const file of KNOWN_RISK_TESTS) PATH_AREAS[file] = "known-problems";
+for (const file of [
+  "shared/spark-replit-business-programs.ts",
+  "server/lib/revenue-idea-catalog.ts", "server/lib/customer-revenue-launchpad-seed.ts",
+  "scripts/seed-spark-replit-business-opportunities.ts",
+  "scripts/agent-knowledge-refresh.ts", "client/src/data/income-opportunities.ts",
+  "client/src/pages/projects.tsx", "tests/customer-revenue-launchpad-seed.test.ts",
+  "tests/income-opportunities-page.test.ts", "tests/spark-replit-business-programs.test.ts",
+  "project-assets/spark-replit-business-opportunities/README.md",
+  "project-assets/spark-replit-business-opportunities/01-ai-improvement.md",
+  "project-assets/spark-replit-business-opportunities/02-automation-rescue.md",
+  "project-assets/spark-replit-business-opportunities/03-opportunity-alerts.md",
+  "project-assets/spark-replit-business-opportunities/04-customer-owned-tools.md",
+  "project-assets/spark-replit-business-opportunities/05-implementation-kits.md",
+]) addPathArea(file, "spark-replit-business");
+addPathArea("server/seed.ts", "shared-release-entrypoints");
+addPathArea("server/seed.ts", "spark-replit-business");
+addPathArea(".gitignore", "packaging");
+for (const file of [
+  ".agents/skills/youtube-transcript-fallback/SKILL.md",
+  ".agents/skills/youtube-transcript-fallback/scripts/extract.ts",
+  "client/src/pages/mcp.tsx", "server/lib/owner-only-access.ts",
+  "server/lib/tubealfred-http.ts", "server/lib/tubealfred-oauth.ts",
+  "server/lib/tubealfred-transcript.ts", "server/mcp-client.ts",
+  "server/routes/mcp.ts", "server/routes/tubealfred-oauth.ts",
+  "server/seed-persona-prompts.ts", "server/tubealfred-connection.ts",
+]) addPathArea(file, "tubealfred-owner-knowledge");
+for (const file of BWB_VERIFICATION_INPUTS) addPathArea(file, "bwb");
+for (const file of [
+  "docs/model-retirements-2026-12-01.md",
+  "tests/unit/legacy-model-alias-normalization.test.ts",
+  "client/src/pages/heartbeat.tsx", "client/src/pages/research.tsx",
+  "client/src/pages/settings.tsx",
+  "scripts/benchmark-ling-full.ts", "scripts/benchmark-ling-hard.ts",
+  "scripts/benchmark-ling.ts", "scripts/build-demo-video.ts",
+  "scripts/compare-video-models.ts", "scripts/flagship-regression-gate.ts",
+  "scripts/memory-benchmark.ts", "scripts/ocr-capture-test.ts",
+  "scripts/run-one-veo.ts", "scripts/test-instant-play-attach.ts",
+  "scripts/test-instant-play-gates.ts", "scripts/test-ledger.ts",
+  "scripts/wire-creator-sponsor-ops.ts", "server/auto-router.ts",
+  "server/claude-runner.ts", "server/cross-critique.ts",
+  "server/html-app-builder.ts", "server/lib/deliverable-ensemble.ts",
+  "server/lib/jury-experience.ts", "server/lib/multi-lineage-review.ts",
+  "server/lib/orchestration-planner-completion.ts", "server/model-freshness.ts",
+  "server/okr-cadence.ts", "server/research-pipeline.ts",
+  "server/routes/briefings.ts", "server/safety/intent-gate.ts",
+  "server/skill-seeker.ts", "server/subagents.ts", "server/tool-learning.ts",
+  "server/tools/domains/media/definitions.ts", "server/trust-reviewer.ts",
+]) addPathArea(file, "provider-runtime");
+for (const file of MEDIA_VERIFICATION_INPUTS) addPathArea(file, "media-verification");
+for (const file of [
+  "data/feature-contracts/system-wide-project-recovery/spec.md",
+  "data/feature-contracts/system-wide-project-recovery/plan.md",
+  "docs/project-recovery-budget-coverage.md",
+  "scripts/prioritize-isenberg-portfolio.ts",
+  "server/agentic/aggregate-ai-spend-budget.ts",
+  "server/agentic/autonomous-budget.ts",
+  "server/lib/protected-workflow-quota.ts",
+  "server/lib/storefront-scheduled-quota.ts",
+  "server/lib/recurring-next-run.ts",
+  "server/recurring-messages.ts",
+  "scripts/bwb-weekly-render-github.ts",
+  "scripts/bwb-weekly-render-local.ts",
+  "server/agentic/cost-ledger.ts",
+  "server/crews-engine.ts", "server/embeddings.ts",
+  "server/job-worker.ts", "server/model-failover.ts",
+  "server/provider-recovery.ts", "server/providers.ts",
+  "server/lib/aevo-meta-editor.ts",
+  "server/lib/budgeted-anthropic.ts",
+  "server/lib/business-report-gemini.ts",
+  "server/lib/business-report-review.ts",
+  "server/lib/company-compilation-runtime.ts",
+  "server/lib/company-compilation-matrix.ts",
+  "server/lib/company-compilation-parallel.ts",
+  "server/lib/company-report-package.ts",
+  "server/auto-qa.ts",
+  "server/lib/haiku-repurposer.ts",
+  "server/lib/ideabrowser-score.ts",
+  "server/lib/ideabrowser-scenario.ts",
+  "server/lib/inbox-ingest.ts",
+  "server/lib/project-job-recovery.ts",
+  "server/lib/project-model-recovery.ts",
+  "server/lib/project-processing-window.ts",
+  "server/lib/report-argon-route.ts",
+  "server/lib/project-recovery-control.ts",
+  "server/lib/resilient-llm.ts",
+  "server/lib/shared-completion-budget.ts",
+  "server/routes/archive-rescue.ts",
+  "server/routes/persona-cost.ts",
+  "tests/fixtures/route-census.json",
+  "client/src/components/project-recovery-status.tsx",
+  "client/src/pages/admin-persona-cost.tsx",
+]) addPathArea(file, "project-recovery");
+for (const file of [
+  "server/lib/minimax-m4.ts", "server/lib/model-trials.ts", "server/lib/model-trials-runtime.ts",
+  "server/routes/model-trials.ts", "client/src/pages/model-trials.tsx",
+  "tests/providers/minimax-m4.test.ts", "tests/providers/model-trials.test.ts",
+  "tests/providers/model-trial-routes.test.ts",
+  "server/providers.ts", "server/routes.ts", "server/persona-sync.ts",
+  "server/model-registry.ts", "server/context-window-guard.ts",
+  "server/agentic/cost-ledger.ts", "server/lib/shared-completion-budget.ts",
+  "server/lib/stream-create-timeout.ts", "client/src/App.tsx", "client/src/components/app-sidebar.tsx",
+]) addPathArea(file, "december-model-refresh");
+for (const file of [
+  "data/feature-contracts/cost-aware-model-routing/lane-inventory.md",
+  "server/lib/glm-5-4.ts", "shared/glm-model-upgrade.ts",
+  "tests/providers/glm-5-4-upgrade.test.ts", "tests/unit/frontier-jury-lanes.test.ts",
+  "server/providers.ts", "server/lib/shared-completion-budget.ts",
+  "server/lib/param-adaptation.ts", "server/model-registry.ts",
+  "server/context-window-guard.ts", "server/moa.ts",
+  "server/agentic/cost-ledger.ts", "server/lib/stream-create-timeout.ts",
+]) addPathArea(file, "glm-full-upgrade");
+for (const file of [
+  "shared/playbooks.ts",
+  "server/playbooks/inspection.ts", "server/playbooks/inspection-agent.ts",
+  "server/routes/playbook-inspection.ts",
+  "server/tools/domains/playbook-inspection/definitions.ts",
+  "server/tools/domains/playbook-inspection/handlers.ts",
+  "server/tools/domains/playbook-inspection/index.ts",
+  "client/src/components/playbooks/inspection-access.tsx",
+  "shared/playbook-launch.ts", "server/playbooks/launch.ts",
+  "client/src/components/playbooks/launch-review.tsx",
+  "server/playbooks/core.ts", "server/playbooks/store.ts", "server/playbooks/actions.ts",
+  "server/playbooks/runner.ts", "server/playbooks/models.ts", "server/playbooks/worker.ts",
+  "server/playbooks/exports.ts", "server/playbooks/delivery.ts",
+  "server/playbooks/guide.ts",
+  "scripts/weekly-maintenance.ts",
+  "tests/playbooks/browser-acceptance.ts",
+  "server/routes/playbooks.ts", "client/src/pages/playbook-builder.tsx",
+  "migrations/0116_playbook_builder.sql",
+  "data/feature-contracts/playbook-builder/spec.md", "data/feature-contracts/playbook-builder/plan.md",
+  "docs/playbook-builder.md",
+]) addPathArea(file, "playbooks");
+// Authenticated owner cost authority crosses these existing seams. Union all
+// three boundary suites; never classify sibling paths by a broad prefix.
+for (const file of [
+  "server/lib/tenant-context.ts", "server/lib/protected-workflow-quota.ts", "server/playbooks/models.ts",
+  "server/lib/owner-budget-receipt.ts", "server/playbooks/owner-budget.ts",
+  "server/playbooks/actions.ts", "server/playbooks/runner.ts", "server/playbooks/exports.ts", "shared/playbooks.ts",
+]) {
+  addPathArea(file, "auth");
+  addPathArea(file, "project-recovery");
+  addPathArea(file, "playbooks");
+}
+// Reviewed exact-package registration/receipt seams are not a blanket tools
+// allowlist. Keep their shared authorization, ownership and recap regressions.
+for (const file of [
+  "data/feature-contracts/tools-layer-split/tool-inventory-baseline.txt",
+  "server/guarded-tool-executor.ts", "server/mcp-server.ts",
+  "server/safety/destructive-tool-policy.ts", "server/tool-registry.ts",
+  "server/tools/dispatcher.ts",
+]) {
+  for (const area of ["playbooks", "auth", "republish-ownership"]) addPathArea(file, area);
+}
+// Shared Drive reads feed protected recap ingestion as well as packet reviews.
+for (const file of [
+  "server/lib/packet-review-evidence.ts", "server/ceo-orchestrator.ts", "server/ceo-plan-synthesis.ts",
+  "server/lib/packet-review-tool-policy.ts",
+  "server/lib/packet-review-handoff.ts",
+  "server/tool-rate-limiter.ts", "server/tools/middleware/rate-limit.ts", "server/guarded-tool-executor.ts",
+  "server/chat-engine.ts", "server/agentic/completion-evaluator.ts",
+  "server/lib/tool-failure-retry-policy.ts", "server/google-drive.ts",
+  "server/tools/domains/files/handlers.ts", "server/tools/domains/files/definitions.ts",
+]) {
+  for (const area of ["packet-review", "plan-ownership", "google-workspace", "bwb"]) addPathArea(file, area);
+}
+for (const file of [
+  "server/google-drive.ts", "server/lib/drive-operation.ts", "server/oauth-subscriptions.ts",
+  "server/lib/tenant-drive-access.ts", "server/lib/tenant-drive-source.ts",
+  "server/tools/domains/files/handlers.ts", "server/tools/domains/files/definitions.ts",
+]) {
+  addPathArea(file, "google-workspace");
+  addPathArea(file, "bwb");
+}
+addPathArea("server/oauth-subscriptions.ts", "auth");
+addPathArea("data/model-registry-overlay.json", "provider-runtime");
+for (const file of [
+  "server/lib/owner-spend-notices.ts",
+  "server/lib/owner-spend-notice-store.ts",
+  "server/lib/owner-spend-notice-runtime.ts",
+]) {
+  addPathArea(file, "billing-runtime");
+  addPathArea(file, "owner-operations");
+}
+// Shared owner recovery must retain its budget, identity and protected-media checks.
+for (const file of [
+  "server/felix-model-policy.ts", "server/providers.ts", "server/chat-engine.ts",
+  "server/lib/cheaper-inference-automatic.ts",
+]) addPathArea(file, "provider-routing");
+for (const [area, tests] of Object.entries(AREA_TESTS)) {
+  for (const file of tests) addPathArea(file, area);
+}
+for (const file of KNOWN_RISK_TESTS) addPathArea(file, "known-problems");
 
 export function validReleasePath(file: string): boolean {
   return !!file && !file.startsWith("/") && !/[\u0000-\u001f\u007f\\]/.test(file) &&
@@ -629,7 +962,10 @@ export function classifyReleaseScope(paths: string[]) {
   const unknown: string[] = [], info: string[] = [];
   for (const file of [...new Set(paths)].sort()) {
     if (!validReleasePath(file)) unknown.push(file);
-    else if (PATH_AREAS[file]) areas.add(PATH_AREAS[file]);
+    else if (PATH_AREAS[file]) {
+      const mapped = PATH_AREAS[file];
+      for (const area of Array.isArray(mapped) ? mapped : [mapped]) areas.add(area);
+    }
     else if (releaseDocument(file)) areas.add("public-interface");
     else if (informational(file)) info.push(file);
     else unknown.push(file);

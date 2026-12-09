@@ -1,4 +1,4 @@
-import { advanceCompilationMatrix, COMPILATION_AUTHORS, compilationOperations, type CompilationMatrix } from "./company-compilation-matrix";
+import { advanceCompilationMatrix, COMPILATION_AUTHORS, compilationOperations, compilationResourceWait, type CompilationMatrix } from "./company-compilation-matrix";
 
 type Ports = Parameters<typeof advanceCompilationMatrix>[1];
 const active = new WeakSet<CompilationMatrix>();
@@ -45,10 +45,16 @@ export async function advanceParallelCompilation(state: CompilationMatrix, ports
     }));
     synthesizeReady();
     await Promise.all(syntheses);
-    state.phase = failures.length ? "blocked" :
+    const unsafe = failures.find(error => !compilationResourceWait(error));
+    state.phase = failures.length ? unsafe ? "blocked" :
+      operations.filter(op => op.stage === "author").every(op => state.slots[op.key]?.phase === "complete") ? "synthesis" : "authors" :
       operations.every(op => state.slots[op.key]?.phase === "complete") ? "complete" : "blocked";
     await checkpoint();
-    if (failures.length) throw failures[0];
+    if (failures.length) {
+      // A safe admission failure must never mask an uncertain sibling attempt.
+      if (unsafe) throw unsafe;
+      throw failures[0];
+    }
     if (state.phase !== "complete") throw new Error("Compilation dependencies incomplete");
   } finally { active.delete(state); }
 }

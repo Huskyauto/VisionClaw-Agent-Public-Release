@@ -83,7 +83,7 @@ test("a failed fallback is returned directly without a third resolution or retry
         route: "profundo" as const,
         actualModelId: "glm-5.2",
         client: client(async () => {
-          throw Object.assign(new Error("Profundo unavailable"), { status: 502 });
+          throw Object.assign(new Error("Profundo quota rejected"), { status: 429 });
         }),
       };
     }
@@ -188,10 +188,12 @@ test("a Profundo-selected model cannot become a metered fallback from the global
 
 test("later routing honors Profundo's health window and resumes normally after recovery", async () => {
   const priorProfundoKey = process.env.PROFUNDO_API_KEY;
+  const priorProfundoEnabled = process.env.PROFUNDO_ENABLED;
   const priorMetered = process.env.ALLOW_METERED_LLM;
   resetProviderHealth("profundo");
   resetProviderHealth("openference");
   process.env.PROFUNDO_API_KEY = "sk-profundo-test-key-for-background-recovery";
+  process.env.PROFUNDO_ENABLED = "1";
   delete process.env.ALLOW_METERED_LLM;
   clearClientCache();
   const realNow = Date.now;
@@ -210,7 +212,7 @@ test("later routing honors Profundo's health window and resumes normally after r
                 route: "profundo",
                 actualModelId: "gpt-5.6-sol",
                 client: client(async () => {
-                  throw Object.assign(new Error("temporary outage"), { status: 503 });
+                  throw Object.assign(new Error("temporary quota rejection"), { status: 429 });
                 }),
               }
             : {
@@ -223,12 +225,16 @@ test("later routing honors Profundo's health window and resumes normally after r
     );
     assert.equal(isProviderHealthy("profundo"), false);
     assert.equal(isProviderHealthy("openference"), true);
-    const duringWindow = await getClientForModel("gpt-5.6-sol", 1);
+    // Sol is owner-final-decision restricted; test health recovery using an
+    // ordinary model rather than accidentally testing the owner-selection gate.
+    const duringWindow = await getClientForModel("claude-sonnet-5", 1);
     assert.equal(duringWindow.actualModelId, "gpt-5.4");
     now += 300_001;
-    const afterRecovery = await getClientForModel("gpt-5.6-sol", 1);
-    assert.equal(afterRecovery.actualModelId, "gpt-5.6-sol");
+    const afterRecovery = await getClientForModel("claude-sonnet-5", 1);
+    assert.equal(afterRecovery.actualModelId, "claude-sonnet-5");
   } finally {
+    if (priorProfundoEnabled === undefined) delete process.env.PROFUNDO_ENABLED;
+    else process.env.PROFUNDO_ENABLED = priorProfundoEnabled;
     Date.now = realNow;
     resetProviderHealth("profundo");
     resetProviderHealth("openference");

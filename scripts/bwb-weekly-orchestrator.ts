@@ -21,20 +21,33 @@
  * Exit codes: 0 success · 2 nothing produced · 3 build failed · 4 publish/notify failed.
  */
 import { spawnSync } from "node:child_process";
+import { withTenantContext } from "../server/lib/tenant-context";
+import { withProtectedWorkflowQuota } from "../server/lib/protected-workflow-quota";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import { readFileSyncEIO, statSyncEIO, readdirSyncEIO, existsSyncEIO } from "./lib/eio-read";
 import * as path from "node:path";
 import { sanitizeSpawnEnv } from "../server/safety/spawn-env-guard";
-import { completeBwbJob, failBwbJob, setBwbPhase } from "../server/lib/bwb-job-progress";
+import { cancelBwbJob, completeBwbJob, failBwbJob, setBwbPhase } from "../server/lib/bwb-job-progress";
+import {
+  BWB_CANCEL_EXIT_CODE,
+  BWB_CANCEL_UNCERTAIN_EXIT_CODE,
+  createBwbCancellationController,
+  isBwbCancelError,
+  isBwbCancelExitCode,
+  isBwbCancelStateUnreadableError,
+  spawnBwbChildWithCancel,
+  type SpawnBwbChildResult,
+} from "../server/lib/bwb-cancel";
 import { claimAutonomousBudget } from "../server/agentic/autonomous-budget";
 import { acquireProductionPriority } from "./lib/production-priority";
 import { classifyTransientFailure } from "./lib/bwb-transient-classify";
 import { bwbScriptCommand } from "./lib/bwb-script-runner";
+import { ADMIN_TENANT_ID } from "../server/tenant-constants";
 
 const SCRIPTS_DIR = "data/youtube/scripts";
 const OWNER_EMAIL = process.env.BWB_OWNER_EMAIL || process.env.OWNER_EMAIL || "huskyauto@gmail.com";
-const TENANT_ID = Number(process.env.ADMIN_TENANT_ID) || 1;
+const TENANT_ID = ADMIN_TENANT_ID;
 const APPROVAL_TTL_HOURS = Number(process.env.BWB_APPROVAL_TTL_HOURS) || 48;
 
 function logErr(msg: string) {
@@ -183,6 +196,17 @@ async function main() {
   // so it wins the boot-herd race; auto-releases on process exit; TTL + dead-pid
   // backstops guarantee a crashed render can never permanently wedge maintenance.
   acquireProductionPriority("bwb-weekly-render");
+  const cancel = createBwbCancellationController();
+  const handleCancelled = async (reason?: string | null, uncertain = false): Promise<never> => {
+    const finalReason = reason || cancel.getReason() || undefined;
+    logErr(`cancelled${uncertain ? " (uncertain in-flight outcome)" : ""}: ${finalReason || "Cancelled by user"}`);
+    await cancelBwbJob({ reason: finalReason, uncertain });
+    cancel.dispose();
+    process.exit(uncertain ? BWB_CANCEL_UNCERTAIN_EXIT_CODE : BWB_CANCEL_EXIT_CODE);
+  };
+
+  try {
+  await cancel.check("startup", { forceDb: true });
 
   // NOTE: the autonomous-spend claim is deliberately NOT taken here. The cheap
   // preconditions below (weight backfill, preflight) can refuse the run before any
@@ -247,18 +271,21 @@ async function main() {
   // PAT) is NOT retried — it would just fail the same way and waste ~$5 + render
   // time — so it falls straight through to the alert below.
   //
-  // Each attempt is a FULL rebuild that re-spends (transcription + narration +
-  // images + render), so the autonomous-spend governor is claimed FRESH before
-  // every attempt: attempt 1 over-budget exits clean (0) as before; a retry
+  // Each attempt re-enters the builder, reusing verified transcript/planning
+  // checkpoints and image/voice fingerprints. Retained farm receipts resume
+  // the original run; uncertain receipts pause, never authorize a new dispatch.
+  // The autonomous-spend governor is still checked FRESH before each attempt
+  // for any genuinely unfinished work: attempt 1 over-budget exits clean (0); a retry
   // blocked by budget stops the loop and alerts (the job genuinely didn't finish).
   // Output is captured (not bare-inherited) so a fail-closed build can quote the
   // reason back to Bob in the alert email.
   const MAX_ATTEMPTS = Math.max(1, Number(process.env.BWB_BUILD_MAX_ATTEMPTS) || 3);
-  let build: ReturnType<typeof spawnSync> | null = null;
+  let build: SpawnBwbChildResult | null = null;
   let attemptsMade = 0;
   let lastTransient = "";
   let retryBudgetHalt = "";
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    await cancel.check(`attempt_${attempt}_start`, { forceDb: true });
     // Atomic claim-before-spend under a per-tenant lock so a concurrent loop can't
     // double-spend; fails CLOSED unless override.
     const budget = await claimAutonomousBudget({
@@ -295,15 +322,22 @@ async function main() {
     }
 
     const weeklyCmd = bwbScriptCommand("scripts/build-bwb-weekly.ts");
-    build = spawnSync(weeklyCmd.cmd, weeklyCmd.args, {
-      encoding: "utf8",
+    build = await spawnBwbChildWithCancel({
+      cmd: weeklyCmd.cmd,
+      cmdArgs: weeklyCmd.args,
       maxBuffer: 64 * 1024 * 1024,
+      controller: cancel,
+      stage: `weekly_build_attempt_${attempt}`,
       // BWB_RUN_AS_MAIN makes build-bwb-weekly's direct-invocation guard fire
       // under the prod CJS bundle (where esbuild empties import.meta.url).
       env: { ...sanitizeSpawnEnv(process.env), BWB_RUN_AS_MAIN: "1" },
     });
-    if (build.stdout) process.stdout.write(build.stdout);
-    if (build.stderr) process.stderr.write(build.stderr);
+    if (build.cancelled || isBwbCancelExitCode(build.status) || cancel.isCancelled()) {
+      await handleCancelled(
+        cancel.getReason(),
+        build.uncertain || build.status === BWB_CANCEL_UNCERTAIN_EXIT_CODE || cancel.isUncertain(),
+      );
+    }
     if (build.status === 0) break;
 
     const transient = classifyTransientFailure(build);
@@ -313,7 +347,7 @@ async function main() {
       logErr(
         `build-bwb-weekly exited ${build.status} on a TRANSIENT infra fault (${transient}); retrying in ${Math.round(backoffMs / 1000)}s (attempt ${attempt + 1}/${MAX_ATTEMPTS}).`,
       );
-      await new Promise((r) => setTimeout(r, backoffMs));
+      await cancel.abortableSleep(backoffMs, "retry_backoff");
       continue;
     }
     // Deterministic failure, or transient but retries exhausted → fall through.
@@ -428,6 +462,7 @@ async function main() {
     await failBwbJob(message);
     process.exit(2);
   }
+  await cancel.check("pre_complete", { forceDb: true });
   await completeBwbJob({
     filePath: typeof result.filePath === "string" ? result.filePath : null,
     finalDriveUrl: result.driveViewUrl || result.publicPlayLink || null,
@@ -571,12 +606,33 @@ async function main() {
     console.log(`[bwb-weekly-orchestrator] approval #${approval.id} created + emailed to ${OWNER_EMAIL}. Awaiting one-tap decision.`);
     process.exit(0);
   } catch (e: any) {
+    if (isBwbCancelError(e) || cancel.isCancelled()) {
+      await handleCancelled(e?.message || cancel.getReason(), (isBwbCancelError(e) && e.uncertainInFlight) || cancel.isUncertain());
+    }
     logErr(`approval-first notify failed: ${e?.message || e}`);
     process.exit(4);
   }
+  } catch (err: any) {
+    if (isBwbCancelError(err) || cancel.isCancelled()) {
+      await handleCancelled(
+        err?.message || cancel.getReason(),
+        (isBwbCancelError(err) && err.uncertainInFlight) || cancel.isUncertain(),
+      );
+    }
+    if (isBwbCancelStateUnreadableError(err)) {
+      const msg = `BWB recovery paused: ${err.message}`;
+      logErr(msg);
+      await failBwbJob(msg);
+      process.exit(3);
+    }
+    throw err;
+  } finally {
+    cancel.dispose();
+  }
 }
 
-main().catch(async (e) => {
+withTenantContext({ tenantId: TENANT_ID, source: "background-job" }, () =>
+  withProtectedWorkflowQuota("bwb-weekly", main)).catch(async (e) => {
   logErr(e?.message || String(e));
   // Catch-all so an UNHANDLED throw anywhere in main() (before the build/delivery
   // completes) still flips the /jobs card to "failed" instead of wedging on

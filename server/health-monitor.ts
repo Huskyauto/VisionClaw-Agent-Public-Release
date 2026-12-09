@@ -2,6 +2,7 @@ import { db } from "./db";
 import { sql } from "drizzle-orm";
 import { storage } from "./storage";
 import { sparkRelayAlertConfiguration } from "./legion/spark-relay-alerts";
+import { ownerSpendNoticesEnabled } from "./lib/owner-spend-notices";
 
 import { logSilentCatch } from "./lib/silent-catch";
 export interface HealthCheck {
@@ -270,6 +271,11 @@ async function attemptAutoRemediation(checks: HealthCheck[]): Promise<string[]> 
 }
 
 export async function runHealthChecks(): Promise<HealthReport> {
+  if (ownerSpendNoticesEnabled(process.env)) {
+    void import("./lib/owner-spend-notice-runtime")
+      .then(({ checkOwnerSpendNotices }) => checkOwnerSpendNotices())
+      .catch(() => console.warn("[owner-spend-notices] Observer could not load; owner work unchanged"));
+  }
   // Optional, owner-scoped observer. Keep it out of the generic DOWN alert
   // path, which has separate cooldown and cannot describe a relay recovery.
   // Single-flight and detached so a slow mailbox/DB cannot stall health checks.

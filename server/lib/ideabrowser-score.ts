@@ -1,3 +1,4 @@
+import { createBudgetedAnthropic } from "./budgeted-anthropic";
 // Shared, prod-safe Isenberg / Idea Browser portfolio scoring core.
 //
 // Extracted from scripts/prioritize-isenberg-portfolio.ts so BOTH the one-time
@@ -16,11 +17,10 @@ import { confidenceFromEvidenceCount, type EvidenceConfidence } from "./evidence
 
 // Keep model identical to the proven backfill scorer so newly-scored ideas rank
 // consistently against the historically-scored portfolio.
-export const SCORER_MODEL = "claude-sonnet-4-5-20250929";
+export const SCORER_MODEL = "claude-sonnet-5";
 
-// The pinned dated id above WILL eventually be retired by Anthropic. When that
-// happens a raw messages.create 404s — historically swallowed by allSettled and
-// surfaced only as "+0 scores". resolveScorerModel() checks the pinned id
+// When a pinned id is retired, raw messages.create 404s — historically swallowed
+// by allSettled and surfaced only as "+0 scores". resolveScorerModel() checks the pinned id
 // against the live /models list once per process and, if it's gone, falls back
 // to the newest live claude-sonnet-* (loud log, never silent). If the /models
 // call itself fails (network), we keep the pinned id — a retired model then
@@ -114,7 +114,7 @@ export async function scoreBatch(client: Anthropic, batch: ProjectRow[]): Promis
     description: (p.description || "").slice(0, 500),
     tags: p.tags,
   }));
-  const msg = await client.messages.create({
+  const msg = await createBudgetedAnthropic(client, {
     model: await resolveScorerModel(client),
     max_tokens: 6000,
     system: RUBRIC,

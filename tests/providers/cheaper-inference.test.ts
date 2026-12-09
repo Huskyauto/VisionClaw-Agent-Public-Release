@@ -70,6 +70,12 @@ function providerFunction(name: string, globals: Record<string, unknown>) {
   return module.exports[name];
 }
 
+test("a mismatched CheaperInference pin explicitly rejects instead of falling through the generic resolver", async () => {
+  const pinned = providerFunction("getPinnedProviderLane", {});
+  await assert.rejects(pinned("cheaperinference", "gpt-5.4", undefined, 1, true, false),
+    /CheaperInference must use the owner-scoped budgeted client factory/);
+});
+
 test("real accounting wrapper records CheaperInference receipts for buffered and streamed completions", async () => {
   const build = providerFunction("buildPatchedCreate", {
     normalizeRetiredModelId: (id: string) => id, cheaperInferenceCostFields,
@@ -144,7 +150,7 @@ test("tier routing keeps free first, then owner CheaperInference; free-only and 
     storage: { getProviderKeys: async () => [] }, hasOpenferenceKey: () => openferenceAvailable,
     OPENFERENCE_MODEL_MAP: {
       "openference/deepseek-v4-pro": "DeepSeek-V4-Pro", "openference/kimi-k3": "Kimi K3",
-      "openference/glm-5.3": "GLM-5.3", "openference/qwen3.8-27b": "Qwen3.8 27b",
+      "openference/glm-5.4": "GLM-5.4", "openference/qwen3.8-27b": "Qwen3.8 27b",
     },
     SUBSCRIPTION_BASE_URLS: {}, logAutoRoute() {}, isClaudeRunnerAvailable: () => false,
     isProviderHealthy: (p: string) => p === "cheaperinference" || (p === "replit" && freeHealthy) ||
@@ -252,7 +258,14 @@ test("actual closed create enforces the configured floor before reserving and di
       events.push("reserve"); return call();
     },
   });
-  const { client } = await resolve(CHEAPER_INFERENCE_MODEL_ID, 1);
+  const { client } = await resolve(CHEAPER_INFERENCE_MODEL_ID, 1, { providerLane: "cheaperinference" });
+  for (const options of [
+    { providerLane: "profundo" },
+    { providerLane: "replit" },
+    { providerLane: "cheaperinference", forbidMeteredFallback: true },
+    { providerLane: "cheaperinference", allowMeteredFallback: false },
+  ]) await assert.rejects(resolve(CHEAPER_INFERENCE_MODEL_ID, 1, options),
+    /cannot override a pinned\/free-only lane/);
   const payload = { model: "gpt-5.6-luna", messages: [{ role: "user", content: "fixture" }], max_completion_tokens: 128 };
   await client.chat.completions.create(payload);
   assert.deepEqual(events, ["reserve", "dispatch"]);

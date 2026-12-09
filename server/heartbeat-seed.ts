@@ -311,7 +311,7 @@ export async function seedSystemHeartbeatTasks(): Promise<void> {
           cronExpression: m.cron,
           enabled: true,
           promptContent: m.key,
-          model: "gpt-5-nano",
+          model: "gpt-5.4",
           personaId: null,
           createdBy: "system",
           runOnce: false,

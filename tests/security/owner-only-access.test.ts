@@ -72,3 +72,20 @@ test("gate blocks anonymous/customer requests before handlers and fails closed o
     }
   }
 });
+
+test("MCP settings shell is public but exact management APIs remain owner-gated and legacy MCP stays closed", () => {
+  assert.equal(classifyPrivateRequest("GET", "/mcp-settings?oauth=tubealfred&code=fixture"), "public");
+  assert.equal(classifyPrivateRequest("GET", "/mcp"), "owner");
+  for (const [method, path] of [
+    ["GET", "/api/mcp/servers"], ["POST", "/api/mcp/servers"],
+    ["DELETE", "/api/mcp/servers/7"], ["POST", "/api/mcp/servers/7/discover"],
+    ["POST", "/api/mcp/servers/7/toggle"], ["GET", "/api/mcp/tools"],
+    ["POST", "/api/mcp/tools/call"], ["POST", "/api/mcp/refresh"],
+    ["GET", "/api/mcp/tubealfred/oauth/status"], ["POST", "/api/mcp/tubealfred/oauth/start"],
+    ["POST", "/api/mcp/tubealfred/oauth/complete"], ["DELETE", "/api/mcp/tubealfred/oauth/connection"],
+  ]) assert.equal(classifyPrivateRequest(method, path), "owner", `${method} ${path}`);
+  for (const [method, path] of [
+    ["GET", "/api/mcp/sse"], ["POST", "/api/mcp/messages"],
+    ["POST", "/api/mcp/servers/7/extra"], ["GET", "/api/mcp/tubealfred/oauth/complete"],
+  ]) assert.equal(classifyPrivateRequest(method, path), "closed", `${method} ${path}`);
+});

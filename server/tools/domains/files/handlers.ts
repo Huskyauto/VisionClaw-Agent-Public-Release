@@ -346,8 +346,15 @@ export async function readFileHandler(
   if (basenameLower.startsWith(".") && !SAFE_DOTFILES.has(basenameLower) && !safeLower.includes("/")) {
     return { error: `Access denied: '${basenameLower}' is a top-level dotfile not on the safe-read list.` };
   }
-  let absPath = path.resolve("/home/runner/workspace", safeParts);
-  if (!isPathInsideRoot(absPath, WORKSPACE_ROOT)) return { error: "Access denied: path outside workspace" };
+  // Drive's private cache lives outside the workspace in production. Preserve
+  // its full tenant namespace without changing ordinary workspace-file reads.
+  const isDriveDownloadPath = safeParts.startsWith("uploads/tenant-drive/");
+  const readRoot = isDriveDownloadPath ? UPLOADS_ROOT : WORKSPACE_ROOT;
+  let absPath = path.resolve(readRoot, isDriveDownloadPath ? safeParts.slice("uploads/".length) : safeParts);
+  if (!isPathInsideRoot(absPath, readRoot)) return { error: "Access denied: path outside permitted file root" };
+  if (isDriveDownloadPath && !fs.existsSync(absPath)) {
+    return { error: "Private Drive source cache is missing. Download the exact Drive file again before reading; unrelated basename fallbacks are not source evidence." };
+  }
   // Set ONLY when a tenant-scoped project_files recovery succeeded — lets the
   // uploads ownership gate below accept this exact recovered path (there is
   // no file_storage row for a Drive-recovered project file).
@@ -599,17 +606,16 @@ export async function googleDriveHandler(
   params: Record<string, any>,
   ctx: ToolContext,
 ): Promise<ToolResult> {
+  try {
+    const { assertPacketReviewDriveCommand } = await import("../../../lib/packet-review-tool-policy");
+    assertPacketReviewDriveCommand(params);
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : "Packet-review Drive restriction unavailable" };
+  }
   // App-module dep pulled at call time (acyclic static graph — plan.md S2).
   const gd = await import("../../../google-drive");
   if (!Number.isSafeInteger(ctx.tenantId) || !ctx.tenantId || ctx.tenantId <= 0) {
     return { error: "google_drive requires a valid trusted tenant context" };
-  }
-  if (["download", "delete", "share"].includes(params.command)) {
-    try {
-      await gd.requireTenantDriveFileAccess(ctx.tenantId, params.fileId, ctx.projectId ?? params.projectId);
-    } catch {
-      return { error: "google_drive operation blocked: file ownership could not be verified for this tenant" };
-    }
   }
   // Admin-scope artifact marker. Files/folders matching this regex are
   // produced by admin-only cron jobs (e.g. scripts/nightly-memory-backup.ts
@@ -633,20 +639,36 @@ export async function googleDriveHandler(
   if (effectiveProjectId == null && llmProjectId != null) {
     effectiveProjectId = llmProjectId; // no runtime context bound; tenant check still enforced downstream
   }
+  if (["download", "delete", "share"].includes(params.command) || params.command === "info" && params.fileId) {
+    try {
+      await gd.requireTenantDriveFileAccess(ctx.tenantId, params.fileId, effectiveProjectId, { readOnly: params.command === "download" || params.command === "info" });
+    } catch {
+      return { error: "google_drive operation blocked: file ownership could not be verified for this tenant" };
+    }
+  }
 
   switch (params.command) {
     case "upload": {
       if (!params.filePath && !params.fileData) return { error: "filePath or fileData is required for upload" };
+      if (params.folderId != null && params.share !== false) return { error: "Exact-folder review filing must be private: set share:false." };
+      if (params.fileEncoding !== undefined && params.fileEncoding !== "base64" && params.fileEncoding !== "utf8") return { error: "fileEncoding must be base64 or utf8" };
       const fileName = params.fileName || (params.filePath ? path.basename(params.filePath) : "file");
       let sourceBytes: Buffer;
       try {
         sourceBytes = params.fileData
-          ? Buffer.from(params.fileData, "base64")
+          ? Buffer.from(params.fileData, params.fileEncoding === "utf8" ? "utf8" : "base64")
           : await gd.readTenantDriveUploadBytes(params.filePath, ctx.tenantId);
       } catch {
         return { error: "Drive upload blocked: source must be this tenant's registered upload or verified generated artifact under uploads/. Use caller-supplied fileData for inline content; do not retry other paths to bypass ownership." };
       }
-      const ownedFolder = await gd.ensureToolDriveFolder(ctx.tenantId, effectiveProjectId);
+      let ownedFolder: { id: string; reviewFiling?: boolean };
+      try {
+        ownedFolder = await gd.ensureToolDriveFolder(ctx.tenantId, effectiveProjectId, {
+          folderId: params.folderId, fileName, share: params.share, size: sourceBytes.length,
+        });
+      } catch {
+        return { error: "Drive upload destination is not authorized or effective private permissions cannot be verified. Shared source-read access does not grant writes. Use the bound project or an explicitly authorized private review destination." };
+      }
       const shareResult = await gd.uploadAndShare({
         fileData: sourceBytes,
         fileName,
@@ -661,10 +683,27 @@ export async function googleDriveHandler(
         // folder (e.g. "[Your Product]") and project_files row is auto-written.
         projectId: effectiveProjectId,
         tenantId: ctx.tenantId,
+        ...(ownedFolder.reviewFiling ? { generatedArtifact: {
+          artifactKind: "private-review-filing",
+          idempotencyKey: `review-filing:${ctx.tenantId}:${ownedFolder.id}:${fileName}`,
+        } } : {}),
       });
-      if (!shareResult.success) return { error: shareResult.error };
+      if (!shareResult.success) return { error: shareResult.error, requiresReconciliation: true,
+        artifactId: shareResult.artifactId, fileId: shareResult.fileId };
+      let verifiedFiling;
+      if (params.folderId) {
+        try {
+          verifiedFiling = await gd.verifyToolDriveFiling({
+            fileId: shareResult.fileId!, folderId: ownedFolder.id, fileName, bytes: sourceBytes,
+          });
+        } catch {
+          return { error: "Upload outcome requires reconciliation: exact Drive parent/name/bytes were not verified. Do not upload another copy.",
+            requiresReconciliation: true, artifactId: shareResult.artifactId, fileId: shareResult.fileId, folderId: ownedFolder.id };
+        }
+      }
       return {
         success: true,
+        ...(verifiedFiling ? { verifiedFiling } : {}),
         fileId: shareResult.fileId,
         shareableLink: shareResult.viewUrl,
         directDownloadLink: shareResult.downloadUrl,
@@ -681,6 +720,8 @@ export async function googleDriveHandler(
         namePattern: params.namePattern || params.query,
         tenantId: ctx.tenantId,
         projectId: effectiveProjectId,
+        folderId: params.folderId,
+        pageToken: params.pageToken,
         mimeType: params.mimeType,
         limit: params.maxResults || params.limit,
       });
@@ -692,12 +733,17 @@ export async function googleDriveHandler(
       // __VisionClaw-Admin-Backups__/. Even if the underlying Drive listing
       // returns them, no agent-tool surface should expose them to a
       // persona running on any tenant. (Architect HIGH finding 2026-05-20.)
-      const result: any = await gd.listDriveFiles({ query: params.query, tenantId: ctx.tenantId, projectId: effectiveProjectId });
+      const result: any = await gd.listDriveFiles({
+        query: params.query, tenantId: ctx.tenantId, projectId: effectiveProjectId,
+        folderId: params.folderId, pageToken: params.pageToken, pageSize: params.maxResults,
+      });
       if (result && Array.isArray(result.files)) {
         const before = result.files.length;
         result.files = result.files.filter((f: any) => !ADMIN_DRIVE_ARTIFACT_RE.test(String(f?.name || "")));
         if (result.files.length < before) result.adminArtifactsHidden = before - result.files.length;
       }
+      const { notePacketReviewDriveInventory } = await import("../../../lib/packet-review-tool-policy");
+      notePacketReviewDriveInventory(params, result);
       return result;
     }
     case "download": {
@@ -707,7 +753,7 @@ export async function googleDriveHandler(
       // (Architect HIGH 2026-05-20 round 2 — downloadFromDrive does not
       // surface the filename in its return, so we must look it up here.)
       try {
-        const meta: any = await gd.driveJson(`/drive/v3/files/${encodeURIComponent(String(params.fileId))}?fields=id,name,mimeType`);
+        const meta: any = await gd.driveJson(`/drive/v3/files/${encodeURIComponent(String(params.fileId))}?supportsAllDrives=true&fields=id,name,mimeType`);
         const name = String(meta?.name || "");
         if (!name || meta?.error) {
           return { error: "google_drive download blocked: cannot verify file metadata (fail-closed on admin-artifact guard)." };
@@ -718,7 +764,7 @@ export async function googleDriveHandler(
       } catch (e: any) {
         return { error: `google_drive download blocked: metadata lookup failed (fail-closed) — ${e?.message || e}` };
       }
-      return gd.downloadFromDrive({ fileId: params.fileId, savePath: params.savePath, tenantId: ctx.tenantId });
+      return gd.downloadFromDrive({ fileId: params.fileId, savePath: params.savePath, tenantId: ctx.tenantId, projectId: effectiveProjectId, reuseExisting: true });
     }
     case "delete": {
       if (!params.fileId) return { error: "fileId is required for delete" };
@@ -741,6 +787,11 @@ export async function googleDriveHandler(
     }
     case "share": {
       if (!params.fileId) return { error: "fileId is required for share" };
+      try {
+        await gd.requireTenantDriveFileAccess(ctx.tenantId, String(params.fileId), effectiveProjectId, { readOnly: false });
+      } catch (e: any) {
+        return { error: `google_drive share blocked: ${e?.message || e}` };
+      }
       // Mirror the download/delete fail-closed admin-artifact guard so a
       // share link can't be minted for an admin aggregate.
       try {
@@ -758,6 +809,15 @@ export async function googleDriveHandler(
       return gd.makeFileShareable(params.fileId);
     }
     case "info":
+      if (params.fileId) {
+        try {
+          await gd.requireTenantDriveFileAccess(ctx.tenantId, String(params.fileId), effectiveProjectId, { readOnly: true });
+        } catch (e: any) {
+          return { error: `google_drive info blocked: ${e?.message || e}` };
+        }
+        return gd.getDriveFileInfo(params.fileId);
+      }
+      if (ctx.tenantId !== 1) return { error: "fileId is required for info" };
       return gd.getDriveFolderInfo();
     case "status":
     case "health":
@@ -770,6 +830,9 @@ export async function googleDriveHandler(
       // real connectivity check instead so the sweep continues.
       try {
         const info: any = await gd.getDriveFolderInfo();
+        if (ctx.tenantId !== 1) {
+          return { service: "google_drive", connected: info?.success === true, scoped: true };
+        }
         return { service: "google_drive", connected: info?.success === true, ...(info || {}) };
       } catch (e: any) {
         return { service: "google_drive", connected: false, error: e?.message || String(e) };

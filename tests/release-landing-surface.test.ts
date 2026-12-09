@@ -29,7 +29,7 @@ test("landing current-state claims use release-fact semantics, not release label
 });
 
 test("release facts retain the distinction between registry and public documentation", () => {
-  assert.equal(facts.metrics.registeredTools, 428);
+  assert.equal(facts.metrics.registeredTools, 429);
   assert.equal(facts.metrics.publicDocumentedTools, 386);
   assert.ok(facts.metrics.registeredTools > facts.metrics.publicDocumentedTools);
 });

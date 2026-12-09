@@ -24,7 +24,7 @@ const COST_MODELS = [
   { id: "z-ai/glm-4.7", label: "GLM-4.7 (Code/Science)", cost: "$$" },
   { id: "nvidia/nemotron-3-super-120b-a12b", label: "Nemotron 3 Super (Reasoning)", cost: "$$" },
   { id: "deepseek/deepseek-r1", label: "DeepSeek R1 (Deep Reasoning)", cost: "$$" },
-  { id: "mistralai/mistral-large-2512", label: "Mistral Large 3 (Quality)", cost: "$$" },
+  { id: "mistralai/mistral-large-4-0", label: "Mistral Large 4 (Quality)", cost: "$$" },
 ];
 
 const STRATEGIES = [

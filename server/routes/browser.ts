@@ -233,7 +233,7 @@ export function registerBrowserRoutes(app: Express, helpers: BrowserHelpers) {
       const isGlobal = requestedTenantDir === "global";
       const requestedTenantId = isGlobal ? null : parseInt(requestedTenantDir);
 
-      if (!isGlobal && !isAdmin && tenantId !== requestedTenantId) {
+      if ((isGlobal && !isAdmin) || (!isGlobal && !isAdmin && tenantId !== requestedTenantId)) {
         return res.status(403).json({ error: "Access denied" });
       }
 

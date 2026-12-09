@@ -96,7 +96,28 @@ export async function callReportGemini(
   const inputBound = Buffer.byteLength(JSON.stringify(body), "utf8") + 2048;
   const amount = (inputBound * 4 + REPORT_GEMINI_OUTPUT_TOKENS * 20) / 1_000_000;
   await dependencies.assertLive?.();
-  await dependencies.reserve(amount);
+  // Reserve globally BEFORE consuming the existing per-report dispatch claim.
+  // A shared-budget shortage can therefore safely retain wait_muse rather than
+  // orphan a "compiler already dispatched" record. Injected transports are
+  // host-owned test seams; the real Google transport cannot omit admission.
+  let shared: { tenantId: number; reservationId: number; attemptKey: string } | undefined;
+  if (!dependencies.request) {
+    if (!reportGeminiConfigured()) throw new Error("Direct Gemini report credentials are unavailable or invalid");
+    const { reserveAggregateAiSpend } = await import("../agentic/aggregate-ai-spend-budget");
+    const { randomUUID } = await import("node:crypto");
+    const held = await reserveAggregateAiSpend({ tenantId, attemptKey: `report-google:${randomUUID()}`,
+      maximumCostCents: Math.ceil(amount * 100) });
+    shared = { tenantId, reservationId: held.id, attemptKey: held.attemptKey };
+  }
+  try { await dependencies.reserve(amount); }
+  catch (error) {
+    // No physical request has begun, even if the separate report claim failed.
+    if (shared) {
+      try { await (await import("../agentic/aggregate-ai-spend-budget")).settleAggregateAiSpend({ ...shared, actualCostCents: 0 }); }
+      catch { console.warn("[report-compiler] Undispatched shared reservation retained"); }
+    }
+    throw error;
+  }
   await dependencies.assertLive?.();
   if (process.env.REPORT_EVIDENCE_HANDOFFS_DISABLED === "1") throw new Error("Report compilation stopped before dispatch");
   const controller = new AbortController();
@@ -156,6 +177,15 @@ export async function callReportGemini(
     (usage.thoughtsTokenCount === undefined || clean(usage.thoughtsTokenCount))
     ? usage.candidatesTokenCount + (usage.thoughtsTokenCount ?? 0) : undefined;
   let usageStatus: GeminiCompilerReceipt["usageStatus"] = "missing";
+  if (shared && tokensIn !== undefined && tokensOut !== undefined) {
+    const actualCostCents = Math.ceil((Date.now() < Date.parse("2026-12-01T00:00:00Z")
+      ? tokensIn * 2 + tokensOut * 10 : tokensIn * 4 + tokensOut * 20) / 10_000);
+    try {
+      const budget = await import("../agentic/aggregate-ai-spend-budget");
+      if (actualCostCents > Math.ceil(amount * 100)) await budget.retainAggregateAiObservedOverrun({ ...shared, observedCostCents: actualCostCents });
+      else await budget.settleAggregateAiSpend({ ...shared, actualCostCents });
+    } catch { console.warn("[report-compiler] Shared usage settlement unavailable; reservation retained"); }
+  }
   if (tokensIn !== undefined && tokensOut !== undefined) {
     usageStatus = "unconfirmed";
     try {

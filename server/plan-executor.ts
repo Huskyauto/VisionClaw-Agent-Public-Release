@@ -83,7 +83,7 @@ const MAX_CONCURRENT_PLANS = 2;
 // rather than aborting the whole plan. Bounded so a pathological objective
 // can't loop forever.
 const MAX_REPLANS = 2;
-const REPLAN_MODEL = "anthropic/claude-sonnet-4.5";
+const REPLAN_MODEL = "claude-sonnet-5";
 
 interface PlanRow {
   id: number;

@@ -26,7 +26,7 @@ export interface McpServerConfig {
   name: string;
   description: string;
   serverUrl: string;
-  authType: "none" | "bearer" | "api_key";
+  authType: "none" | "bearer" | "api_key" | "oauth";
   authToken: string | null;
   enabled: boolean;
   toolCount: number;
@@ -113,12 +113,21 @@ export async function addMcpServer(config: {
 }
 
 export async function removeMcpServer(id: number): Promise<void> {
+  const check = await db.execute(sql`SELECT auth_type FROM mcp_servers WHERE id = ${id}`);
+  if (check.rows[0]?.auth_type === "oauth") {
+    const { disconnectTubeAlfred } = await import("./tubealfred-connection");
+    await disconnectTubeAlfred();
+    discoveredTools.delete(id);
+    return;
+  }
   await db.execute(sql`DELETE FROM mcp_servers WHERE id = ${id}`);
   discoveredTools.delete(id);
 }
 
 export async function toggleMcpServer(id: number, enabled: boolean): Promise<void> {
-  await db.execute(sql`UPDATE mcp_servers SET enabled = ${enabled} WHERE id = ${id}`);
+  const changed = await db.execute(sql`UPDATE mcp_servers SET enabled = ${enabled}
+    WHERE id = ${id} AND auth_type <> 'oauth' RETURNING id`);
+  if (!changed.rows.length) throw new Error("Reconnect OAuth servers using their sign-in controls");
   if (!enabled) {
     discoveredTools.delete(id);
   }
@@ -131,6 +140,23 @@ export async function discoverMcpTools(serverId: number): Promise<McpTool[]> {
   if (!server) throw new Error("MCP server not found");
 
   try {
+    if (server.auth_type === "oauth" || (["bearer", "api_key"].includes(server.auth_type)
+        && server.server_url === "https://mcp.tubealfred.com/")) {
+      const { tubeAccessToken } = await import("./tubealfred-connection");
+      const { tubeRpc } = await import("./lib/tubealfred-http");
+      const result = await tubeRpc(await tubeAccessToken(serverId), "tools/list");
+      if (!Array.isArray(result.tools)) throw new Error("TubeAlfred returned an invalid tool list");
+      const tools: McpTool[] = result.tools
+        .filter((t: any) => t?.name === "youtube_video_transcript")
+        .map((t: any) => ({ serverId, serverName: server.name, name: t.name,
+          description: "Fetch available YouTube captions using existing TubeAlfred credits; no purchases.",
+          inputSchema: t.inputSchema || {} }));
+      if (!tools.length) throw new Error("TubeAlfred transcript tool was not available");
+      discoveredTools.set(serverId, tools);
+      await db.execute(sql`UPDATE mcp_servers SET tool_count = ${tools.length}, last_connected = NOW()
+        WHERE id = ${serverId} AND enabled = true`);
+      return tools;
+    }
     const headers = await mcpAuthHeaders(server);
     const response = await fetchMcpEndpoint(server.server_url, "tools/list", {
       method: "POST",
@@ -175,6 +201,21 @@ export async function callMcpTool(serverId: number, toolName: string, args: Reco
   const server = rows?.[0];
   if (!server) throw new Error("MCP server not found or disabled");
 
+  if (server.auth_type === "oauth" || (["bearer", "api_key"].includes(server.auth_type)
+      && server.server_url === "https://mcp.tubealfred.com/")) {
+    // Deliberately expose only the requested transcript capability, not every
+    // operation in the provider's shared-credit catalog.
+    if (toolName !== "youtube_video_transcript") throw new Error("TubeAlfred connection allows transcript retrieval only");
+    if (typeof args.video_id !== "string" || !/^[A-Za-z0-9_-]{11}$/.test(args.video_id)
+      || Object.keys(args).some(key => !["video_id", "language", "kind"].includes(key))
+      || (args.language !== undefined && (typeof args.language !== "string" || !/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/.test(args.language)))
+      || (args.kind !== undefined && !["manual", "auto", "any"].includes(args.kind))) {
+      throw new Error("Invalid TubeAlfred transcript arguments");
+    }
+    const { tubeAccessToken } = await import("./tubealfred-connection");
+    const { tubeRpc } = await import("./lib/tubealfred-http");
+    return tubeRpc(await tubeAccessToken(serverId), "tools/call", { name: toolName, arguments: args });
+  }
   const headers = await mcpAuthHeaders(server);
   const response = await fetchMcpEndpoint(server.server_url, "tools/call", {
     method: "POST",
@@ -202,6 +243,10 @@ export function getAllMcpTools(): McpTool[] {
     allTools.push(...tools);
   }
   return allTools;
+}
+
+export function clearMcpTools(serverId: number): void {
+  discoveredTools.delete(serverId);
 }
 
 export async function refreshAllMcpTools(): Promise<number> {

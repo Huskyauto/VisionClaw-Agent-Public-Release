@@ -1,4 +1,6 @@
 import { db } from "../server/db";
+import { withTenantContext } from "../server/lib/tenant-context";
+import { ADMIN_TENANT_ID } from "../server/auth";
 import { sql } from "drizzle-orm";
 import { storage } from "../server/storage";
 import { ensureProjectFolder } from "../server/google-drive";
@@ -142,7 +144,7 @@ async function createPortfolioProject(tenantName: string, briefPath: string): Pr
   return { id: row.id, driveUrl };
 }
 
-(async () => {
+withTenantContext({ tenantId: ADMIN_TENANT_ID, source: "cron" }, async () => {
   const tenant = await storage.getTenant(TENANT_ID);
   const tenantName = tenant?.name || `tenant-${TENANT_ID}`;
 
@@ -249,7 +251,7 @@ async function createPortfolioProject(tenantName: string, briefPath: string): Pr
     .forEach((s, i) => console.log(`  ${i + 1}. [${s.tier} ${s.composite}] ${s.name}`));
 
   process.exit(0);
-})().catch((e) => {
+}).catch((e) => {
   console.error("[FATAL]", e);
   process.exit(1);
 });

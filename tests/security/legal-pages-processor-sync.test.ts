@@ -91,6 +91,8 @@ const KNOWN_SDKS: Record<string, SdkEntry> = {
 // ---------------------------------------------------------------------------
 
 const INTERNAL_DEPS = new Set<string>([
+  // In-process TOML parsing only; no network service or third-party processor.
+  "smol-toml",
   "@jridgewell/trace-mapping", "@modelcontextprotocol/sdk", "@mozilla/readability",
   "@playwright/test", "adm-zip", "browserslist", "cheerio", "commander", "connect-pg-simple",
   "cron-parser", "date-fns", "defuddle", "diff", "docx", "dompurify",

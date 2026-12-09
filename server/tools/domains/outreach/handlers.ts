@@ -62,7 +62,7 @@ async function enrichLeadHandler(
 ): Promise<ToolResult> {
   if (!ctx.tenantId) return { error: "Tenant context required" };
   const af = await import("../../../agentic-features");
-  return af.enrichLead({ tenantId: ctx.tenantId, ...params } as any);
+  return af.enrichLead({ ...params, tenantId: ctx.tenantId } as any);
 }
 
 async function scoreLeadsHandler(
@@ -71,7 +71,7 @@ async function scoreLeadsHandler(
 ): Promise<ToolResult> {
   if (!ctx.tenantId) return { error: "Tenant context required" };
   const af = await import("../../../agentic-features");
-  return af.scoreLeads({ tenantId: ctx.tenantId, ...params } as any);
+  return af.scoreLeads({ ...params, tenantId: ctx.tenantId } as any);
 }
 
 async function qualifyLeadsHandler(
@@ -80,7 +80,7 @@ async function qualifyLeadsHandler(
 ): Promise<ToolResult> {
   if (!ctx.tenantId) return { error: "Tenant context required" };
   const af = await import("../../../agentic-features");
-  return af.qualifyLeads({ tenantId: ctx.tenantId, ...params } as any);
+  return af.qualifyLeads({ ...params, tenantId: ctx.tenantId } as any);
 }
 
 async function createSequenceHandler(
@@ -89,7 +89,7 @@ async function createSequenceHandler(
 ): Promise<ToolResult> {
   if (!ctx.tenantId) return { error: "Tenant context required" };
   const af = await import("../../../agentic-features");
-  return af.createSequence({ tenantId: ctx.tenantId, ...params } as any);
+  return af.createSequence({ ...params, tenantId: ctx.tenantId } as any);
 }
 
 async function enrollInSequenceHandler(
@@ -98,7 +98,7 @@ async function enrollInSequenceHandler(
 ): Promise<ToolResult> {
   if (!ctx.tenantId) return { error: "Tenant context required" };
   const af = await import("../../../agentic-features");
-  return af.enrollInSequence({ tenantId: ctx.tenantId, ...params } as any);
+  return af.enrollInSequence({ ...params, tenantId: ctx.tenantId } as any);
 }
 
 async function advanceSequenceHandler(
@@ -107,7 +107,7 @@ async function advanceSequenceHandler(
 ): Promise<ToolResult> {
   if (!ctx.tenantId) return { error: "Tenant context required" };
   const af = await import("../../../agentic-features");
-  return af.advanceSequence({ tenantId: ctx.tenantId, ...params } as any);
+  return af.advanceSequence({ ...params, tenantId: ctx.tenantId } as any);
 }
 
 async function classifyReplyHandler(
@@ -116,7 +116,7 @@ async function classifyReplyHandler(
 ): Promise<ToolResult> {
   if (!ctx.tenantId) return { error: "Tenant context required" };
   const af = await import("../../../agentic-features");
-  return af.classifyReply({ tenantId: ctx.tenantId, ...params } as any);
+  return af.classifyReply({ ...params, tenantId: ctx.tenantId } as any);
 }
 
 async function listSequencesHandler(
@@ -125,7 +125,7 @@ async function listSequencesHandler(
 ): Promise<ToolResult> {
   if (!ctx.tenantId) return { error: "Tenant context required" };
   const af = await import("../../../agentic-features");
-  return af.listSequences({ tenantId: ctx.tenantId, ...params } as any);
+  return af.listSequences({ ...params, tenantId: ctx.tenantId } as any);
 }
 
 /** Registered by ./index.ts at import time. */

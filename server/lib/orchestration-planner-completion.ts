@@ -10,7 +10,7 @@ export async function completeOrchestrationPlan(
   const attempted = new Set<string>();
   let lastError: unknown;
   const candidates = [...new Set([
-    model, "gpt-5.6-sol", "gpt-5.4", "google/gemini-3.7-flash", "gpt-5", "claude-sonnet-4-5",
+    model, "gpt-5.6-sol", "gpt-5.4", "google/gemini-3.7-flash", "gpt-5.4", "claude-sonnet-5",
   ])];
   for (const candidate of candidates) {
     let actualModel: string | undefined;

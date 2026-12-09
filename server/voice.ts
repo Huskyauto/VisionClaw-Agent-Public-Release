@@ -1,11 +1,11 @@
 import { storage } from "./storage";
 import { DEFAULT_CHAT_MODEL_ID } from "./chat-model-default";
 import { buildSystemPrompt, stripThinkTags, windowMessages } from "./chat-engine";
-import { getClientForModel, MODEL_REGISTRY, replitOpenai, createMeteredOpenAIClient } from "./providers";
-import { loadTTSConfig, type TTSProvider } from "./tts-config";
+import { getClientForModel, MODEL_REGISTRY, createMeteredOpenAIClient } from "./providers";
+import { getProviderFallbackOrder, loadTTSConfig, type TTSProvider } from "./tts-config";
 import { cachedBuffer } from "./cache-gate";
 import type { Request, Response } from "express";
-import OpenAI from "openai";
+import { assertModelNotRetiring } from "../shared/model-retirement-policy";
 
 import { logSilentCatch } from "./lib/silent-catch";
 import { fetchWithTimeout } from "./lib/fetch-with-timeout";
@@ -44,34 +44,10 @@ async function speechToText(audioBase64: string): Promise<string> {
   }
 
   const result = await response.json() as any;
-  return result.text || "";
-}
-
-function getOpenAITTSClient(): OpenAI {
-  const userKey = process.env.OPENAI_API_KEY;
-  if (userKey) {
-    // Round 35 — was raw `new OpenAI(...)`; now metered so TTS chars
-    // land in the cost ledger.
-    return createMeteredOpenAIClient({ apiKey: userKey, providerLabel: "openai-voice-tts" });
+  if (typeof result.text !== "string" || !result.text.trim()) {
+    throw new Error("ElevenLabs speech-to-text returned no text.");
   }
-  return replitOpenai;
-}
-
-async function ttsOpenAI(text: string): Promise<{ buffer: Buffer; format: "mp3" }> {
-  const ttsConfig = loadTTSConfig();
-  const voice = ttsConfig.openai.voice || "onyx";
-  const model = ttsConfig.openai.model || "gpt-4o-mini-tts";
-  const client = getOpenAITTSClient();
-
-  const response = await client.audio.speech.create({
-    model,
-    voice: voice as any,
-    input: text,
-    response_format: "mp3",
-  });
-
-  const arrayBuffer = await response.arrayBuffer();
-  return { buffer: Buffer.from(arrayBuffer), format: "mp3" };
+  return result.text;
 }
 
 async function ttsElevenLabs(text: string, voiceId?: string): Promise<{ buffer: Buffer; format: "pcm" }> {
@@ -140,8 +116,7 @@ async function ttsGoogle(text: string): Promise<{ buffer: Buffer; format: "mp3" 
 async function synthesizeSpeech(text: string, voiceId?: string): Promise<{ buffer: Buffer; format: "mp3" | "pcm"; usedProvider: TTSProvider }> {
   const ttsConfig = loadTTSConfig();
   const provider = ttsConfig.provider;
-  const baseOrder: TTSProvider[] = [provider, "openai", "elevenlabs", "edge"];
-  const fallbackOrder = baseOrder.filter((v, i, a) => a.indexOf(v) === i);
+  const fallbackOrder = getProviderFallbackOrder(provider);
 
   // R63.7 gate-before-compress: cache key includes text + voice + provider-order
   // because changing any of those changes the audio. Same text + same voice
@@ -150,8 +125,6 @@ async function synthesizeSpeech(text: string, voiceId?: string): Promise<{ buffe
     text,
     voiceId: voiceId || "default",
     provider,
-    openaiVoice: ttsConfig.openai.voice,
-    openaiModel: ttsConfig.openai.model,
     elevenVoice: ttsConfig.elevenlabs.voiceId,
     elevenModel: ttsConfig.elevenlabs.modelId,
   });
@@ -167,10 +140,6 @@ async function synthesizeSpeech(text: string, voiceId?: string): Promise<{ buffe
         if (p === "edge" && !ttsConfig.edge.enabled) continue;
         try {
           switch (p) {
-            case "openai": {
-              const r = await ttsOpenAI(text);
-              return { buffer: r.buffer, meta: { format: r.format, usedProvider: "openai" as TTSProvider } };
-            }
             case "elevenlabs": {
               const r = await ttsElevenLabs(text, voiceId);
               return { buffer: r.buffer, meta: { format: r.format, usedProvider: "elevenlabs" as TTSProvider } };
@@ -179,6 +148,8 @@ async function synthesizeSpeech(text: string, voiceId?: string): Promise<{ buffe
               const r = await ttsGoogle(text);
               return { buffer: r.buffer, meta: { format: r.format, usedProvider: "edge" as TTSProvider } };
             }
+            case "openai":
+              throw new Error("OpenAI TTS is retired; select ElevenLabs or Edge. No incompatible Realtime substitution is made.");
           }
         } catch (err: any) {
           console.error(`[tts] ${p} failed: ${err.message}`);
@@ -232,14 +203,9 @@ function splitIntoSpeakableChunks(text: string): string[] {
 }
 
 async function ttsSentenceChunk(text: string, voiceId?: string): Promise<{ buffer: Buffer; format: "mp3" | "pcm"; usedProvider: TTSProvider } | null> {
-  try {
-    const cleaned = cleanTextForSpeech(text);
-    if (!cleaned || cleaned.length < 5) return null;
-    return await synthesizeSpeech(cleaned, voiceId);
-  } catch (err: any) {
-    console.error(`[voice-stream] TTS chunk failed: ${err.message}`);
-    return null;
-  }
+  const cleaned = cleanTextForSpeech(text);
+  if (!cleaned) return null;
+  return synthesizeSpeech(cleaned, voiceId);
 }
 
 export async function handleVoiceMessage(req: Request, res: Response) {
@@ -339,9 +305,11 @@ export async function handleVoiceMessage(req: Request, res: Response) {
     let chunkIndex = 0;
     let ttsSlotSemaphore = 0;
 
-    const ttsResults: Map<number, { buffer: Buffer; format: "mp3" | "pcm"; provider: string }> = new Map();
+    const ttsResults: Map<number, { buffer: Buffer; format: "mp3" | "pcm"; provider: string } | null> = new Map();
     let nextEmitIndex = 0;
     let allChunksDispatched = false;
+    let ttsDispatchError: unknown;
+    let ttsOutputError: unknown;
     let resolveAllEmitted: (() => void) | null = null;
     const allEmitted = new Promise<void>(r => { resolveAllEmitted = r; });
 
@@ -349,9 +317,15 @@ export async function handleVoiceMessage(req: Request, res: Response) {
       while (ttsResults.has(nextEmitIndex)) {
         const result = ttsResults.get(nextEmitIndex)!;
         ttsResults.delete(nextEmitIndex);
-        res.write(`data: ${JSON.stringify({ type: "voice_audio_chunk", index: nextEmitIndex, format: result.format, provider: result.provider })}\n\n`);
-        sendAudioSSE(res, result.buffer, result.format);
-        res.write(`data: ${JSON.stringify({ type: "voice_chunk_end", index: nextEmitIndex })}\n\n`);
+        if (result && !ttsOutputError) {
+          try {
+            res.write(`data: ${JSON.stringify({ type: "voice_audio_chunk", index: nextEmitIndex, format: result.format, provider: result.provider })}\n\n`);
+            sendAudioSSE(res, result.buffer, result.format);
+            res.write(`data: ${JSON.stringify({ type: "voice_chunk_end", index: nextEmitIndex })}\n\n`);
+          } catch (err) {
+            ttsOutputError = err;
+          }
+        }
         nextEmitIndex++;
       }
       if (allChunksDispatched && nextEmitIndex >= chunkIndex) {
@@ -365,15 +339,14 @@ export async function handleVoiceMessage(req: Request, res: Response) {
       }
       ttsSlotSemaphore++;
       try {
-        const result = await ttsSentenceChunk(text);
-        if (result) {
-          ttsResults.set(idx, { buffer: result.buffer, format: result.format, provider: result.usedProvider });
-          tryEmitInOrder();
-        } else {
-          chunkIndex = Math.max(0, chunkIndex);
-          nextEmitIndex = Math.max(nextEmitIndex, idx + 1);
-          tryEmitInOrder();
+        let result: Awaited<ReturnType<typeof ttsSentenceChunk>> = null;
+        try {
+          result = await ttsSentenceChunk(text);
+        } catch (err) {
+          ttsDispatchError ??= err;
         }
+        ttsResults.set(idx, result ? { buffer: result.buffer, format: result.format, provider: result.usedProvider } : null);
+        tryEmitInOrder();
       } finally {
         ttsSlotSemaphore--;
       }
@@ -412,6 +385,11 @@ export async function handleVoiceMessage(req: Request, res: Response) {
       tryEmitInOrder();
     }
 
+    const settledTTS = await Promise.allSettled(pendingTTS);
+    const rejectedTTS = settledTTS.find((result): result is PromiseRejectedResult => result.status === "rejected");
+    if (ttsDispatchError) throw ttsDispatchError;
+    if (rejectedTTS) throw rejectedTTS.reason;
+    if (ttsOutputError) throw ttsOutputError;
     await allEmitted;
 
     if (!fullResponse.trim()) fullResponse = "(no response)";
@@ -498,6 +476,8 @@ export async function handleTextToSpeech(req: Request, res: Response) {
       let nextEmit = 0;
       let completedCount = 0;
       let slotSemaphore = 0;
+      let firstTtsError: unknown;
+      let outputError: unknown;
 
       let allDoneResolve: (() => void) | null = null;
       const allDone = new Promise<void>(r => { allDoneResolve = r; });
@@ -506,10 +486,14 @@ export async function handleTextToSpeech(req: Request, res: Response) {
         while (readyMap.has(nextEmit)) {
           const result = readyMap.get(nextEmit)!;
           readyMap.delete(nextEmit);
-          if (result) {
-            res.write(`data: ${JSON.stringify({ type: "voice_audio_chunk", index: nextEmit, format: result.format })}\n\n`);
-            sendAudioSSE(res, result.buffer, result.format);
-            res.write(`data: ${JSON.stringify({ type: "voice_chunk_end", index: nextEmit })}\n\n`);
+          if (result && !outputError) {
+            try {
+              res.write(`data: ${JSON.stringify({ type: "voice_audio_chunk", index: nextEmit, format: result.format })}\n\n`);
+              sendAudioSSE(res, result.buffer, result.format);
+              res.write(`data: ${JSON.stringify({ type: "voice_chunk_end", index: nextEmit })}\n\n`);
+            } catch (err) {
+              outputError = err;
+            }
           }
           nextEmit++;
         }
@@ -526,7 +510,12 @@ export async function handleTextToSpeech(req: Request, res: Response) {
           }
           slotSemaphore++;
           try {
-            const result = await ttsSentenceChunk(chunkText, voiceId);
+            let result: Awaited<ReturnType<typeof ttsSentenceChunk>> = null;
+            try {
+              result = await ttsSentenceChunk(chunkText, voiceId);
+            } catch (err) {
+              firstTtsError ??= err;
+            }
             readyMap.set(idx, result ? { buffer: result.buffer, format: result.format } : null);
           } finally {
             slotSemaphore--;
@@ -537,7 +526,11 @@ export async function handleTextToSpeech(req: Request, res: Response) {
       );
 
       await allDone;
-      await Promise.allSettled(pendingTTS);
+      const settledTTS = await Promise.allSettled(pendingTTS);
+      const rejectedTTS = settledTTS.find((result): result is PromiseRejectedResult => result.status === "rejected");
+      if (firstTtsError) throw firstTtsError;
+      if (rejectedTTS) throw rejectedTTS.reason;
+      if (outputError) throw outputError;
     } else {
       const { buffer, format, usedProvider } = await synthesizeSpeech(truncated, voiceId);
       res.write(`data: ${JSON.stringify({ type: "tts_info", provider: usedProvider, format })}\n\n`);
@@ -560,19 +553,6 @@ export async function handleTextToSpeech(req: Request, res: Response) {
 export async function handleListVoices(_req: Request, res: Response) {
   const ttsConfig = loadTTSConfig();
   const voices: any[] = [];
-
-  voices.push(
-    { voice_id: "alloy", name: "Alloy", provider: "openai", category: "standard" },
-    { voice_id: "ash", name: "Ash", provider: "openai", category: "standard" },
-    { voice_id: "ballad", name: "Ballad", provider: "openai", category: "standard" },
-    { voice_id: "coral", name: "Coral", provider: "openai", category: "standard" },
-    { voice_id: "echo", name: "Echo", provider: "openai", category: "standard" },
-    { voice_id: "fable", name: "Fable", provider: "openai", category: "standard" },
-    { voice_id: "onyx", name: "Onyx", provider: "openai", category: "standard" },
-    { voice_id: "nova", name: "Nova", provider: "openai", category: "standard" },
-    { voice_id: "sage", name: "Sage", provider: "openai", category: "standard" },
-    { voice_id: "shimmer", name: "Shimmer", provider: "openai", category: "standard" },
-  );
 
   voices.push({ voice_id: "google-en", name: "Google (Free)", provider: "edge", category: "free" });
 
@@ -599,8 +579,7 @@ export async function handleListVoices(_req: Request, res: Response) {
   res.json({
     voices,
     currentProvider: ttsConfig.provider,
-    currentVoice: ttsConfig.provider === "openai" ? ttsConfig.openai.voice
-      : ttsConfig.provider === "elevenlabs" ? ttsConfig.elevenlabs.voiceId
+    currentVoice: ttsConfig.provider === "elevenlabs" ? ttsConfig.elevenlabs.voiceId
       : "google-en",
   });
 }
@@ -614,14 +593,20 @@ export async function handleSpeechToText(req: Request, res: Response) {
   try {
     const openaiKey = process.env.OPENAI_API_KEY;
     if (openaiKey) {
+      const audioBuffer = Buffer.from(audio, "base64");
+      if (audioBuffer.length === 0) return res.status(400).json({ error: "Audio data is empty." });
+      if (audioBuffer.length > 25 * 1024 * 1024) {
+        return res.status(413).json({ error: "Audio exceeds OpenAI transcription's 25 MB file limit." });
+      }
+      assertModelNotRetiring("gpt-transcribe");
       // Round 35 — metered factory so STT calls land in the cost ledger.
       const client = createMeteredOpenAIClient({ apiKey: openaiKey, providerLabel: "openai-voice-stt" });
-      const audioBuffer = Buffer.from(audio, "base64");
       const file = new File([audioBuffer], "audio.webm", { type: "audio/webm" });
       const transcription = await client.audio.transcriptions.create({
-        model: "whisper-1",
+        model: "gpt-transcribe",
         file,
       });
+      if (!transcription.text?.trim()) throw new Error("OpenAI transcription returned no text.");
       return res.json({ text: transcription.text });
     }
 

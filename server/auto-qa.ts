@@ -20,7 +20,7 @@ interface QAResult {
 // bypassed Round 30/31 cost telemetry). Architect review flagged that
 // swapping to the `replitOpenai` singleton would change the upstream
 // endpoint to the Replit modelfarm and potentially break the
-// `gpt-4.1` request below. Instead, keep the original env-default
+// `gpt-5.4` request below. Instead, keep the original env-default
 // OpenAI-direct behavior but route construction through the metered
 // factory so cost-tracking is preserved.
 const replit = (() => {
@@ -39,7 +39,7 @@ async function runAutoQA(
 
   try {
     const resp = await replit.chat.completions.create({
-      model: "gpt-5",
+      model: "gpt-5.4",
       messages: [
         {
           role: "system",

@@ -20,12 +20,12 @@ function tenantToolName(rawName: string, tenantId: number): string {
 
 async function getToolGenClient(): Promise<{ client: any; model: string }> {
   try {
-    const { client } = await getClientForModel("gpt-5");
-    return { client, model: "gpt-5" };
+    const { client } = await getClientForModel("gpt-5.4");
+    return { client, model: "gpt-5.4" };
   } catch {
     try {
-      const { client } = await getClientForModel("claude-sonnet-4-5");
-      return { client, model: "claude-sonnet-4-5" };
+      const { client } = await getClientForModel("claude-sonnet-5");
+      return { client, model: "claude-sonnet-5" };
     } catch {
       const { client } = await getClientForModel("gpt-5.6-sol");
       return { client, model: "gpt-5.6-sol" };

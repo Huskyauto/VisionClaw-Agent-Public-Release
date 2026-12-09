@@ -7,8 +7,8 @@ async function main() {
   console.log("Calling generate_audio with a short phrase...");
   const result: any = await executeTool("generate_audio", {
     text: "Test of the instant play attachment helper.",
-    voice: "alloy",
-    voice_provider: "openai",
+    voice: "en-US-GuyNeural",
+    provider: "edge",
     _tenantId: 1,
   });
 

@@ -138,7 +138,7 @@ The seed script will populate default personas, skills, and platform configurati
 - **AI**: Multi-provider routing (OpenAI, Anthropic, Google, xAI, OpenRouter)
 - **18 AI Personas**: VisionClaw, Felix, Forge, Teagan, Blueprint, Chief of Staff, Scribe, Proof, Radar, Neptune, Apollo, Atlas, Cassandra, Luna, Minerva, Robert, Hermes, Echo
 - **Hundreds of built-in tools**: Research, documents, email, CRM, code execution, and more
-- **November 27 development evidence:** **202 declared / 283 live development tables**, **905 platform indexes**, **150 active capabilities**, 68 total skills + 41 governance rules, and a **102-model** curated registry plus daily catalog discovery. These are maintainer snapshot values, not guaranteed counts in a fresh fork or production parity.
+- **December 1 development evidence:** **204 declared / 285 live development tables**, **909 platform indexes**, **152 active capabilities**, 68 total skills + 41 governance rules, and a **94-model** curated registry plus daily catalog discovery. These are maintainer snapshot values, not guaranteed counts in a fresh fork or production parity.
 - See [docs/CURRENT_PLATFORM_TOTALS.md](docs/CURRENT_PLATFORM_TOTALS.md) for the authoritative count.
 
 ## Graceful Degradation

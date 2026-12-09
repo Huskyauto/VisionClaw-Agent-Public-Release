@@ -10,7 +10,11 @@ import fs from "fs";
 import path from "path";
 import { db } from "../db";
 import { videoJobs } from "@shared/schema";
-import { requestCancel } from "../video-job-runner";
+import {
+  requestCancel,
+  hasLiveManagedVideoJob,
+  signalManagedVideoJobCancel,
+} from "../video-job-runner";
 import { signVideoDownloadUrl, verifyVideoDownloadSig } from "../upload-signing";
 
 type Helpers = {
@@ -157,7 +161,7 @@ export function registerVideoJobRoutes(app: Express, helpers: Helpers) {
     } catch (err: any) { res.status(500).json({ error: err.message }); }
   });
 
-  // Cancel — sets the cancel flag; runner observes at next chapter boundary.
+  // Cancel — sets the cancel flag and signals any live job-bound worker cooperatively.
   app.post("/api/video-jobs/:jobId/cancel", authMiddleware, async (req, res) => {
     try {
       const tenantId = getTenantFromRequest(req);
@@ -166,21 +170,29 @@ export function registerVideoJobRoutes(app: Express, helpers: Helpers) {
       if (!jobIdParamOk(jobId)) return res.status(400).json({ error: "Invalid job_id format" });
       const ok = await requestCancel(jobId, tenantId);
       if (!ok) return res.status(404).json({ error: "Job not found, not owned, or already finished" });
-      res.json({ ok: true, message: "Cancel requested. Runner will stop after the in-flight chapter completes." });
+      res.json({ ok: true, message: "Cancel requested. Active worker has been signalled to stop cooperatively and preserve completed checkpoints." });
     } catch (err: any) { res.status(500).json({ error: err.message }); }
   });
 
   // Force-cancel only active jobs; terminal outputs must remain available.
-  // The runner's in-flight ffmpeg/TTS may keep
-  // running until it finishes its current op (we can't kill child processes
-  // safely from here), but the UI clears NOW and no further chapters dispatch
-  // because the runner's loop sees status != "rendering" on its next tick.
+  // Never mask a live job-bound weekly worker by marking it failed before it stops:
+  // if a verified live worker is running on this instance, request cooperative
+  // cancellation and keep status active until the worker exits truthfully.
   app.post("/api/video-jobs/:jobId/force-cancel", authMiddleware, async (req, res) => {
     try {
       const tenantId = getTenantFromRequest(req);
       if (!tenantId) return res.status(403).json({ error: "Tenant required" });
       const jobId = String(req.params.jobId);
       if (!jobIdParamOk(jobId)) return res.status(400).json({ error: "Invalid job_id format" });
+      if (typeof hasLiveManagedVideoJob === "function" && hasLiveManagedVideoJob(jobId, tenantId)) {
+        const ok = await requestCancel(jobId, tenantId);
+        if (!ok) return res.status(404).json({ error: "Job not found, not owned, or already finished" });
+        return res.status(202).json({
+          ok: true,
+          pendingStop: true,
+          message: "Cancellation signalled to the live worker. Status remains active until the worker stops so live work is never masked.",
+        });
+      }
       const result = await db.update(videoJobs).set({
         status: "failed",
         cancelRequested: true,
@@ -190,7 +202,10 @@ export function registerVideoJobRoutes(app: Express, helpers: Helpers) {
       }).where(and(eq(videoJobs.jobId, jobId), eq(videoJobs.tenantId, tenantId),
         inArray(videoJobs.status, [...ACTIVE_STATUSES]))).returning({ jobId: videoJobs.jobId });
       if (result.length === 0) return res.status(404).json({ error: "Job not found, not owned, or already finished" });
-      res.json({ ok: true, message: "Job force-cancelled. The UI will clear immediately; any in-flight ffmpeg will finish its current operation then exit." });
+      if (typeof signalManagedVideoJobCancel === "function") {
+        signalManagedVideoJobCancel(jobId, tenantId, "Force-cancelled by user");
+      }
+      res.json({ ok: true, message: "Job force-cancelled. Any detached worker on this host was also signalled via its job-bound cancel control." });
     } catch (err: any) { res.status(500).json({ error: err.message }); }
   });
 

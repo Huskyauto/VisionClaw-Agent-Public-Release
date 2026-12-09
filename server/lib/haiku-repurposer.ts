@@ -1,5 +1,6 @@
 /** Task-specific paid replacement, not a global model/effort policy. */
 import type Anthropic from "@anthropic-ai/sdk";
+import { createBudgetedAnthropic } from "./budgeted-anthropic";
 import { withTenantContext } from "./tenant-context";
 
 const MODEL = "claude-haiku-5-5";
@@ -44,7 +45,7 @@ const defaults: RepurposerDeps = {
         count: async (request, signal) => (await native.messages.countTokens({
           model: MODEL, system: request.system, messages: request.messages,
         }, { signal, maxRetries: 0 })).input_tokens,
-        generate: (request, signal) => native.messages.create(request, { signal, maxRetries: 0 }) };
+        generate: (request, signal) => createBudgetedAnthropic(native, request, { signal, maxRetries: 0 }) };
     }
     // Keep a resolver-selected flat/free/subscription route instead of forcing
     // paid Haiku. Existing provider wrapper owns its accounting (no double count).

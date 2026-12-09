@@ -1,3 +1,4 @@
+import { upgradeGlmModel } from "../shared/glm-model-upgrade";
 /**
  * model-registry.ts — extracted from providers.ts (Task 104 girth split,
  * 2026-07-31; mechanical move, zero behavior change). The static model
@@ -13,6 +14,7 @@ import * as path from "path";
 import { MAMMOUTH_MODELS } from "./lib/mammouth-catalog";
 import { META_MODELS, META_MAX_OUTPUT, metaModel } from "./lib/meta";
 import { isGpt62Model } from "./lib/gpt-6-2";
+import { modelRetirement } from "../shared/model-retirement-policy";
 
 export interface ModelInfo {
   id: string;
@@ -65,7 +67,7 @@ export const RETIRED_MODEL_IDS = new Set([
 ]);
 
 export const MODEL_REGISTRY: ModelInfo[] = [
-  { id: "cheaperinference/gpt-5.6-luna", label: "CheaperInference Luna (paid)", provider: "cheaperinference", tier: "reasoning", description: "Owner-only wallet fallback after free/subscription lanes, sharing a $20 UTC-day cap. Standard Chat Completions, not Pro; automatic selection requires the owner's exact opt-in policy.", capabilities: ["code", "tools"], costClass: "paid", trainingRegime: "unknown" },
+  { id: "cheaperinference/gpt-5.6-luna", label: "CheaperInference Luna (paid)", provider: "cheaperinference", tier: "reasoning", description: "Owner-only paid wallet fallback after free/subscription lanes. Requests reserve bounded spend; ordinary shared daily admission retains owner/protected-workflow exceptions, not an independent $20 daily cap. Standard Chat Completions, not Pro; automatic selection requires the owner's exact opt-in policy.", capabilities: ["code", "tools"], costClass: "paid", trainingRegime: "unknown" },
   { id: "auto", label: "Auto Select", provider: "replit", tier: "balanced", description: "Intelligently routes to the best model for each task", costClass: "free", trainingRegime: "unknown" },
   // Openference Auto Agent lane — catalog verified live 2026-08-22. Local ids
   // remain normalized; providers.ts maps them to the exact upstream spelling.
@@ -75,7 +77,7 @@ export const MODEL_REGISTRY: ModelInfo[] = [
   { id: "openference/kimi-k3", label: "Kimi K3 (Openference)", provider: "openference", tier: "powerful", description: "Kimi high-end reasoning model via the flat-rate Openference Auto Agent lane", capabilities: ["code", "tools"], costClass: "free", trainingRegime: "distilled" },
   { id: "openference/minimax-m3", label: "MiniMax M3 (Openference)", provider: "openference", tier: "powerful", description: "MiniMax high-end reasoning model via the flat-rate Openference Auto Agent lane", capabilities: ["code", "tools"], costClass: "free", trainingRegime: "distilled" },
   { id: "openference/qwen3.8-27b", label: "Qwen 3.8 27B (Openference)", provider: "openference", tier: "powerful", description: "Qwen reasoning model via the flat-rate Openference Auto Agent lane", capabilities: ["code", "tools"], costClass: "free", trainingRegime: "distilled" },
-  { id: "openference/glm-5.3", label: "GLM 5.3 (Openference)", provider: "openference", tier: "reasoning", description: "GLM agentic reasoning model via the flat-rate Openference Auto Agent lane", capabilities: ["code", "tools"], costClass: "free", trainingRegime: "distilled" },
+  { id: "openference/glm-5.4", label: "GLM 5.4 (Openference)", provider: "openference", tier: "reasoning", description: "GLM full-model upgrade via the existing flat-rate Openference lane; exact GLM-5.4 catalog identity verified December 3. Existing provider stop applies.", capabilities: ["code", "tools"], costClass: "free", trainingRegime: "unknown" },
   { id: "openference/glm-5.2", label: "GLM 5.2 (Openference)", provider: "openference", tier: "powerful", description: "GLM reasoning model via the flat-rate Openference Auto Agent lane", capabilities: ["code", "tools"], costClass: "free", trainingRegime: "distilled" },
   { id: "openference/ox-alpha", label: "Ox Alpha (Openference)", provider: "openference", tier: "powerful", description: "Long-context reasoning model via the flat-rate Openference Auto Agent lane", capabilities: ["code", "tools"], costClass: "free", trainingRegime: "unknown" },
   { id: "gpt-5.6-sol", label: "GPT-5.6 Sol", provider: "replit", tier: "powerful", description: "Latest OpenAI flagship (strongest 5.6 variant) — Profundo flat-rate route preferred; alternate metered routes require existing cost-policy authorization", capabilities: ["vision", "audio", "code", "tools"], costClass: "free", trainingRegime: "rlvr" },
@@ -90,7 +92,8 @@ export const MODEL_REGISTRY: ModelInfo[] = [
   { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", provider: "anthropic", tier: "fast", description: "Low-cost primary option for routine LLM work: summaries, extraction, classification, tool use and vision. 1M context; $0.10/M input, $0.50/M output up to 100K prompt tokens; $0.50/$2.50 above 100K. Existing subscription and paid-spend controls apply.", capabilities: ["vision", "code", "tools"], costClass: "cheap", trainingRegime: "unknown" },
   { id: "claude-haiku-4-5", label: "Claude Haiku 4.5", provider: "anthropic", tier: "fast", description: "Previous Haiku generation — prefer Haiku 5.5 for new routine LLM work; retained for compatibility", capabilities: ["vision", "code", "tools"], costClass: "paid", trainingRegime: "distilled" },
   { id: "minimax/minimax-m3.1-flash:free", label: "MiniMax M3.1 Flash (Promotional Free)", provider: "openrouter", tier: "powerful", description: "Released October 19, 2026; 1M context, vision, coding and tools. OpenRouter promotional free endpoint; rate limits and availability apply. MiniMax direct list prices: $0.15/M input, $0.60/M output, $0.015/M cached input. Selectable, not a default or jury promotion; quality not independently benchmarked.", capabilities: ["vision", "code", "tools"], costClass: "free", trainingRegime: "unknown" },
-  { id: "minimax/minimax-m3", label: "MiniMax M3", provider: "openrouter", tier: "powerful", description: "MiniMax multimodal flagship — retired from the flat-rate catalog; alternate-provider compatibility only", capabilities: ["vision", "code", "tools"], costClass: "paid", trainingRegime: "rlvr" },
+  { id: "minimax/minimax-m3", label: "MiniMax M3", provider: "openrouter", tier: "powerful", description: "MiniMax M3 OpenRouter compatibility option, distinct from the included Openference M3 route. Owner-selected M4 is available separately; no automatic paid promotion without a quality/cost comparison.", capabilities: ["vision", "code", "tools"], costClass: "paid", trainingRegime: "rlvr" },
+  { id: "minimax/minimax-m4", label: "MiniMax M4 (Owner selected)", provider: "openrouter", tier: "powerful", description: "December 3 flagship; verified OpenRouter catalog December 4. Explicit owner-selected paid text/function-tools adapter, 1M context, platform output cap 32,768. $0.80/M input, $3.10/M output, $0.05/M cached input. Mandatory reasoning, no automatic promotion or uncertain replay. Included M3 and separate Flash routes unchanged. Catalog availability is not a successful inference or quality comparison.", capabilities: ["code", "tools"], costClass: "paid", trainingRegime: "unknown" },
   { id: "xiaomi/mimo-v2.5-pro", label: "MiMo V2.5 Pro", provider: "openrouter", tier: "reasoning", description: "Xiaomi long-horizon reasoning and coding flagship — retired from the flat-rate catalog; alternate-provider compatibility only", capabilities: ["code", "tools"], costClass: "paid", trainingRegime: "rlvr" },
   { id: "qwen/qwen3.6-plus", label: "Qwen 3.6 Plus", provider: "openrouter", tier: "powerful", description: "Alibaba Qwen high-end — retired from the flat-rate catalog; alternate-provider compatibility only", capabilities: ["code", "tools"], costClass: "paid", trainingRegime: "rlvr" },
   { id: "qwen/qwen4-max", label: "Qwen4 Max", provider: "openrouter", tier: "powerful", description: "Alibaba flagship — verified OpenRouter option, 1M context, text/image/video input, reasoning, tools and structured outputs; $1.50/M input, $4.50/M output. Explicit paid selection, not an automatic default or standing-jury promotion. Operational output capped at 32K pending evaluation.", capabilities: ["vision", "video", "code", "tools"], costClass: "paid", trainingRegime: "unknown" },
@@ -154,11 +157,11 @@ export const MODEL_REGISTRY: ModelInfo[] = [
   { id: "deepseek/deepseek-v3.2", label: "DeepSeek V3.2", provider: "openrouter", tier: "powerful", description: "GPT-5 class reasoning, sparse attention, 164K ctx — $0.269/M in", capabilities: ["code", "tools"], costClass: "cheap", trainingRegime: "distilled" },
   { id: "deepseek/deepseek-r1", label: "DeepSeek R1", provider: "openrouter", tier: "reasoning", description: "Deep reasoning model — top math/code benchmarks", capabilities: ["code"], costClass: "cheap", trainingRegime: "rlvr" },
 
-  // GLM-5.3 (launched 2026-08-14): served via the direct Z.AI lane (owner-funded;
-  // ZAI_MODEL_MAP in providers.ts) — permission-gated on Z.AI's side at launch.
-  // provider stays "openrouter" so when the Z.AI lane is down/denied, the request
-  // falls into the normal $0-substitution ladder instead of erroring.
-  { id: "z-ai/glm-5.3", label: "GLM 5.3", provider: "openrouter", tier: "powerful", description: "Z.ai 743B agentic/cyber flagship (2026-08-14) — beats Claude Opus 4.8 on Terminal Bench/DeepSWE/CyberGym; direct Z.AI lane (metered, owner-funded)", capabilities: ["code", "tools"], costClass: "cheap", trainingRegime: "distilled" },
+  // Full GLM-5.3 work upgrades to GLM-5.4 within its existing provider.
+  // The direct Z.AI jury pin remains owner-funded and permission/budget gated.
+  // Generic selection retains the OpenRouter/free-substitution policy.
+  // A pinned Z.AI jury request never silently becomes a different provider.
+  { id: "z-ai/glm-5.4", label: "GLM 5.4", provider: "openrouter", tier: "powerful", description: "Full GLM-5.3 replacement. Existing owner-funded direct Z.AI jury pin; $1.40/M input, $4.40/M output, shared paid budget. Generic routing retains its previous policy.", capabilities: ["code", "tools"], costClass: "cheap", trainingRegime: "unknown" },
   // Evaluation-only: live OpenRouter catalog verified 2026-08-28. Keep out of
   // defaults/tiers until Hermes tool-use and multimodal evaluations pass.
   { id: "z-ai/glm-5.3-flash", label: "GLM 5.3 Flash (Evaluation)", provider: "openrouter", tier: "fast", description: "Z.ai fast agent model — 1.31M context, text/image/video input, $0.075/M input and $0.25/M output on OpenRouter; explicit evaluation selection only, not a default route", capabilities: ["vision", "video", "code", "tools"], costClass: "cheap", trainingRegime: "distilled" },
@@ -186,7 +189,7 @@ export const MODEL_REGISTRY: ModelInfo[] = [
   { id: "moonshotai/kimi-k3", label: "Kimi K3", provider: "openrouter", tier: "powerful", description: "Moonshot flagship (Jul 2026) — 1M ctx, frontier-class reasoning — $3/M in $15/M out. RESERVE proposer only, not standing-jury", capabilities: ["vision", "code", "tools"], costClass: "paid", trainingRegime: "rlvr" },
   // Owner-requested high-end options; exact OpenRouter IDs verified 2026-10-24.
   // Keep subscription aliases, standing jury and automatic defaults unchanged.
-  { id: "moonshotai/kimi-k3.1-pro", label: "Kimi K3.1 Pro", provider: "openrouter", tier: "powerful", description: "Moonshot agentic reasoning and coding flagship — 1M context, vision, tools and structured outputs; $2/M input, $10/M output, $0.20/M cached input. Selectable high-end option, not an automatic default or standing-jury promotion; independent quality comparison pending.", capabilities: ["vision", "code", "tools"], costClass: "paid", trainingRegime: "rlvr" },
+  { id: "moonshotai/kimi-k3.1-pro", label: "Kimi K3.1 Pro", provider: "openrouter", tier: "powerful", description: "Moonshot agentic reasoning and coding flagship — 1M context, vision, tools and structured outputs. Conservative platform tariff remains $2/M input, $10/M output, $0.20/M cached input, not the lower December 4 catalog quote. Selectable high-end option, not an automatic default or standing-jury promotion; independent quality comparison and endpoint-wide tariff refresh pending.", capabilities: ["vision", "code", "tools"], costClass: "paid", trainingRegime: "rlvr" },
   { id: "mistralai/mistral-large-4-0", label: "Mistral Large 4", provider: "openrouter", tier: "powerful", description: "Mistral Large 4 public preview — 1M context, multimodal reasoning, coding, tools and structured outputs; $1.36/M input, $4.18/M output, $0.14/M cached input. Selectable high-end option, not an automatic default or standing-jury promotion; independent quality comparison pending.", capabilities: ["vision", "code", "tools"], costClass: "paid", trainingRegime: "unknown" },
 
   { id: "inclusionai/ling-2.6-1t:free", label: "Ling-2.6-1T (Free)", provider: "openrouter", tier: "powerful", description: "Ant Group/InclusionAI 1T MoE — non-reasoning execution-first design, 262K ctx, optimized for useful-intelligence-per-token (skips chain-of-thought narration), strong agent/tool-call workloads — FREE", capabilities: ["code", "tools"], costClass: "free", trainingRegime: "distilled" },
@@ -222,6 +225,16 @@ export const MODEL_REGISTRY: ModelInfo[] = [
   { id: "openrouter/fusion", label: "OpenRouter Fusion (panel+judge)", provider: "openrouter", tier: "powerful", description: "Managed multi-model deliberation — a panel answers in parallel, a judge compares them, a final model synthesizes. Optional deep-research backend reference; metered (sum of all underlying completions), not a default proposer.", capabilities: ["code", "tools"], costClass: "paid", trainingRegime: "unknown" },
 ];
 
+// The static declarations retain catalog provenance, not dispatch permission.
+// Apply this before every consumer and again before accepting runtime additions.
+for (let index = MODEL_REGISTRY.length - 1; index >= 0; index--) {
+  const id = MODEL_REGISTRY[index].id;
+  if (RETIRED_MODEL_IDS.has(id) || modelRetirement(id)) {
+    RETIRED_MODEL_IDS.add(id);
+    MODEL_REGISTRY.splice(index, 1);
+  }
+}
+
 // R110.11.2 — Auto-add overlay. The catalog watcher in server/model-catalog.ts
 // writes new entries (matching MODEL_AUTOADD_WATCHLIST patterns) to
 // data/model-registry-overlay.json so models like ERNIE 5.1 get into the
@@ -240,6 +253,10 @@ try {
         for (const entry of parsed) {
           if (!entry || typeof entry !== "object") continue;
           if (typeof entry.id !== "string" || typeof entry.label !== "string" || typeof entry.provider !== "string" || typeof entry.tier !== "string") continue;
+          if (RETIRED_MODEL_IDS.has(entry.id) || modelRetirement(entry.id)) {
+            console.warn("[providers] Runtime catalog entry excluded by retirement policy");
+            continue;
+          }
           if (REFLECTION_BEAM_PATTERN.test(entry.id) && !getCatalogModelPricing(entry)) {
             console.warn("[providers] Beam overlay entry skipped: validated catalog pricing is required");
             continue;
@@ -316,10 +333,11 @@ export const MODEL_MAX_OUTPUT: Record<string, number> = {
   "openference/kimi-k3": 131072,
   "openference/minimax-m3": 131072,
   "openference/qwen3.8-27b": 65536,
-  "openference/glm-5.3": 128000,
+  "openference/glm-5.4": 128000,
   "openference/glm-5.2": 128000,
   "openference/ox-alpha": 131072,
   "minimax/minimax-m3": 32768,
+  "minimax/minimax-m4": 32768,
   "minimax/minimax-m3.1-flash:free": 32768,
   "qwen/qwen3.6-plus": 32768,
   "qwen/qwen4-max": 32768,
@@ -348,7 +366,7 @@ export const MODEL_MAX_OUTPUT: Record<string, number> = {
   "deepseek/deepseek-v4.1-flash": 384000,
   "deepseek/deepseek-v3.2": 32768,
   "deepseek/deepseek-r1": 32768,
-  "z-ai/glm-5.3": 32768,
+  "z-ai/glm-5.4": 128000,
   "z-ai/glm-5.3-flash": 131072,
   "tencent/hy4-preview": 64000,
   "stealth/union-alpha": 32768,
@@ -388,6 +406,7 @@ export function isOwnerOnlyFinalDecisionModel(modelId: string): boolean {
     modelId === "claude-fable-5-1" ||
     modelId === "claude-fable-5-2" ||
     modelId === "gemini-4-carbon" ||
+    modelId === "minimax/minimax-m4" ||
     modelId === "tencent/hy4-preview"
   );
 }
@@ -401,6 +420,7 @@ export function isSyntheticEvaluationModel(modelId: string): boolean {
 }
 
 export function getMaxOutputTokens(modelId: string): number {
+  modelId = upgradeGlmModel(modelId);
   if (metaModel(modelId)) return META_MAX_OUTPUT;
   if (modelId.startsWith("cheaperinference/")) return 8192;
   return MODEL_MAX_OUTPUT[modelId] || 16384;

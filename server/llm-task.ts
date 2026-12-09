@@ -54,6 +54,8 @@ interface LlmTaskInput {
   disableHarness?: boolean;
   /** Internal owner plan-step trial. Never forward user/tool arguments here. */
   promptProfile?: "owner-plan-step";
+  /** Optional external abort signal for cooperative cancellation (e.g. BWB weekly cancel). */
+  signal?: AbortSignal;
 }
 
 interface LlmTaskResult {
@@ -96,8 +98,20 @@ export async function runLlmTask(input: LlmTaskInput): Promise<LlmTaskResult> {
   const timeout = input.timeoutMs || 30000;
   const abortController = new AbortController();
   const timeoutHandle = setTimeout(() => abortController.abort(), timeout);
+  const externalSignal = input.signal;
+  const onExternalAbort = () => abortController.abort(externalSignal?.reason);
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      abortController.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
 
   try {
+    if (externalSignal?.aborted) {
+      return { success: false, error: "LLM task cancelled by caller", durationMs: Date.now() - start };
+    }
     const requestedId = input.model || "gemini-2.5-flash";
     const modelId = LEGACY_MODEL_ALIASES[requestedId] || requestedId;
     const available = await awaitBeforeDeadline(getAvailableModels(), abortController.signal);
@@ -367,6 +381,8 @@ interface LlmTextTaskInput {
   sdkMaxRetries?: number;
   /** Apply and require the model-specific harness suffix for reproducible evaluations. */
   strictHarness?: boolean;
+  /** Optional external abort signal for cooperative cancellation (e.g. BWB weekly recap cancel). */
+  signal?: AbortSignal;
 }
 interface LlmTextTaskResult {
   success: boolean;
@@ -384,6 +400,17 @@ export async function runLlmTextTask(input: LlmTextTaskInput): Promise<LlmTextTa
   const timeout = input.timeoutMs || 30000;
   const abortController = new AbortController();
   const timeoutHandle = setTimeout(() => abortController.abort(), timeout);
+  const externalSignal = input.signal;
+  const onExternalAbort = () => {
+    abortController.abort(externalSignal?.reason ?? new Error("Cancelled"));
+  };
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      onExternalAbort();
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
   try {
     const requestedId = input.model || "gemini-2.5-flash";
     const modelId = LEGACY_MODEL_ALIASES[requestedId] || requestedId;
@@ -488,6 +515,9 @@ export async function runLlmTextTask(input: LlmTextTaskInput): Promise<LlmTextTa
     return { success: false, error: sanitizeLlmError(err), durationMs: Date.now() - start };
   } finally {
     clearTimeout(timeoutHandle);
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
   }
 }
 

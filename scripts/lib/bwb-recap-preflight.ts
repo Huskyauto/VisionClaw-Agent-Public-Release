@@ -5,7 +5,7 @@
  * `.agents/skills/bwb-weekly-recap/pipeline-reference.md`. It checks every
  * precondition that has ever stalled or broken the weekly recap BEFORE a build
  * starts, so the run happens right the FIRST time instead of dying minutes (or
- * hours) in. Two gate sites share this one source of truth:
+ * hours) in. The gate sites share this one source of truth:
  *
  *   1. the `bwb_weekly_build` tool (Felix's chat path) — runs this BEFORE it
  *      creates the /jobs row + spawns, so a doomed run never starts and never
@@ -17,18 +17,23 @@
  * Also runnable standalone: `npx tsx scripts/bwb-recap-preflight.ts` (exit 0 =
  * ready, 1 = blocked, 2 = crash).
  *
+ * 3. `scripts/build-bwb-weekly.ts` (the standalone/manual path) — runs this on
+ *      the resolved config before checkpoints and paid transcript/planning work.
+ *
  * Design rule: a check is `block` ONLY when it is the documented cause of a real
  * dead/stuck run (weight-facts coin-flip, prod PAT-less render, wrong/empty
- * voice, missing ffmpeg/yt-dlp). Everything else is `warn` — surfaced, never
+ * voice, missing ffmpeg/ffprobe/yt-dlp). Everything else is `warn` — surfaced, never
  * fatal — so the preflight tightens the floor without becoming a new way to be
  * "unbroken in theory, blocked in practice".
  */
 import { spawnSync } from "node:child_process";
+import { homedir } from "node:os";
 import path from "node:path";
 import { sanitizeSpawnEnv } from "../../server/safety/spawn-env-guard";
 import { isProductionRuntime } from "../../server/lib/runtime-env";
 import { FISH_VOICE_BOB_DIRECT } from "../../server/lib/fish-voice-ids";
-import { probeFsHealth } from "./eio-read";
+import { getFfmpegPath, getFfprobePath } from "../../server/lib/ffmpeg-paths";
+import { existsSyncEIO, probeFsHealth } from "./eio-read";
 
 // NOTE: do NOT import from ./drive-discover here — it pulls googleapis, and this
 // lib is dynamically imported into the server bundle (server/tools.ts). The
@@ -91,23 +96,36 @@ function envNum(v: string | undefined): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
-/** True if a binary is callable (tries `<bin> <versionFlag>`, then `which <bin>`). */
-function hasBinary(bin: string, versionFlag: string): boolean {
+/** True only when the exact resolved binary completes its bounded version probe. */
+function hasResolvedBinary(binPath: string, versionFlag: string): boolean {
   // Scrub loader-hijack env vars (LD_*/DYLD_*/NODE_OPTIONS/...) before spawning
   // — probes must never inherit raw process.env (platform child-process invariant).
   const env = sanitizeSpawnEnv(process.env);
   try {
-    const r = spawnSync(bin, [versionFlag], { stdio: "ignore", timeout: 8000, env });
-    if (r.status === 0) return true;
-  } catch {
-    /* fall through to which */
-  }
-  try {
-    const r = spawnSync("which", [bin], { stdio: "ignore", timeout: 8000, env });
-    return r.status === 0;
+    const r = spawnSync(binPath, [versionFlag], { stdio: "ignore", timeout: 8000, env });
+    return !r.error && r.status === 0;
   } catch {
     return false;
   }
+}
+
+/** Mirror the same candidate order used by youtube-transcript.ts. */
+function resolveYtDlpPath(): string {
+  const candidates = [
+    process.env.YTDLP_PATH,
+    path.join(homedir(), ".local/bin/yt-dlp"),
+    "/home/runner/workspace/.local/bin/yt-dlp",
+    "yt-dlp",
+  ].filter(Boolean) as string[];
+  for (const candidate of candidates) {
+    if (candidate === "yt-dlp") return candidate;
+    try {
+      if (existsSyncEIO(candidate)) return candidate;
+    } catch {
+      // The actual resolver ignores unavailable optional candidates too.
+    }
+  }
+  return "yt-dlp";
 }
 
 /** Build a PreflightInput from process.env; explicit `over` fields win. */
@@ -298,10 +316,11 @@ export function preflightWeeklyRecap(over: PreflightInput = {}): PreflightReport
   }
 
   // 5. BINARIES — discovery/transcription run on THIS box (even when the render
-  //    goes to the farm). ffmpeg is needed on every path; yt-dlp only on the
-  //    YouTube/URL path.
+  //    goes to the farm). Use the same resolved ffmpeg/ffprobe paths as the
+  //    consumers; a PATH `which` hit is not evidence that the selected binary
+  //    can actually execute.
   if (!i.skipBinaryChecks) {
-    const haveFfmpeg = hasBinary("ffmpeg", "-version");
+    const haveFfmpeg = hasResolvedBinary(getFfmpegPath(), "-version");
     checks.push({
       id: "ffmpeg",
       label: "ffmpeg",
@@ -310,9 +329,18 @@ export function preflightWeeklyRecap(over: PreflightInput = {}): PreflightReport
       detail: haveFfmpeg ? "available." : "not found — audio extraction for transcription will fail.",
       fix: haveFfmpeg ? undefined : "Install ffmpeg in this environment (package management).",
     });
+    const haveFfprobe = hasResolvedBinary(getFfprobePath(), "-version");
+    checks.push({
+      id: "ffprobe",
+      label: "ffprobe",
+      ok: haveFfprobe,
+      severity: haveFfprobe ? "warn" : "block",
+      detail: haveFfprobe ? "available." : "not found — render output and narration-audio probes will fail.",
+      fix: haveFfprobe ? undefined : "Install ffprobe in this environment (package management).",
+    });
     const needYtDlp = i.source === "youtube" || i.haveUrls;
     if (needYtDlp) {
-      const haveYtDlp = hasBinary("yt-dlp", "--version");
+      const haveYtDlp = hasResolvedBinary(resolveYtDlpPath(), "--version");
       checks.push({
         id: "yt-dlp",
         label: "yt-dlp",

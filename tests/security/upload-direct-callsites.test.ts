@@ -261,6 +261,15 @@ const UPLOAD_DIRECT_BASELINE: CallsiteMap = {
   "server/video-job-runner.ts": [
     { line: 679, text: "const ur = await uploadAndShare({" },
   ],
+  // Owner-only internal workshop evidence backup, not customer fulfillment.
+  // The customer pipeline makes files public and cannot satisfy this private
+  // contract. Owner+tenant gates, a durable one-attempt record, share:false,
+  // confidentialBackup:true, inherited-access verification and exact-byte
+  // read-back are required; tests/playbooks/adapters.test.ts pins these.
+  // Customer distribution/listing still MUST use the normal delivery pipeline.
+  "server/playbooks/delivery.ts": [
+    { line: 25, text: "const upload = await drive.uploadToDrive({" },
+  ],
 };
 
 test("direct uploadAndShare/uploadToDrive callsites match the audited baseline (delivery-pipeline lock-in)", () => {

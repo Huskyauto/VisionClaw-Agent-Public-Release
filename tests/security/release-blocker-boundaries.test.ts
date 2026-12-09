@@ -6,6 +6,8 @@ import test from "node:test";
 import ts from "typescript";
 import { transformSync } from "esbuild";
 import { tenantDriveDownloadPath } from "../../server/lib/tenant-drive-access";
+import { assertCurrentDriveSourceBytes } from "../../server/lib/tenant-drive-source";
+import * as driveOperations from "../../server/lib/drive-operation";
 
 function declaration(file: string, name: string): string {
   const source = readFileSync(file, "utf8");
@@ -24,7 +26,7 @@ function declaration(file: string, name: string): string {
 function load(source: string, globals: Record<string, unknown> = {}) {
   const module = { exports: {} as any };
   vm.runInNewContext(transformSync(source, { loader: "ts", format: "cjs" }).code, {
-    module, exports: module.exports, console, ...globals,
+    module, exports: module.exports, console, ...driveOperations, ...globals,
   });
   return module.exports;
 }
@@ -60,7 +62,7 @@ test("owned Drive download writes only the authorized tenant namespace", async (
   const root = "/uploads";
   const bytes = Buffer.from("authorized document");
   const { downloadFromDrive } = load(declaration("server/google-drive.ts", "downloadFromDrive"), {
-    Buffer, path, tenantDriveDownloadPath, UPLOADS_DIR: root,
+    Buffer, path, tenantDriveDownloadPath, assertCurrentDriveSourceBytes, UPLOADS_DIR: root,
     MAX_TENANT_DRIVE_SOURCE_BYTES: 100 * 1024 * 1024,
     isPathWithin: (base: string, item: string) => item === base || item.startsWith(`${base}/`),
     requireTenantDriveFileAccess: async (tenant: number) => { assert.equal(tenant, 2); calls.push("authorize"); },

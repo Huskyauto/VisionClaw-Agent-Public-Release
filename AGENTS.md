@@ -35,7 +35,7 @@ Right: query an index first, then read only the lines the index points you to.
 In this repo you have four indexes already wired up:
 1. **Hybrid BM25 + pgvector knowledge search** — `server/embeddings.ts::vectorSearchKnowledge` does reciprocal-rank-fusion of full-text and vector search over the agent_knowledge table.
 2. **Skill-RAG with LLM-as-judge** — `server/skill-rag.ts::enhanceRetrieval` decides whether a query needs HyDE rewrite, multi-hop decomposition, focus narrowing, or a direct answer.
-3. **Tool registry** — `server/tools/index.ts` exposes governed tools described in `TOOL_DEFINITIONS`. Use `getAllToolDefinitions()` rather than grepping the registry. (Authoritative dated counts: `docs/CURRENT_PLATFORM_TOTALS.md`.)
+3. **Tool registry** — `server/tools.ts` exposes `TOOL_DEFINITIONS` and `getAllToolDefinitions()`. Domain barrels register handlers through `server/tools/registry.ts`. Use `getAllToolDefinitions()` for the governed catalog. (Authoritative dated counts: `docs/CURRENT_PLATFORM_TOTALS.md`.)
 4. **Codebase dependency graph** — existing `codebase_graph_query` and `codebase_diff_impact` tools locate exports and file dependencies/dependents. Application builds refresh it; rebuild manually with `npx tsx scripts/build-codebase-graph.ts` after intervening source changes. The local TypeScript parser includes literal dynamic imports and re-exports; the index is advisory, not a runtime call graph or security clearance. Use text search for literals, unindexed files and computed imports. See `docs/codebase-graph-parser-upgrade.md`.
 
 If the answer is not in those indexes, *then* fall back to ripgrep, *then* fall back to reading whole files. Reading whole files is the last resort, not the first.
@@ -66,10 +66,19 @@ the main push/deployment hold to work around it.
 
 ## Architecture Map (entrypoints)
 
+Owner Playbook Builder: `docs/playbook-builder.md` and
+`data/feature-contracts/playbook-builder/spec.md`. Private typed draft execution
+and evidence, not global skill activation, another agent's dispatch authority
+or a scheduled storefront budget exemption. Authenticated owner-started work
+uses separately recorded owner-directed daily admission and a signed exact-run
+handoff across the Playbook queue; the parent $1/165-call
+limit, provider permissions and paid pause remain. Owner enables execution/approves exact edits
+and exports; unknown outcomes must be reconciled, never blindly replayed.
+
 - `server/index.ts` — Express bootstrap, registers all routes including `registerMcpRoutes` for the MCP server at `/api/mcp/sse`.
 - `server/routes.ts` — REST API route aggregator; use search-before-reading rather than relying on historical line counts.
 - `server/mcp-server.ts` — MCP stdio + SSE transports, multi-tenant key derivation.
-- `server/tools/` — tool implementations, registered in `tools/index.ts`.
+- `server/tools/` — tool implementations; domain index barrels register handlers through `server/tools/registry.ts`, with the catalog exposed by `server/tools.ts`.
 - `server/skill-rag.ts` — Skill-RAG pipeline (hybrid search + LLM judge + fix-skills).
 - `server/code-health.ts` — Static-analysis "BS detector" (resumable since R74.13v).
 - `server/seed-persona-prompts.ts` — `PERSONA_DOCS` registry for the active persona roster.
@@ -77,6 +86,16 @@ the main push/deployment hold to work around it.
 - `shared/schema.ts` — Drizzle schema (edits allowed, see Hard Rules above).
 
 ## Working Loop
+
+### Protected Built With Bob workflow
+
+Bob requires the weekly recap to remain working across app changes, including
+shared security/media/file/process changes. The configured publishing build
+enforces offline recap verification and a packaged-worker probe. Do not bypass
+either gate or treat compilation/security inspection as recap acceptance.
+Preserve all-clip coverage, Fish voice, exact weight facts and checkpoint reuse.
+Use `docs/bwb-release-protection.md` for the no-cost post-publish check and the
+boundary between local evidence and a verified real recap/delivery.
 
 1. **Reproduce / understand** — search the indexes (knowledge, skill-rag, tool registry) for prior context.
 2. **Plan in writing** — for non-trivial work, draft a `.local/session_plan.md` so the user can audit your intent.

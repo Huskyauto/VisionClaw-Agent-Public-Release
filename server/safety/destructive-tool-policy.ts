@@ -421,6 +421,7 @@ export const TOOL_POLICIES: Record<string, ToolPolicy> = {
   // Private owner reports and bounded public reads; server receipt narrows further
   // to Felix/Forge interactive owner conversations. No delete/consequential action.
   business_pilot: { name: "business_pilot", risk: "sensitive", riskClass: "MEDIUM", trustedPersonasOnly: true, requiresStructuredArgs: true },
+  inspect_playbook_package: { name: "inspect_playbook_package", risk: "sensitive", riskClass: "MEDIUM", trustedPersonasOnly: true, requiresStructuredArgs: true },
   agent_security_scan:            { name: "agent_security_scan", risk: "sensitive", riskClass: "MEDIUM", requiresStructuredArgs: true },
   agent_status:                   { name: "agent_status", risk: "safe", riskClass: "LOW" },
   agentic_cache_stats:            { name: "agentic_cache_stats", risk: "safe", riskClass: "LOW" },

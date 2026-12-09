@@ -23,10 +23,12 @@ const FORBIDDEN_404_IDS = new Set([
 ]);
 
 test("known-bad dated ids are remapped onto a working equivalent", () => {
-  assert.equal(mapModelId("claude-sonnet-4-20250514"), "claude-sonnet-4-5");
-  assert.equal(mapModelId("claude-opus-4-5-20250115"), "claude-opus-4-5");
+  assert.equal(mapModelId("claude-sonnet-4-20250514"), "claude-sonnet-5");
+  assert.equal(mapModelId("claude-opus-4-5-20250115"), "claude-opus-4-8");
   assert.equal(mapModelId("claude-haiku-4-5-20250115"), "claude-haiku-4-5");
-  assert.equal(mapModelId("claude-sonnet-4"), "claude-sonnet-4-5");
+  assert.equal(mapModelId("claude-sonnet-4"), "claude-sonnet-5");
+  assert.equal(mapModelId("claude-sonnet-4-5"), "claude-sonnet-5");
+  assert.equal(mapModelId("claude-opus-4-5"), "claude-opus-4-8");
 });
 
 test("platform bare Claude version ids pass through unchanged", () => {
@@ -34,10 +36,8 @@ test("platform bare Claude version ids pass through unchanged", () => {
     "claude-opus-4-8",
     "claude-opus-4-7",
     "claude-opus-4-6",
-    "claude-opus-4-5",
     "claude-opus-4-20250514",
     "claude-sonnet-4-6",
-    "claude-sonnet-4-5",
     "claude-haiku-4-5",
   ]) {
     assert.equal(mapModelId(id), id, `${id} should pass through`);

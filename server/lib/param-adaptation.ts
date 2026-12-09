@@ -12,24 +12,14 @@
 // failing. This is the exact failure class that broke the BWB recap.
 
 import { logSilentCatch } from "./silent-catch";
+import { normalizeRetiredTextModel } from "../../shared/model-retirement-policy";
+import { upgradeGlmModel } from "../../shared/glm-model-upgrade";
+import { isGlm54WireModel, prepareGlm54Request, GLM54_TIMEOUT_MS } from "./glm-5-4";
 
 export const MAX_PARAM_STRIPS = 4;
 
-const RETIRED_MODEL_REPLACEMENTS: Readonly<Record<string, string>> = {
-  "gpt-5-mini": "gpt-5.4",
-  "o4-mini": "gpt-5.4",
-  "o4-mini-openai": "gpt-5.4",
-};
-
 export function normalizeRetiredModelId(modelId: string): string {
-  const direct = RETIRED_MODEL_REPLACEMENTS[modelId];
-  if (direct) return direct;
-  const separator = modelId.lastIndexOf("/");
-  if (separator >= 0) {
-    const retiredSuffix = modelId.slice(separator + 1);
-    return RETIRED_MODEL_REPLACEMENTS[retiredSuffix] || modelId;
-  }
-  return modelId;
+  return upgradeGlmModel(normalizeRetiredTextModel(modelId));
 }
 
 // Mutates `createParams` IN PLACE to drop/swap a single OPTIONAL param that the
@@ -117,6 +107,22 @@ export function wrapClientWithParamAdaptation<
     let working = normalizedModel === params?.model
       ? params
       : { ...params, model: normalizedModel };
+    if (isGlm54WireModel(normalizedModel)) {
+      working = prepareGlm54Request(working);
+      const timeout = Number.isSafeInteger(options?.timeout) && options.timeout > 0
+        ? Math.min(options.timeout, GLM54_TIMEOUT_MS) : GLM54_TIMEOUT_MS;
+      const deadline = AbortSignal.timeout(timeout);
+      options = { ...options, timeout, maxRetries: 0,
+        signal: options?.signal ? AbortSignal.any([deadline, options.signal]) : deadline };
+    }
+    // Modern Claude rejects sampling controls. Adapt before dispatch (including
+    // explicit no-retry calls), without mutating the caller or widening retries.
+    if (/^claude-(?:sonnet|opus)-(?:4-[7-9]|[5-9])(?:-|$)/.test(normalizedModel)) {
+      working = { ...working };
+      delete working.temperature;
+      delete working.top_p;
+      delete working.top_k;
+    }
     // OpenRouter's Qwen4 catalog supports none/low/high/xhigh, not the generic
     // medium/minimal/max levels. Preserve request ownership and output bounds.
     if (normalizedModel === "qwen/qwen4-max") {

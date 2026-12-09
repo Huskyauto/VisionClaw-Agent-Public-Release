@@ -122,6 +122,23 @@ export const insertEngineeringReferenceLibrarySchema = createInsertSchema(engine
 export type InsertEngineeringReferenceLibrary = z.infer<typeof insertEngineeringReferenceLibrarySchema>;
 export type EngineeringReferenceLibraryRow = typeof engineeringReferenceLibraries.$inferSelect;
 
+// Owner-only playbook control plane; never generic file or agent-memory records.
+export const playbookWorkspaces = pgTable("playbook_workspaces", {
+  tenantId: integer("tenant_id").primaryKey().references(() => tenants.id),
+  state: jsonb("state").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => ({ tenantIdx: index("idx_playbook_workspaces_tenant").on(t.tenantId) }));
+export const insertPlaybookWorkspaceSchema = createInsertSchema(playbookWorkspaces).omit({ updatedAt: true });
+export const playbookArtifacts = pgTable("playbook_artifacts", {
+  id: text("id").primaryKey(),
+  tenantId: integer("tenant_id").notNull().references(() => tenants.id),
+  bookId: text("book_id").notNull(),
+  sha256: text("sha256").notNull(),
+  data: text("data").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => ({ tenantBookIdx: index("idx_playbook_artifacts_tenant_book").on(t.tenantId, t.bookId) }));
+export const insertPlaybookArtifactSchema = createInsertSchema(playbookArtifacts).omit({ createdAt: true });
+
 export const personas = pgTable("personas", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
@@ -976,7 +993,7 @@ export const heartbeatTasks = pgTable("heartbeat_tasks", {
   cronExpression: text("cron_expression").notNull().default("*/30 * * * *"),
   enabled: boolean("enabled").notNull().default(true),
   promptContent: text("prompt_content").notNull(),
-  model: text("model").notNull().default("gpt-5-nano"),
+  model: text("model").notNull().default("gpt-5.4"),
   personaId: integer("persona_id").references(() => personas.id, { onDelete: "set null" }),
   createdBy: text("created_by").notNull().default("user"),
   parentTaskId: integer("parent_task_id"),

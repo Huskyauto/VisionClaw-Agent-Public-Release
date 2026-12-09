@@ -28,6 +28,8 @@ import { scoreUnscoredIsenberg } from "../server/lib/ideabrowser-score";
 import { resolveOwnerEmail } from "../server/lib/owner-email";
 import { scenarioDecision, scenarioValidationSummary } from "../server/lib/ideabrowser-scenario-decision";
 import Anthropic from "@anthropic-ai/sdk";
+import { withTenantContext as withOwnerScenarioContext } from "../server/lib/tenant-context";
+import { ADMIN_TENANT_ID } from "../server/auth";
 import * as fs from "fs";
 import * as path from "path";
 import {
@@ -40,7 +42,7 @@ import {
 const TENANT_ID = 1;
 const TOP_N = 5;
 
-(async () => {
+withOwnerScenarioContext({ tenantId: ADMIN_TENANT_ID, source: "cron" }, async () => {
   const today = new Date().toISOString().slice(0, 10);
 
   // TEST MODE: `npx tsx scripts/ideabrowser-weekly-scenario.ts --test [projectId]`
@@ -354,7 +356,7 @@ const TOP_N = 5;
   console.log(`[weekly-scenario] SUMMARY ingest_errors=${ing.errors.length} score_errors=${sc.errors.length} candidates=${candidates.length} scenarios_ok=${results.length} scenarios_failed=${failed}`);
   console.log(`[weekly-scenario] DONE — winner #${winner.projectId} "${winner.name}" ROI ${winner.roi}x`);
   process.exit(0);
-})().catch((e) => {
+}).catch((e) => {
   console.error("[FATAL]", e);
   process.exit(1);
 });

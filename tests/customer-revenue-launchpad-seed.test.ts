@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { seedCustomerRevenueLaunchpad } from "../server/lib/customer-revenue-launchpad-seed";
+import { seedCustomerRevenueLaunchpad, seedSparkReplitBusinessOpportunities } from "../server/lib/customer-revenue-launchpad-seed";
 import { db } from "../server/db";
 
 type SeedDatabase = Pick<typeof db, "transaction">;
@@ -88,4 +88,45 @@ test("reuses the existing launchpad and refuses duplicate project rows", async (
     () => seedCustomerRevenueLaunchpad(duplicate.database),
     /duplicate owner projects already exist/
   );
+});
+
+test("provisions the five-program workspace under the owner without creating customer data", async () => {
+  const fixture = databaseWithResponses([
+    { rows: [{ acquired: true }] }, { rows: [{ id: 1 }] }, { rows: [] },
+    { rows: [{ id: 900 }] }, { rows: [] }, { rows: [] },
+    { rows: [{ id: 900, customer_name: null, customer_email: null }] },
+  ]);
+  const result = await seedSparkReplitBusinessOpportunities(fixture.database);
+  assert.equal(result.projectId, 900);
+  assert.equal(result.created, true);
+  const queries = JSON.stringify(fixture.getQueries());
+  assert.match(queries, /Spark \+ Replit Business Opportunities/);
+  assert.match(queries, /business-opportunity/);
+  assert.match(queries, /spark-replit-income/);
+  assert.doesNotMatch(queries, /INSERT INTO (?:customers|contacts|conversations|payments)/);
+});
+
+test("repeated program provisioning does not insert another project or pointer", async () => {
+  const fixture = databaseWithResponses([
+    { rows: [{ acquired: true }] }, { rows: [{ id: 1 }] },
+    { rows: [{ id: 900 }] }, { rows: [{ id: 800 }] },
+    { rows: [{ id: 900, customer_name: null, customer_email: null }] },
+  ]);
+  const result = await seedSparkReplitBusinessOpportunities(fixture.database);
+  assert.equal(result.created, false);
+  assert.equal(result.pointerNoteCreated, false);
+  assert.doesNotMatch(JSON.stringify(fixture.getQueries()), /INSERT INTO (?:projects|project_notes)/);
+  const queries = JSON.stringify(fixture.getQueries());
+  assert.match(queries, /UPDATE projects/);
+  assert.match(queries, /SELECT DISTINCT tag FROM unnest/);
+  assert.match(queries, /spark-replit-income/);
+});
+
+test("program provisioning fails closed without the owner and defers on a concurrent lock", async () => {
+  const absent = databaseWithResponses([{ rows: [{ acquired: true }] }, { rows: [] }]);
+  await assert.rejects(seedSparkReplitBusinessOpportunities(absent.database), /owner tenant/);
+  assert.equal(absent.getCallCount(), 2);
+  const busy = databaseWithResponses([{ rows: [{ acquired: false }] }]);
+  assert.equal((await seedSparkReplitBusinessOpportunities(busy.database)).skippedDueToConcurrentSeed, true);
+  assert.equal(busy.getCallCount(), 1);
 });

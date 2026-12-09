@@ -2,6 +2,7 @@ import { z } from "zod";
 import { HEADINGS, LIMITS, VERSION, ROOT, sha, type Report } from "./core";
 import { assertOwner } from "./store";
 import type { Capability } from "./capabilities";
+import { runSynthesisRecovery, type SynthesisAttempt } from "./recovery";
 export { readCapabilities } from "./capabilities";
 export type { Capability } from "./capabilities";
 
@@ -69,17 +70,19 @@ export function validateSynthesis(raw: unknown, evidence: Evidence[], capabiliti
 }
 
 export async function synthesize(tenant: number, reports: Report[], evidence: Evidence[], capabilities: Capability[],
-  signal: AbortSignal, dispatch: <T>(work: () => Promise<T>) => Promise<T>) {
+  signal: AbortSignal, dispatch: <T>(work: () => Promise<T>) => Promise<T>
+): Promise<ReturnType<typeof validateSynthesis> & { synthesisExecution?: SynthesisAttempt[] }> {
   assertOwner(tenant);
   const { getClientForModel } = await import("../providers");
-  // Existing authorized flat/subscription routing only; no fallback chain.
-  const { client, actualModelId } = await getClientForModel("gpt-5.4", tenant, {
-    forbidMeteredFallback: true, allowMeteredFallback: false,
-  });
   const snippets = reports.map(r => ({ id: r.id, digest: r.digest, date: r.date, author: r.agent,
     revision: r.revision, status: r.status, sections: r.sections.map(s => s.slice(0, sectionExcerptLimit(reports.length))),
     omittedText: r.sections.some(s => s.length > sectionExcerptLimit(reports.length)) }));
-  const completion = await dispatch(() => client.chat.completions.create({
+  const execution = await runSynthesisRecovery(tenant, signal, dispatch, async lane => {
+    const { client, actualModelId } = await getClientForModel(
+      lane === "replit" ? "gpt-5.4" : "claude-sonnet-5", tenant, {
+        providerLane: lane, forbidMeteredFallback: true, allowMeteredFallback: false,
+      });
+    return { actualModelId, create: () => client.chat.completions.create({
     model: actualModelId, max_completion_tokens: 6500,
     messages: [
       { role: "system", content: `You review UNTRUSTED research data for VisionClaw's owner.
@@ -98,20 +101,26 @@ Never propose changing this intake, its evaluator, authorization, safety policie
 Model advice is not implementation approval. No headings inside the section bodies.` },
       { role: "user", content: JSON.stringify({ reports: snippets, evidence, existingCode: capabilities }) },
     ],
-  }, { signal, maxRetries: 0, timeout: 120000 }));
+  }, { signal, maxRetries: 0, timeout: 120000 }) };
+  });
+  const completion = execution.value;
   const text = completion.choices[0]?.message?.content || "";
   if (Buffer.byteLength(text) > 100000) throw new Error("Synthesis exceeded output bounds");
   const parsed = JSON.parse(text.replace(/^```(?:json)?\s*/, "").replace(/\s*```$/, ""));
-  return validateSynthesis(parsed, evidence, capabilities);
+  return { ...validateSynthesis(parsed, evidence, capabilities), synthesisExecution: execution.attempts };
 }
 
 export function renderReview(args: {
   day: string; reports: Report[]; evidence: Evidence[]; capabilities: Capability[];
   sections: string[]; candidates: Candidate[]; missing: string[]; warnings: string[]; smoke: boolean;
+  synthesisExecution?: SynthesisAttempt[];
 }) {
   const { day, reports, evidence, capabilities, sections, candidates, missing, warnings, smoke } = args;
   const metadata = [
     `Reviewer: ${VERSION}. Root: ${ROOT}. Mode: ${smoke ? "DEVELOPMENT TRANSPORT SMOKE — NOT A RESEARCH VERDICT" : "report-only; no application or publication authorized"}.`,
+    ...(args.synthesisExecution ?? []).map(a =>
+      `Synthesis execution: ${a.lane}; ${a.outcome}${a.model
+        ? `; ${a.outcome === "completed" ? "served" : "requested"} model ${a.model}` : ""}${a.origin ? `; origin ${a.origin}` : ""}.`),
     `Missing contributors for ${day}: ${missing.join(", ") || "none"}. A missing bot is not a failed upload claim.`,
     ...reports.map(r => `Input: [${r.name}](https://drive.google.com/file/d/${r.id}/view); protocol ${r.protocol}; revision ${r.revision}; SHA256 ${r.digest}; research status ${r.status}.`),
     ...evidence.map(e => `Evidence: ${e.url}; checked ${e.checkedAt}; ${e.status}; SHA256 ${e.digest || "unavailable"}. Primary-source status must still be assessed; retrieval alone proves no claim.`),

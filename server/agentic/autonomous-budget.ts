@@ -3,6 +3,8 @@ import { sql } from "drizzle-orm";
 import { logSilentCatch } from "../lib/silent-catch";
 import { PUBLIC_CHAT_BUDGET_LABEL } from "../public-chat-budget";
 import { FELIX_GROK_CLAIM_LABEL } from "../felix-grok-budget";
+import { protectedWorkflowFor, PROTECTED_LEDGER_PATTERN } from "../lib/protected-workflow-quota";
+import { paidRequestsPaused } from "../lib/project-recovery-control";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Autonomous-spend governor
@@ -59,6 +61,7 @@ export interface BudgetCheckResult {
 }
 
 export interface BudgetDeps {
+  paidPaused?: () => Promise<boolean>;
   /** Override the spend lookup (tests inject a fake; never touches the db). */
   getSpendToday?: (tenantId: number) => Promise<number>;
   log?: (msg: string) => void;
@@ -121,6 +124,7 @@ async function defaultGetSpendToday(tenantId: number): Promise<number> {
     SELECT COALESCE(SUM(cost_usd::numeric), 0)::float AS total
     FROM agent_cost_ledger
     WHERE tenant_id = ${tenantId}
+      AND NOT (tenant_id=1 AND COALESCE(operation, '') ~ ${PROTECTED_LEDGER_PATTERN})
       AND created_at >= date_trunc('day', now())
   `);
   const rows = r.rows || r;
@@ -138,6 +142,7 @@ export async function checkAutonomousBudget(
   opts: { tenantId: number; capUsd?: number; label?: string },
   deps: BudgetDeps = {},
 ): Promise<BudgetCheckResult> {
+  const protectedWorkflow = protectedWorkflowFor(opts.tenantId);
   const capUsd = resolveDailyCapUsd(opts.tenantId, opts.capUsd);
   const getSpendToday = deps.getSpendToday ?? defaultGetSpendToday;
   const log = deps.log ?? ((m: string) => console.warn(m));
@@ -147,13 +152,24 @@ export async function checkAutonomousBudget(
   // outright — no ledger read needed, and the reason is distinct from a real
   // cap-exceeded so logs/telemetry don't conflate "you spent your $25" with
   // "you were never granted a budget".
-  if (capUsd <= 0) {
+  if (capUsd <= 0 && !protectedWorkflow) {
     log(
       `[autonomous-budget] ${label}: BLOCKED — tenant ${opts.tenantId} has no provisioned autonomous budget (cap $0). Grant one via AUTONOMOUS_TENANT_BUDGETS_USD.`,
     );
     return { ok: false, spentUsd: 0, capUsd, remainingUsd: 0, degraded: false, reason: "no-budget-provisioned" };
   }
 
+  // Only the shared quota is excluded. An unreadable or active paid stop must
+  // remain closed, independently of the legacy ledger fail-open setting.
+  if (protectedWorkflow) {
+    try {
+      if (await (deps.paidPaused ?? (() => paidRequestsPaused(db)))()) {
+        return { ok: false, spentUsd: 0, capUsd, remainingUsd: 0, degraded: false, reason: "paid-requests-paused" };
+      }
+    } catch {
+      return { ok: false, spentUsd: 0, capUsd, remainingUsd: 0, degraded: true, reason: "paid-pause-unavailable" };
+    }
+  }
   let spentUsd = 0;
   try {
     spentUsd = await getSpendToday(opts.tenantId);
@@ -176,6 +192,10 @@ export async function checkAutonomousBudget(
   }
 
   const remainingUsd = capUsd - spentUsd;
+  if (protectedWorkflow) {
+    return { ok: true, spentUsd, capUsd, remainingUsd: Math.max(0, capUsd-spentUsd),
+      degraded: false, reason: "protected-workflow-outside-shared-quota" };
+  }
   if (spentUsd >= capUsd) {
     log(
       `[autonomous-budget] ${label}: BLOCKED — today's autonomous spend $${spentUsd.toFixed(2)} >= cap $${capUsd.toFixed(2)}`,
@@ -213,7 +233,7 @@ export interface ClaimResult extends BudgetCheckResult {
   claimedUsd: number;
 }
 
-export interface ClaimDeps {
+export interface ClaimDeps extends BudgetDeps {
   /**
    * Override the atomic claim (tests inject a fake; never touches the db).
    * Returns the post-claim spend snapshot + whether the reservation was granted.
@@ -267,6 +287,7 @@ async function defaultClaim(args: {
         COALESCE((
           SELECT SUM(cost_usd::numeric) FROM agent_cost_ledger
           WHERE tenant_id = ${args.tenantId} AND created_at >= date_trunc('day', now())
+            AND NOT (tenant_id=1 AND COALESCE(operation, '') ~ ${PROTECTED_LEDGER_PATTERN})
         ), 0)::float AS spent,
         COALESCE((
           SELECT SUM(estimated_usd) FROM autonomous_budget_claims
@@ -306,6 +327,12 @@ export async function claimAutonomousBudget(
   opts: { tenantId: number; estimatedUsd?: number; capUsd?: number; label?: string; ttlMinutes?: number },
   deps: ClaimDeps = {},
 ): Promise<ClaimResult> {
+  // This coarse reservation only reserves ordinary daily allowance, not a
+  // physical provider request. Protected calls still reserve/settle actual
+  // paid requests centrally, retain uncertain holds and record the cost ledger.
+  if (protectedWorkflowFor(opts.tenantId)) {
+    return { ...await checkAutonomousBudget(opts, deps), claimedUsd: 0 };
+  }
   const capUsd = resolveDailyCapUsd(opts.tenantId, opts.capUsd);
   const log = deps.log ?? ((m: string) => console.warn(m));
   const label = opts.label ?? "autonomous";

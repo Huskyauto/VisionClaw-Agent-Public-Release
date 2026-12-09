@@ -46,6 +46,10 @@ function fixture(t) {
     "dist/index.cjs", "dist/proposal-verifier-child.cjs", "dist/lib.es5.d.ts",
     "dist/copilot-chat-worker.mjs", "dist/legion/bin/tailscale", "dist/legion/bin/tailscaled",
     "node_modules/helmet/package.json", "uploads/customer.pdf", "data/retained-report.md",
+    "node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/package.json",
+    "node_modules/@anthropic-ai/claude-code-linux-x64/package.json",
+    "node_modules/@github/copilot-sdk-linux-x64/package.json",
+    "node_modules/ffprobe-static/bin/linux/x64/ffprobe",
     "project-assets/customer-tool.html",
   ];
   for (const file of files) {
@@ -104,6 +108,35 @@ test("omits development copies and keeps every fixed runtime asset", t => {
   for (const file of assets) assert.ok(fs.existsSync(path.join(root, "attached_assets", file)), file);
 });
 
+test("omits foreign binaries only in the publishing copy and reserves 3 GiB for other layers", t => {
+  const root = fixture(t);
+  const foreign = [
+    "node_modules/@anthropic-ai/claude-agent-sdk-linux-x64-musl/claude",
+    "node_modules/@anthropic-ai/claude-code-linux-x64-musl/claude",
+    "node_modules/@github/copilot-sdk-linuxmusl-x64/copilot",
+    "node_modules/ffprobe-static/bin/darwin/x64/ffprobe",
+    "node_modules/ffprobe-static/bin/win32/x64/ffprobe.exe",
+    "node_modules/ffprobe-static/bin/linux/ia32/ffprobe",
+    ".local/public-release-source-2026-11-27/server/index.ts",
+  ];
+  const native = [
+    "node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude",
+    "node_modules/@anthropic-ai/claude-code-linux-x64/claude",
+    "node_modules/@github/copilot-sdk-linux-x64/copilot",
+    "node_modules/ffprobe-static/bin/linux/x64/ffprobe",
+    ".local/share/uv/tools/installed-tool",
+  ];
+  for (const file of [...foreign, ...native]) put(root, file);
+  const estimate = prepareSnapshot({ root, mode: "estimate" });
+  for (const file of foreign) assert.ok(fs.existsSync(path.join(root, file)));
+  const result = prepareSnapshot({ root, env: nativeContext, mode: "apply" });
+  for (const file of foreign) assert.equal(fs.existsSync(path.join(root, file)), false, file);
+  for (const file of native) assert.ok(fs.existsSync(path.join(root, file)), file);
+  assert.equal(result.workspaceBudgetBytes, 5 * 1024 ** 3);
+  assert.equal(result.projectedBytes, estimate.projectedBytes);
+  assert.equal(result.afterBytes, result.projectedBytes);
+});
+
 test("rejects a symlinked ancestor before removing any file", t => {
   const root = fixture(t);
   const outside = fixture(t);
@@ -126,10 +159,10 @@ test("refuses incomplete runtime output before pruning", t => {
   assert.ok(fs.existsSync(path.join(root, "generated-artifacts/original.mp4")));
 });
 
-test("blocks an oversized retained tree before any pruning", t => {
+test("blocks a retained tree between 5 and 6 GiB before any pruning", t => {
   const root = fixture(t);
   const fd = fs.openSync(path.join(root, "retained-large-file"), "w");
-  fs.ftruncateSync(fd, 7 * 1024 ** 3);
+  fs.ftruncateSync(fd, 5.5 * 1024 ** 3);
   fs.closeSync(fd);
   assert.throws(() => prepareSnapshot({
     root, env: nativeContext, mode: "apply",

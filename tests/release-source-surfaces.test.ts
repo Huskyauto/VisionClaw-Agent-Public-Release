@@ -30,6 +30,12 @@ test("current release agrees across shared summary, dashboard data and both READ
   const evidenceDate = JSON.parse(read("docs/release-facts.json")).releaseDate;
   const [year, month, day] = evidenceDate.split("-").map(Number);
   const evidenceLabel = new Date(Date.UTC(year, month - 1, day)).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
+  if(isPrivateSource)assert.ok(read("README.md").includes(`## Platform stats — dated development evidence (${evidenceLabel}, ${year})`));
+  const publicSummary=read(isPrivateSource?"README.md":"README.md");
+  assert.ok(publicSummary.includes(`## Platform at a Glance — ${evidenceLabel} Development Evidence`));
+  assert.ok(publicSummary.includes(`Evidence date: ${evidenceLabel}. Counts agree`));
+  const currentModels=JSON.parse(read("docs/release-facts.json")).metrics.coreRegistryModels;
+  assert.ok(publicSummary.includes(`**${currentModels} Curated AI Models in the Development Registry**`));
   assert.ok(read("ROADMAP.md").includes(`${evidenceLabel} development snapshot). ${release}`));
   assert.match(sidebar, /badge-updates-new[\s\S]{0,160}\{CURRENT_SOURCE_RELEASE\}/);
   assert.match(read("client/src/components/home-release-updates.tsx"), /updatesData/);

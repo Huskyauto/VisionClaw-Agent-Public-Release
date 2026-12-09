@@ -3,6 +3,41 @@ import test from "node:test";
 import { selectFelixModel, getFelixExpertLanes } from "../../server/felix-model-policy";
 import { resolveFelixExpertLane, FelixExpertUnavailableError } from "../../server/felix-expert-route";
 const metaEnv = { META_PRIMARY_ENABLED: "1", META_API_KEY: "synthetic" };
+test("Felix keeps subscriptions first and admits the existing cheap wallet only as an opted-in last backup", () => {
+  const context = { tenantId: 1, ownerTenantId: 1, personaId: 2, source: "api-v1", enabled: true };
+  const env = { META_ENABLED: "0", CHEAPER_INFERENCE_AUTOMATIC_ENABLED: "1",
+    CHEAPER_INFERENCE_API_KEY: "offline-fixture" };
+  const lanes = getFelixExpertLanes(context, env)!;
+  assert.deepEqual(lanes.map(lane => lane.providerLane), ["profundo", "replit", "cheaperinference"]);
+  assert.equal(lanes[2].modelId, "cheaperinference/gpt-5.6-luna");
+  for (const override of [
+    { CHEAPER_INFERENCE_AUTOMATIC_ENABLED: "0" },
+    { CHEAPER_INFERENCE_AUTOMATIC_ENABLED: "true" },
+    { CHEAPER_INFERENCE_ENABLED: "0" },
+    { CHEAPER_INFERENCE_API_KEY: "" },
+  ]) {
+    assert.deepEqual(getFelixExpertLanes(context, { ...env, ...override })!.map(l => l.providerLane),
+      ["profundo", "replit"]);
+  }
+  assert.equal(getFelixExpertLanes({ ...context, tenantId: 2 }, env), null);
+  assert.equal(getFelixExpertLanes({ ...context, personaId: 3 }, env), null);
+  assert.equal(getFelixExpertLanes({ ...context, model: "claude-opus-5" }, env), null);
+});
+test("Felix advances through settled subscription quota rejections to the opted-in exact cheap backup", async () => {
+  const lanes = getFelixExpertLanes({
+    tenantId: 1, ownerTenantId: 1, personaId: 2, source: "api-v1", enabled: true,
+  }, { META_ENABLED: "0", CHEAPER_INFERENCE_AUTOMATIC_ENABLED: "1",
+    CHEAPER_INFERENCE_API_KEY: "offline-fixture" })!;
+  const calls: string[] = [];
+  const result = await resolveFelixExpertLane(lanes, 0, async lane => {
+    calls.push(lane.providerLane);
+    if (lane.providerLane !== "cheaperinference") throw Object.assign(new Error("fixture quota rejection"), { status: 429 });
+    return { client: {} as never, actualModelId: "gpt-5.6-luna" };
+  });
+  assert.deepEqual(calls, ["profundo", "replit", "cheaperinference"]);
+  assert.equal(result.registryModelId, "cheaperinference/gpt-5.6-luna");
+  assert.equal(result.index, 2);
+});
 
 test("owner Felix advisory ingress uses approved Meta primary before the two constrained legacy lanes", () => {
   const context = { tenantId: 1, ownerTenantId: 1, personaId: 2, source: "api-v1", enabled: true };

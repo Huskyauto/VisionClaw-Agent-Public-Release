@@ -16,6 +16,7 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { planOutputFailoverStart, detectRefusal } from "../../server/lib/resilient-llm";
+import { MODEL_REGISTRY } from "../../server/model-registry";
 
 // Importing the resilient stack pulls the providers chain, which holds open
 // handles (timers) that would keep the test process alive. Force a clean exit
@@ -24,43 +25,44 @@ after(() => { setTimeout(() => process.exit(process.exitCode ?? 0), 50).unref();
 
 // Real registry ids (different providers, same "powerful" tier) so
 // findFallbackModel resolves deterministically.
-const AVAILABLE = [
-  { id: "gpt-5", provider: "replit", tier: "powerful" },
-  { id: "claude-opus-4-8", provider: "anthropic", tier: "powerful" },
-];
+const AVAILABLE = ["gpt-5.4", "gemini-3.1-pro-preview"].map(id => {
+  const model = MODEL_REGISTRY.find(candidate => candidate.id === id);
+  assert.ok(model, `Failover fixture requires the active model ${id}`);
+  return model;
+});
 
 // --- planOutputFailoverStart -------------------------------------------
 test("no exclusions → start on the requested model, no seed (normal path)", () => {
-  const r = planOutputFailoverStart("gpt-5", [], AVAILABLE, new Set());
-  assert.equal(r.startModel, "gpt-5");
+  const r = planOutputFailoverStart("gpt-5.4", [], AVAILABLE, new Set());
+  assert.equal(r.startModel, "gpt-5.4");
   assert.deepEqual(r.triedSeed, []);
 });
 
 test("requested model produced unusable output → fail over to a DIFFERENT model", () => {
-  const r = planOutputFailoverStart("gpt-5", ["gpt-5"], AVAILABLE, new Set());
-  assert.notEqual(r.startModel, "gpt-5", "must not re-pick the unusable model when an alt exists");
-  assert.equal(r.startModel, "claude-opus-4-8");
-  assert.ok(r.triedSeed.includes("gpt-5"), "unusable model is seeded as already-tried");
+  const r = planOutputFailoverStart("gpt-5.4", ["gpt-5.4"], AVAILABLE, new Set());
+  assert.notEqual(r.startModel, "gpt-5.4", "must not re-pick the unusable model when an alt exists");
+  assert.equal(r.startModel, "gemini-3.1-pro-preview");
+  assert.ok(r.triedSeed.includes("gpt-5.4"), "unusable model is seeded as already-tried");
 });
 
 test("ALL available models excluded → gracefully fall back to the requested model", () => {
   // Re-asking the only available model beats hard-failing.
   const r = planOutputFailoverStart(
-    "gpt-5",
-    ["gpt-5", "claude-opus-4-8"],
+    "gpt-5.4",
+    ["gpt-5.4", "gemini-3.1-pro-preview"],
     AVAILABLE,
     new Set(),
   );
-  assert.equal(r.startModel, "gpt-5");
+  assert.equal(r.startModel, "gpt-5.4");
   // The fallback model we're about to try is NOT in the tried-seed; the other is.
-  assert.ok(!r.triedSeed.includes("gpt-5"));
-  assert.ok(r.triedSeed.includes("claude-opus-4-8"));
+  assert.ok(!r.triedSeed.includes("gpt-5.4"));
+  assert.ok(r.triedSeed.includes("gemini-3.1-pro-preview"));
 });
 
 test("a non-requested model is excluded → still start on the requested model, seed the other", () => {
-  const r = planOutputFailoverStart("gpt-5", ["claude-opus-4-8"], AVAILABLE, new Set());
-  assert.equal(r.startModel, "gpt-5");
-  assert.deepEqual(r.triedSeed, ["claude-opus-4-8"]);
+  const r = planOutputFailoverStart("gpt-5.4", ["gemini-3.1-pro-preview"], AVAILABLE, new Set());
+  assert.equal(r.startModel, "gpt-5.4");
+  assert.deepEqual(r.triedSeed, ["gemini-3.1-pro-preview"]);
 });
 
 // --- detectRefusal (HARD INVARIANT: refusal stays refused) --------------

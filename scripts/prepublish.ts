@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
 
@@ -34,10 +35,11 @@ export async function main(args = process.argv.slice(2)) {
   process.exitCode = undefined;
   const statePath = parseStateArg(args);
   assertPortableLockBeforeRemote(process.cwd());
-  const [{ main: remoteReleaseMain }, { runPrepublishRemoteGate }] = await Promise.all([
+  const [{ main: remoteReleaseMain }, { runPrepublishRemoteGate, assertNativePublishingConfig }] = await Promise.all([
     import("./remote-release"),
     import("./lib/prepublish-remote-gate"),
   ]);
+  assertNativePublishingConfig(readFileSync(path.resolve(".replit"), "utf8"));
   const receipt = await runPrepublishRemoteGate({
     statePath,
     collectRemote: async (remoteArgs: string[]) => {

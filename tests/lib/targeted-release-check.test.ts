@@ -1,5 +1,251 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { BWB_VERIFICATION_TESTS } from "../../scripts/lib/bwb-verification-profile";
+
+test("affordable owner recovery selects catalog, exact routing, budget exceptions and recap checks together", () => {
+  for (const file of ["server/felix-model-policy.ts", "server/providers.ts",
+    "server/chat-engine.ts", "server/lib/cheaper-inference-automatic.ts",
+    "tests/providers/cheaper-catalog-discovery.test.ts", "tests/unit/felix-model-policy.test.ts"]) {
+    const scope = classifyReleaseScope([file]);
+    assert.deepEqual(scope.unknown, [], file);
+    for (const required of ["tests/providers/cheaper-catalog-discovery.test.ts",
+      "tests/providers/cheaper-inference.test.ts", "tests/unit/felix-model-policy.test.ts",
+      "tests/cost/protected-workflow-quota.test.ts", "tests/cost/aggregate-ai-spend-budget.test.ts",
+      ...BWB_VERIFICATION_TESTS]) assert.ok(scope.tests.includes(required), `${file} omitted ${required}`);
+  }
+  assert.deepEqual(classifyReleaseScope(["server/felix-model-policy-unreviewed.ts"]).unknown,
+    ["server/felix-model-policy-unreviewed.ts"]);
+});
+
+test("guarded Lenovo recovery selects lifecycle, owner authorization, admission and recap checks", () => {
+  for (const file of ["server/legion/recovery.ts", "server/legion/recovery-store.ts",
+    "server/legion/recovery-runtime.ts", "server/routes/legion-recovery.ts",
+    "server/legion/supervisor-lifecycle.ts", "client/src/lib/legion-recovery-request.ts",
+    "client/src/lib/queryClient.ts",
+    "tests/providers/legion-supervisor-lifecycle.test.ts", "tests/client/legion-recovery-request.test.ts",
+    "client/src/components/legion-recovery-control.tsx", "server/legion/runtime.ts",
+    "tests/providers/legion-recovery.test.ts", "tests/providers/legion-recovery-store.test.ts",
+    "tests/providers/legion-recovery-routes.test.ts", "docs/operations/legion-owner-recovery.md"]) {
+    const scope = classifyReleaseScope([file]);
+    assert.deepEqual(scope.unknown, [], file);
+    for (const required of ["tests/providers/legion-recovery.test.ts",
+      "tests/providers/legion-recovery-store.test.ts", "tests/providers/legion-recovery-routes.test.ts",
+      "tests/providers/legion-node-state.test.ts", "tests/providers/local-slots.test.ts",
+      ...BWB_VERIFICATION_TESTS]) assert.ok(scope.tests.includes(required), `${file} omitted ${required}`);
+  }
+  assert.deepEqual(classifyReleaseScope(["server/legion/recovery-unreviewed.ts"]).unknown,
+    ["server/legion/recovery-unreviewed.ts"]);
+  assert.ok(classifyReleaseScope(["client/src/lib/queryClient.ts"]).tests.includes(
+    "tests/client/auth-cache-isolation.test.ts"));
+});
+
+test("packet filing changes select real recovery, Drive authority and recap checks together", () => {
+  for (const file of ["server/lib/packet-review-evidence.ts", "server/ceo-orchestrator.ts",
+    "server/lib/packet-review-handoff.ts", "server/lib/packet-review-tool-policy.ts",
+    "server/ceo-plan-synthesis.ts", "server/lib/tool-failure-retry-policy.ts",
+    "server/google-drive.ts", "server/tools/domains/files/handlers.ts", "server/tools/domains/files/definitions.ts"]) {
+    const scope = classifyReleaseScope([file]);
+    assert.deepEqual(scope.unknown, [], file);
+    for (const required of ["tests/orchestration/packet-review-recovery.test.ts",
+      "tests/security/drive-review-filing.test.ts", "tests/lib/tool-failure-retry-policy.test.ts",
+      "tests/security/tenant-drive-access.test.ts", ...BWB_VERIFICATION_TESTS]) {
+      assert.ok(scope.tests.includes(required), `${file} omitted ${required}`);
+    }
+  }
+  assert.deepEqual(classifyReleaseScope(["server/lib/packet-review-unreviewed.ts"]).unknown,
+    ["server/lib/packet-review-unreviewed.ts"]);
+});
+
+test("owner request quota changes select auth, accounting, inline playbook and recap boundaries", () => {
+  for (const file of ["server/lib/tenant-context.ts", "server/lib/protected-workflow-quota.ts", "server/playbooks/models.ts",
+    "server/lib/owner-budget-receipt.ts", "server/playbooks/owner-budget.ts", "server/playbooks/actions.ts",
+    "server/playbooks/runner.ts", "server/playbooks/exports.ts", "shared/playbooks.ts"]) {
+    const scope = classifyReleaseScope([file]);
+    assert.deepEqual(scope.unknown, [], file);
+    for (const required of ["tests/cost/protected-workflow-quota.test.ts",
+      "tests/cost/aggregate-ai-spend-budget.test.ts", "tests/playbooks/adapters.test.ts",
+      "tests/security/owner-only-access.test.ts", ...BWB_VERIFICATION_TESTS]) {
+      assert.ok(scope.tests.includes(required), `${file} omitted ${required}`);
+    }
+    for (const area of ["auth", "project-recovery", "playbooks"]) assert.ok(scope.areas.includes(area), `${file} omitted ${area}`);
+  }
+  assert.deepEqual(classifyReleaseScope(["server/lib/tenant-context-unreviewed.ts"]).unknown,
+    ["server/lib/tenant-context-unreviewed.ts"]);
+});
+
+test("Drive repair selects ownership, truthful discovery and mandatory recap checks together", () => {
+  for (const file of ["server/google-drive.ts", "server/lib/tenant-drive-access.ts", "server/lib/tenant-drive-source.ts",
+    "server/tools/domains/files/handlers.ts", "server/tools/domains/files/definitions.ts"]) {
+    const scope = classifyReleaseScope([file]);
+    assert.deepEqual(scope.unknown, [], file);
+    for (const required of ["tests/security/tenant-drive-access.test.ts", "tests/security/tenant-drive-source.test.ts",
+      "tests/security/drive-private-download-flow.test.ts",
+      "tests/security/release-blocker-boundaries.test.ts", ...BWB_VERIFICATION_TESTS]) {
+      assert.ok(scope.tests.includes(required), `${file} omitted ${required}`);
+    }
+  }
+  assert.deepEqual(classifyReleaseScope(["server/lib/tenant-drive-unreviewed.ts"]).unknown,
+    ["server/lib/tenant-drive-unreviewed.ts"]);
+});
+
+test("model refresh inputs keep budget, owner, specialist, lifecycle and protected recap verification together",()=>{
+  for(const file of ["server/lib/minimax-m4.ts","server/lib/model-trials.ts",
+    "server/lib/model-trials-runtime.ts","server/routes/model-trials.ts",
+    "client/src/pages/model-trials.tsx","tests/providers/minimax-m4.test.ts",
+    "tests/providers/model-trials.test.ts","tests/providers/model-trial-routes.test.ts",
+    "server/providers.ts","server/lib/shared-completion-budget.ts","server/model-registry.ts",
+    "server/context-window-guard.ts","server/agentic/cost-ledger.ts","server/lib/stream-create-timeout.ts"]){
+    const scope=classifyReleaseScope([file]);
+    assert.deepEqual(scope.unknown,[],file);
+    for(const required of ["tests/providers/minimax-m4.test.ts","tests/providers/model-trials.test.ts",
+      "tests/providers/model-trial-routes.test.ts","tests/cost/shared-completion-budget.test.ts",
+      "tests/security/owner-only-access.test.ts","tests/unit/model-retirement-policy.test.ts",
+      ...BWB_VERIFICATION_TESTS]) assert.ok(scope.tests.includes(required),`${file} omitted ${required}`);
+  }
+  assert.deepEqual(classifyReleaseScope(["server/lib/model-trials-unknown.ts"]).unknown,
+    ["server/lib/model-trials-unknown.ts"]);
+});
+
+test("full GLM replacement inputs select provider, budget, authority and recap regressions", () => {
+  for (const file of [
+    "data/feature-contracts/cost-aware-model-routing/lane-inventory.md",
+    "server/lib/glm-5-4.ts", "shared/glm-model-upgrade.ts",
+    "tests/providers/glm-5-4-upgrade.test.ts", "tests/unit/frontier-jury-lanes.test.ts",
+    "server/providers.ts", "server/lib/shared-completion-budget.ts",
+    "server/lib/param-adaptation.ts", "server/model-registry.ts",
+    "server/context-window-guard.ts", "server/moa.ts",
+    "server/agentic/cost-ledger.ts", "server/lib/stream-create-timeout.ts",
+  ]) {
+    const scope = classifyReleaseScope([file]);
+    assert.deepEqual(scope.unknown, [], file);
+    for (const required of [
+      "tests/providers/glm-5-4-upgrade.test.ts",
+      "tests/unit/frontier-jury-lanes.test.ts",
+      "tests/unit/owner-jury-api-route.test.ts",
+      "tests/unit/glm-5.3-flash-evaluation.test.ts",
+      "tests/providers/cheaper-inference.test.ts",
+      "tests/lib/stream-create-timeout.test.ts",
+      "tests/cost/shared-completion-budget.test.ts",
+      "tests/unit/param-adaptation.test.ts",
+      "tests/security/ahb-regression.test.ts", ...BWB_VERIFICATION_TESTS,
+    ]) assert.ok(scope.tests.includes(required), `missing ${required} for ${file}`);
+  }
+  assert.deepEqual(classifyReleaseScope(["server/lib/glm-unreviewed.ts"]).unknown,
+    ["server/lib/glm-unreviewed.ts"]);
+  const sharedBudget = classifyReleaseScope(["server/lib/shared-completion-budget.ts"]);
+  assert.ok(sharedBudget.areas.includes("project-recovery"));
+  assert.ok(sharedBudget.tests.includes("tests/cost/protected-workflow-accounting.test.ts"));
+  assert.ok(sharedBudget.tests.includes("tests/cost/storefront-scheduled-quota.test.ts"));
+});
+
+test("exact-package shared entrypoints retain inspection, auth, policy and recap coverage", () => {
+  for (const file of [
+    "data/feature-contracts/tools-layer-split/tool-inventory-baseline.txt",
+    "server/guarded-tool-executor.ts", "server/mcp-server.ts",
+    "server/safety/destructive-tool-policy.ts", "server/tool-registry.ts",
+    "server/tools/dispatcher.ts",
+  ]) {
+    const scope = classifyReleaseScope([file]);
+    assert.deepEqual(scope.unknown, [], `unclassified ${file}`);
+    for (const required of [
+      "tests/playbooks/inspection.test.ts",
+      "tests/tools/playbook-inspection-menu.test.ts",
+      "tests/tools/registry-invariants.test.ts",
+      "tests/tools/migrated-surface-guard.test.ts",
+      "tests/security/tenant-auth-revocation.test.ts",
+      "tests/security/tool-policy-enforcement.test.ts",
+      "tests/security/tool-policy-coverage.test.ts",
+      "tests/security/ahb-regression.test.ts", ...BWB_VERIFICATION_TESTS,
+    ]) assert.ok(scope.tests.includes(required), `missing ${required} for ${file}`);
+  }
+  assert.deepEqual(classifyReleaseScope(["server/safety/unreviewed-policy.ts"]).unknown,
+    ["server/safety/unreviewed-policy.ts"]);
+});
+
+test("storefront schedule and calendar changes select quota, claim and civil-date regressions", () => {
+  for (const file of ["server/lib/recurring-next-run.ts", "tests/lib/recurring-next-run.test.ts",
+    "server/lib/storefront-scheduled-quota.ts", "server/recurring-messages.ts"]) {
+    const scope = classifyReleaseScope([file]);
+    assert.deepEqual(scope.unknown, [], file);
+    for (const required of ["tests/lib/recurring-next-run.test.ts", "tests/lib/recurring-claim.test.ts",
+      "tests/cost/storefront-scheduled-quota.test.ts", "tests/cost/protected-workflow-accounting.test.ts"]) {
+      assert.ok(scope.tests.includes(required), `missing ${required} for ${file}`);
+    }
+  }
+  assert.deepEqual(classifyReleaseScope(["server/lib/recurring-unreviewed.ts"]).unknown,
+    ["server/lib/recurring-unreviewed.ts"]);
+});
+
+test("skill hash manifest changes select release checks without allowing unrelated unknown files", () => {
+  const scope = classifyReleaseScope([".agents/skills/_registry.json"]);
+  assert.deepEqual(scope.unknown, []);
+  assert.ok(scope.tests.includes("tests/lib/remote-release-candidate.test.ts"));
+  assert.deepEqual(classifyReleaseScope(["unreviewed-runtime.json"]).unknown, ["unreviewed-runtime.json"]);
+});
+
+test("reviewed dependency lock changes require packaging and portable install regressions", () => {
+  const scope = classifyReleaseScope(["package-lock.json"]);
+  assert.deepEqual(scope.unknown, []);
+  assert.ok(scope.tests.includes("tests/deployment/portable-install.test.cjs"));
+  assert.ok(scope.tests.includes("tests/security/publish-preflight.test.ts"));
+});
+
+test("five-program business workspace selects its catalog, provisioning and draft-only regressions", () => {
+  const scope = classifyReleaseScope([
+    "shared/spark-replit-business-programs.ts", "server/lib/customer-revenue-launchpad-seed.ts",
+    "project-assets/spark-replit-business-opportunities/05-implementation-kits.md",
+    "scripts/seed-spark-replit-business-opportunities.ts",
+  ]);
+  assert.deepEqual(scope.unknown, []);
+  for (const name of [
+    "tests/spark-replit-business-programs.test.ts", "tests/customer-revenue-launchpad-seed.test.ts",
+    "tests/income-opportunities-page.test.ts", "tests/revenue-idea-start-flow.test.ts",
+  ]) assert.ok(scope.tests.includes(name));
+  assert.deepEqual(classifyReleaseScope(["project-assets/spark-replit-business-opportunities/unreviewed-worker.ts"]).unknown,
+    ["project-assets/spark-replit-business-opportunities/unreviewed-worker.ts"]);
+  assert.ok(releaseInputPaths(["project-assets/spark-replit-business-opportunities/01-ai-improvement.md"], [])
+    .includes("project-assets/spark-replit-business-opportunities/01-ai-improvement.md"));
+});
+
+test("shared tool entrypoint retains recap and ownership coverage together", () => {
+  const scope = classifyReleaseScope(["server/tools.ts"]);
+  assert.deepEqual(scope.unknown, []);
+  for (const file of [...BWB_VERIFICATION_TESTS,
+    "tests/security/research-intel-tenant-authority.test.ts",
+    "tests/security/republish-media-file-ownership.test.ts"]) {
+    assert.ok(scope.tests.includes(file), `missing shared entrypoint coverage ${file}`);
+  }
+});
+
+test("TubeAlfred and owner knowledge boundaries select their exact security regressions", () => {
+  const paths = [
+    ".agents/skills/youtube-transcript-fallback/SKILL.md",
+    ".agents/skills/youtube-transcript-fallback/scripts/extract.ts",
+    "client/src/pages/mcp.tsx", "server/lib/owner-only-access.ts",
+    "server/lib/tubealfred-http.ts", "server/lib/tubealfred-oauth.ts",
+    "server/lib/tubealfred-transcript.ts", "server/mcp-client.ts",
+    "server/routes/mcp.ts", "server/routes/tubealfred-oauth.ts",
+    "server/seed-persona-prompts.ts", "server/tubealfred-connection.ts",
+    "tests/security/knowledge-refresh-backfill.test.ts",
+    "tests/security/owner-only-access.test.ts",
+    "tests/security/platform-managed-knowledge-guard.test.ts",
+    "tests/security/tubealfred-connection.test.ts",
+    "tests/security/tubealfred-http.test.ts",
+    "tests/security/tubealfred-oauth.test.ts",
+    "tests/security/tubealfred-routes.test.ts",
+    "tests/security/tubealfred-transcript.test.ts",
+  ];
+  for (const file of paths) {
+    const scope = classifyReleaseScope([file]);
+    assert.deepEqual(scope.unknown, [], `unclassified release input ${file}`);
+    for (const required of paths.filter(p => p.startsWith("tests/")))
+      assert.ok(scope.tests.includes(required), `missing ${required} for ${file}`);
+    assert.ok(scope.tests.includes("tests/security/mcp-context-ingress.test.ts"));
+    assert.ok(scope.tests.includes("tests/security/mcp-credential-storage.test.ts"));
+  }
+  assert.deepEqual(classifyReleaseScope(["server/lib/tubealfred-unreviewed.ts"]).unknown,
+    ["server/lib/tubealfred-unreviewed.ts"]);
+});
 
 test("Spark alerts and shared identity/schema paths retain broad release coverage", () => {
   const scope = classifyReleaseScope([
@@ -461,4 +707,33 @@ test("missing executables fail without hanging or producing a pass", async () =>
     assert.equal(result.passed, false);
     assert.equal(result.code, null);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("merged recap reliability and owner cost notice paths classify to their coupled suites", () => {
+  const expected: Record<string, string[]> = {
+    "server/lib/bwb-cancel.ts": ["tests/video/bwb-weekly-cancel.test.ts"],
+    "server/routes/video-jobs.ts": ["tests/video/bwb-weekly-cancel.test.ts"],
+    "scripts/lib/youtube-transcript.ts": ["tests/video/bwb-weekly-cancel.test.ts"],
+    "server/lib/drive-operation.ts": [
+      "tests/unit/google-drive-deadlines.test.ts",
+      "tests/unit/google-drive-auth-deadlines.test.ts",
+      "tests/video/bwb-drive-recovery.test.ts",
+    ],
+    "server/oauth-subscriptions.ts": [
+      "tests/unit/google-drive-auth-deadlines.test.ts",
+      "tests/video/bwb-drive-recovery.test.ts",
+    ],
+    "server/lib/owner-spend-notices.ts": ["tests/cost/owner-spend-notices.test.ts"],
+    "server/lib/owner-spend-notice-store.ts": ["tests/cost/owner-spend-notices.test.ts"],
+    "server/lib/owner-spend-notice-runtime.ts": ["tests/cost/owner-spend-notices.test.ts"],
+    "data/model-registry-overlay.json": ["tests/unit/model-retirement-policy.test.ts"],
+  };
+  for (const [file, tests] of Object.entries(expected)) {
+    const scope = classifyReleaseScope([file]);
+    assert.deepEqual(scope.unknown, [], file);
+    for (const target of tests) assert.ok(scope.tests.includes(target), `${file}: missing ${target}`);
+  }
+  for (const file of ["server/lib/bwb-cancel-unreviewed.ts", "server/lib/owner-spend-notice-unreviewed.ts"]) {
+    assert.deepEqual(classifyReleaseScope([file]).unknown, [file]);
+  }
 });

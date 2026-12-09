@@ -1,5 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { runSharedCompletionBudget, SharedBudgetUnavailable } from "../../server/lib/shared-completion-budget";
+import { withTenantContext } from "../../server/lib/tenant-context";
+import { buildPatchedCreate } from "../../server/providers";
+import { canonicalReportArgonRequest, guardReportArgonClient, REPORT_ARGON_MODEL } from "../../server/lib/report-argon-route";
+import { CompilationPreflightRejection } from "../../server/lib/company-compilation-matrix";
 import { advanceCompilationMatrix, newCompilationMatrix, compilationOperations } from "../../server/lib/company-compilation-matrix";
 import { reservePackageOperation } from "../../server/lib/company-report-production";
 import { initialPackage } from "../../server/lib/company-report-package-core";
@@ -93,6 +98,56 @@ function budgetFixture(op = compilationOperations()[0]) {
   return { payload, op, raw, key, reserve: () => reservePackageOperation(123, 1, key, 1, { parentAttempt: 1 }, { db }) };
 }
 
+test("real compilation budget rejection precedes the irreversible package operation claim", async () => {
+  const f = budgetFixture();
+  let claims = 0, calls = 0;
+  await assert.rejects(withTenantContext({ tenantId: 1, source: "background-job" }, () =>
+    requestCompanyCompilation({ id: 123, tenantId: 1, attempts: 1, payload: f.payload } as any,
+    f.payload.state, f.op, [], async () => {}, {
+      reserve: (async () => { claims++; }) as any,
+      getClientForModel: (async () => { calls++; throw new Error("must not resolve paid transport"); }) as any,
+      budget: request => runSharedCompletionBudget(request, {
+        estimate: async () => 1, reserve: async () => { throw new SharedBudgetUnavailable(Date.now() + 900000, "daily_cap"); },
+        settle: async () => {},
+      }),
+    })), (error: any) => error instanceof CompilationPreflightRejection && error.cause instanceof SharedBudgetUnavailable);
+  assert.equal(claims, 0); assert.equal(calls, 0);
+});
+
+test("Argon's real guarded wrapper consumes the exact canonical outer reservation once", async t => {
+  const prior = process.env.OWNER_JURY_DIRECT_API_ENABLED;
+  process.env.OWNER_JURY_DIRECT_API_ENABLED = "1";
+  t.after(() => {
+    if (prior === undefined) delete process.env.OWNER_JURY_DIRECT_API_ENABLED;
+    else process.env.OWNER_JURY_DIRECT_API_ENABLED = prior;
+  });
+  const f = budgetFixture(), events: string[] = [];
+  const op = compilationOperations().find(value => value.model === REPORT_ARGON_MODEL)!;
+  const deps = {
+    estimate: async () => 1,
+    reserve: async (args: any) => { events.push("global"); return { id: 77, attemptKey: args.attemptKey }; },
+    settle: async () => { events.push("settle"); },
+  };
+  const budget: typeof runSharedCompletionBudget = request => runSharedCompletionBudget(request, deps);
+  const create = buildPatchedCreate(async (params: any, options: any) => {
+    events.push("native"); assert.equal(options.maxRetries, 0);
+    assert.deepEqual(params.provider, { allow_fallbacks: false, require_parameters: true });
+    assert.equal(params.max_tokens, 16384);
+    return { model: REPORT_ARGON_MODEL, usage: { prompt_tokens: 10, completion_tokens: 10 }, choices: [] };
+  }, () => REPORT_ARGON_MODEL, () => 1, "llm.report-argon", async () => true, undefined, budget);
+  const guarded = guardReportArgonClient({ chat: { completions: { create } } } as any, 1);
+  await withTenantContext({ tenantId: 1, source: "background-job" }, () =>
+    requestCompanyCompilation({ id: 123, tenantId: 1, attempts: 1, payload: f.payload } as any,
+      f.payload.state, op, [], async () => {}, {
+        reserve: (async () => { events.push("package"); }) as any,
+        getClientForModel: (async () => ({ client: guarded, actualModelId: REPORT_ARGON_MODEL })) as any,
+        budget,
+      }));
+  assert.deepEqual(events, ["global", "package", "native", "settle"]);
+  assert.deepEqual(canonicalReportArgonRequest({ messages: [], max_completion_tokens: 16384 }).provider,
+    { allow_fallbacks: false, require_parameters: true });
+});
+
 test("Continue refuses a received failed correction but admits a valid retained correction without repurchase", () => {
   const f = budgetFixture(), slot = f.payload.state.compilation.slots[f.op.key];
   f.payload.state.phase = "blocked";
@@ -146,6 +201,7 @@ test("Gemini correction passes its real two-message guarded adapter with one dis
     const raw = await requestCompanyCompilation({ id: 123, tenantId: 1, attempts: 1, payload: f.payload } as any,
       f.payload.state, op, [], async () => {}, {
         reserve: (async () => f.reserve()) as typeof reservePackageOperation,
+        budget: async request => request.invoke(request.params, request.options),
         getClientForModel: (async () => ({ client, actualModelId: op.model })) as any,
       }, { original: f.raw, check: "AUTHOR_SIZE_LIMIT" });
     assert.equal(calls, 1);
@@ -247,6 +303,7 @@ test("real correction runtime sends fixed feedback with unchanged original input
   try {
     const job: any = { id: 123, tenantId: 1, attempts: 1, payload: f.payload };
     const runtime = {
+      budget: (async (request: any) => request.invoke(request.params, request.options)) as typeof import("../../server/lib/shared-completion-budget").runSharedCompletionBudget,
       reserve: (async (_id: number, _tenant: number, key: string) => {
         assert.equal(key, f.key); reserves++; await f.reserve();
       }) as typeof reservePackageOperation,
@@ -325,6 +382,7 @@ test("oversized correction context discloses omission of prior response without 
     await requestCompanyCompilation({ id: 123, tenantId: 1, attempts: 1, payload: f.payload } as any,
       f.payload.state, op, drafts, async () => {}, {
         reserve: (async () => {}) as typeof reservePackageOperation,
+        budget: async request => request.invoke(request.params, request.options),
         getClientForModel: (async () => ({ actualModelId: op.model, client: { chat: { completions: {
           create: async (params: any, options: any) => {
             calls++; assert.equal(options.maxRetries, 0); assert.equal(params.messages.length, 2);

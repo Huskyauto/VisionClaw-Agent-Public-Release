@@ -17,10 +17,6 @@ export interface TTSConfig {
     similarityBoost: number;
     speed: number;
   };
-  openai: {
-    model: string;
-    voice: string;
-  };
   edge: {
     enabled: boolean;
     voice: string;
@@ -33,7 +29,7 @@ const CONFIG_PATH = path.resolve(process.cwd(), "data", "tts-config.json");
 
 const DEFAULT_CONFIG: TTSConfig = {
   auto: "off",
-  provider: "openai",
+  provider: "edge",
   maxTextLength: 4000,
   summarize: true,
   timeoutMs: 30000,
@@ -43,10 +39,6 @@ const DEFAULT_CONFIG: TTSConfig = {
     stability: 0.5,
     similarityBoost: 0.75,
     speed: 1.0,
-  },
-  openai: {
-    model: "gpt-4o-mini-tts",
-    voice: "onyx",
   },
   edge: {
     enabled: true,
@@ -64,6 +56,8 @@ export function loadTTSConfig(): TTSConfig {
   try {
     if (fs.existsSync(CONFIG_PATH)) {
       const data = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf-8"));
+      // Keep retired values visible to settings so the owner can explicitly
+      // choose a supported provider. Dispatch refuses OpenAI separately.
       if (data.provider === "vibevoice") data.provider = "openai";
       cachedConfig = { ...DEFAULT_CONFIG, ...data } as TTSConfig;
       return cachedConfig!;
@@ -77,14 +71,19 @@ export function loadTTSConfig(): TTSConfig {
 }
 
 export function saveTTSConfig(config: Partial<TTSConfig>): TTSConfig {
+  if (config.provider === "openai") {
+    throw new Error("OpenAI TTS model selection is retired; choose ElevenLabs or Edge. No incompatible Realtime substitution is made.");
+  }
   const current = loadTTSConfig();
   const updated: TTSConfig = {
     ...current,
     ...config,
     elevenlabs: { ...current.elevenlabs, ...(config.elevenlabs || {}) },
-    openai: { ...current.openai, ...(config.openai || {}) },
     edge: { ...current.edge, ...(config.edge || {}) },
   };
+  // Provider-specific retired settings may remain readable for the legacy UI,
+  // but a supported-provider save removes them from the persisted config.
+  delete (updated as TTSConfig & { openai?: unknown }).openai;
 
   const dir = path.dirname(CONFIG_PATH);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
@@ -114,6 +113,9 @@ export function shouldSkipTTS(text: string): boolean {
 }
 
 export function getProviderFallbackOrder(primary: TTSProvider): TTSProvider[] {
-  const all: TTSProvider[] = ["elevenlabs", "openai", "edge"];
+  if (primary === "openai") {
+    throw new Error("OpenAI TTS selection is retired; choose ElevenLabs or Edge explicitly. No voice substitution was made.");
+  }
+  const all: TTSProvider[] = ["elevenlabs", "edge"];
   return [primary, ...all.filter(p => p !== primary)];
 }

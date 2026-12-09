@@ -17,6 +17,7 @@
  * built-with-bob-video-production skill. Do NOT roll your own pipeline.
  */
 import fs from "node:fs";
+import { isBwbScriptEntrypoint } from "./lib/bwb-script-runner";
 import { readFileSyncEIO, copyFileSyncEIO, statSyncEIO, existsSyncEIO, writeFileSyncEIO } from "./lib/eio-read";
 import path from "node:path";
 import { generateImage } from "../server/replit_integrations/image/client";
@@ -28,6 +29,14 @@ import { reviewBwbPackaging } from "./lib/bwb-packaging";
 import { openCheckpoints } from "../server/agentic/pipeline-checkpoint";
 import { createBwbRecovery } from "./lib/bwb-drive-recovery";
 import { imageMatchesPrompt, writeScenePromptSidecar, pruneStaleSceneImages } from "./lib/bwb-scene-fingerprint";
+import {
+  BWB_CANCEL_EXIT_CODE,
+  BWB_CANCEL_UNCERTAIN_EXIT_CODE,
+  BwbCancelError,
+  createBwbCancellationController,
+  isBwbCancelError,
+  isBwbCancelStateUnreadableError,
+} from "../server/lib/bwb-cancel";
 
 // generateImage always returns "data:<mime>;base64,<b64>" — never a file path.
 // Decode and write to disk so we can pass imagePath into produceVideoParallel.
@@ -66,11 +75,12 @@ function fail(msg: string): never {
   process.exit(1);
 }
 
-async function bakeImage(prompt: string, dest: string): Promise<void> {
+async function bakeImage(prompt: string, dest: string, signal?: AbortSignal): Promise<void> {
   const result = await generateImage(prompt, {
     purpose: "customer_video_scene",
     isCustomerFacing: true,
     callerLabel: "build-bwb-video",
+    signal,
   });
   // generateImage returns a base64 data URI from every provider in the cascade
   // (gpt-image-2, Gemini, DALL-E 3) — decode to PNG on disk.
@@ -78,6 +88,9 @@ async function bakeImage(prompt: string, dest: string): Promise<void> {
 }
 
 async function main() {
+  const cancel = createBwbCancellationController();
+  try {
+  await cancel.check("local_startup", { forceDb: true });
   const scriptPath = process.env.SCRIPT;
   if (!scriptPath) fail("SCRIPT env var required (path to script JSON)");
   if (!existsSyncEIO(scriptPath!)) fail(`script not found: ${scriptPath}`);
@@ -115,6 +128,7 @@ async function main() {
   // positional scene-N.png up front (hygiene only — reuse stays fingerprint-gated).
   pruneStaleSceneImages(sceneDir, script.scenes);
   for (let i = 0; i < script.scenes.length; i++) {
+    await cancel.check(`local_image_scene_${i + 1}`);
     const s = script.scenes[i];
     if (s.imagePath) {
       // Pre-supplied (scene 1 hero photo, or a real photo Bob dropped in Drive).
@@ -152,8 +166,13 @@ async function main() {
         verify: (_r, p) => !!p && existsSyncEIO(p) && (!s.imagePrompt || imageMatchesPrompt(p, s.imagePrompt)),
       },
       async () => {
+        await cancel.check(`local_image_scene_${i + 1}`);
         process.stdout.write(`  scene ${i + 1}: baking... `);
-        await bakeImage(s.imagePrompt!, dest);
+        await bakeImage(s.imagePrompt!, dest, cancel.signal);
+        if (cancel.isCancelled()) {
+          cancel.markUncertain(`local image bake interrupted on scene ${i + 1}`);
+          throw new BwbCancelError(`local_image_scene_${i + 1}`, cancel.getReason() || "Cancelled during image bake", true);
+        }
         writeScenePromptSidecar(dest, s.imagePrompt!);
         // Diagnostic-only size log — a rare overlayFS statSync EIO must NOT crash
         // a bake that already succeeded and wrote its sidecar.
@@ -175,6 +194,7 @@ async function main() {
   // 2. Optional thumbnail — a checkpointed, verified unit.
   let thumbnailPath: string | null = null;
   if (script.thumbnailPrompt) {
+    await cancel.check("local_thumbnail", { forceDb: true });
     thumbnailPath = `data/youtube/${script.videoId}-thumbnail.png`;
     const tp = thumbnailPath;
     await ck.stage<{ thumbnailPath: string }>(
@@ -185,13 +205,14 @@ async function main() {
       },
       async () => {
         console.log(`[build-bwb-video] Baking thumbnail via gpt-image-2 cascade...`);
-        await bakeImage(script.thumbnailPrompt!, tp);
+        await bakeImage(script.thumbnailPrompt!, tp, cancel.signal);
         return { thumbnailPath: tp };
       },
     );
   }
 
   if (thumbnailPath) await recovery.file(thumbnailPath);
+  await cancel.check("local_render", { forceDb: true });
   // 3. Render via produceVideoParallel — split scenes into chapters of 3 each,
   // rendered in parallel then stream-copy concatenated at the end.
   // Concurrency is sized ADAPTIVELY by the engine to available RAM (os.freemem):
@@ -376,15 +397,31 @@ async function main() {
   }
 
   return delivery.success ? 0 : 1;
+  } finally {
+    cancel.dispose();
+  }
 }
 
-main()
+export function runBwbVideoCli() {
+  return main()
   .then(async (code) => {
     try { await pool.end(); } catch { /* already closed */ }
     process.exit(code);
   })
   .catch(async (e) => {
+    if (isBwbCancelError(e)) {
+      console.error(`[build-bwb-video] CANCELLED${e.uncertainInFlight ? " (uncertain in-flight outcome)" : ""}: ${e.message}`);
+      try { await pool.end(); } catch { /* already closed */ }
+      process.exit(e.uncertainInFlight ? BWB_CANCEL_UNCERTAIN_EXIT_CODE : BWB_CANCEL_EXIT_CODE);
+    }
+    if (isBwbCancelStateUnreadableError(e)) {
+      console.error(`[build-bwb-video] BWB recovery paused: ${e.message}`);
+      try { await pool.end(); } catch { /* already closed */ }
+      process.exit(1);
+    }
     console.error("[build-bwb-video] UNCAUGHT:", e);
     try { await pool.end(); } catch { /* already closed */ }
     process.exit(2);
   });
+}
+if (isBwbScriptEntrypoint("build-bwb-video")) void runBwbVideoCli();

@@ -47,6 +47,15 @@ export function getToolFailureRetryPolicy(
   toolName: string,
   result: Record<string, unknown>,
 ): ToolFailureRetryPolicy {
+  // A stop-only hint: this is never proof that a write committed or authority
+  // to release a hold. These handlers preserve an uncertain original receipt.
+  if ((toolName === "google_drive" || toolName === "orchestrate") && result.requiresReconciliation === true) {
+    return {
+      suppressAdaptiveRetry: true,
+      selfHealHint: "DO NOT retry, re-delegate or substitute this operation automatically. Reconcile the original child/file receipt; its external outcome may be uncertain. Preserve existing work and spending evidence.",
+      userFacingInstruction: "Disclose the exact unresolved outcome and existing receipt. Do not claim a completed review or upload, or start another copy to repair missing evidence.",
+    };
+  }
   if (engineOutcomes.get(result) === "committed") {
     return {
       suppressAdaptiveRetry: true,

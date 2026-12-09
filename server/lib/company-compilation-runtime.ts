@@ -7,6 +7,8 @@ import { assertTargetedRepairClaim, targetedRepairSpendKey, TARGETED_COMPILATION
 import { reservePackageOperation } from "./company-report-production";
 import { compilationOutputTokens, CompilationPreflightRejection } from "./company-compilation-matrix";
 import { compilationReceiptDigest, hasCompilationCorrectionApproval } from "./company-compilation-correction-policy";
+import { runSharedCompletionBudget, SharedBudgetUnavailable } from "./shared-completion-budget";
+import { canonicalReportArgonRequest, REPORT_ARGON_MODEL } from "./report-argon-route";
 
 async function prepareCompanyCompilation(job: AgentJob, state: CompanyCompilationState,
   op: CompilationOperation, drafts: string[], live: () => Promise<void>, dependencies?: {
@@ -85,14 +87,27 @@ async function prepareCompanyCompilation(job: AgentJob, state: CompanyCompilatio
 export async function requestCompanyCompilation(job: AgentJob, state: CompanyCompilationState,
   op: CompilationOperation, drafts: string[], live: () => Promise<void>,
   dependencies?: { reserve: typeof reservePackageOperation;
-    getClientForModel: typeof import("../providers").getClientForModel },
+    getClientForModel: typeof import("../providers").getClientForModel;
+    budget?: typeof runSharedCompletionBudget },
   correction?: { original: unknown; check: string; targetedRepair?: true }) {
   let prepared: Awaited<ReturnType<typeof prepareCompanyCompilation>>;
   try { prepared = await prepareCompanyCompilation(job, state, op, drafts, live, dependencies, correction); }
   catch (error) { throw new CompilationPreflightRejection(error); }
   const { messages, prompt, amount, spendKey, tokens } = prepared;
-  // From here onward, even an exception may have crossed a durable spending
-  // boundary. Never mark it as a known-unspent preflight failure.
+  const params = { model: op.model, messages,
+    ...(op.lane === "anthropic-api" ? { max_tokens: tokens } : { max_completion_tokens: tokens }) };
+  const provider = op.lane === "anthropic-api" ? "llm.anthropic" : op.lane === "openai-api" ? "llm.openai" : "llm.openrouter";
+  const transport = op.lane === "openrouter" && op.model === REPORT_ARGON_MODEL
+    ? canonicalReportArgonRequest(params) : params;
+  let operationEntered = false;
+  try {
+    return await (dependencies?.budget ?? runSharedCompletionBudget)({
+      tenantId: job.tenantId!, model: op.model, provider, operation: "chat", params: transport,
+      nestedBudgetedInvocation: true,
+      invoke: async () => {
+  operationEntered = true;
+  // The shared hold now exists BEFORE consuming the exact package operation.
+  // After this boundary an exception is still uncertain, never a preflight reset.
   await (dependencies?.reserve ?? reservePackageOperation)(job.id, job.tenantId!, spendKey, amount, { parentAttempt: job.attempts });
   const { executeOwnerJuryApiCall } = await import("./owner-jury-api-route");
   const { getClientForModel } = dependencies ?? await import("../providers");
@@ -103,9 +118,12 @@ export async function requestCompanyCompilation(job: AgentJob, state: CompanyCom
         providerLane: op.lane, meteredOverride: true, forbidMeteredFallback: true,
       });
       if (actualModelId !== op.model) throw new Error("Pinned compilation model unavailable");
-      return client.chat.completions.create({
-        model: op.model, messages,
-        ...(op.lane === "anthropic-api" ? { max_tokens: tokens } : { max_completion_tokens: tokens }),
-      }, { timeout: 180_000, maxRetries: 0 });
+      return client.chat.completions.create(params, { timeout: 180_000, maxRetries: 0 });
     }, "bounded-report");
+      },
+    });
+  } catch (error) {
+    if (!operationEntered && error instanceof SharedBudgetUnavailable) throw new CompilationPreflightRejection(error);
+    throw error;
+  }
 }

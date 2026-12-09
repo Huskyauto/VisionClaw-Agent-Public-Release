@@ -1,4 +1,6 @@
 import fs from "fs";
+import { DAILY_REVIEW_ROOT } from "./lib/packet-review-evidence";
+import { notePacketReviewFilingReceipt } from "./lib/packet-review-tool-policy";
 import { assertOwnerOnlyDriveAccess } from "./lib/backup-confidentiality";
 import path from "path";
 import { db } from "./db";
@@ -13,8 +15,11 @@ import { logSilentCatch } from "./lib/silent-catch";
 // R98.27.6 — bounded leaf timeouts so a stuck Drive call can't burn the
 // entire chat-engine turn and trip Replit Temporal StartToClose.
 import { fetchWithTimeout } from "./lib/fetch-with-timeout";
-import { authorizeTenantDriveFile, assertDriveTenant, driveParentQuery, tenantDriveDownloadPath } from "./lib/tenant-drive-access";
-import { resolveTenantDriveUploadSource, MAX_TENANT_DRIVE_SOURCE_BYTES } from "./lib/tenant-drive-source";
+import { driveFetch, driveAwait, driveCheckpoint, driveOperationSignal, runDriveOperation, requestDriveResponse, type DriveOperationOptions } from "./lib/drive-operation";
+import { authorizeTenantDriveFile, assertDriveTenant, driveParentQuery, tenantDriveDownloadPath, ownerSharedDriveReadRoots, ADMIN_DRIVE_ARTIFACT_RE } from "./lib/tenant-drive-access";
+import { resolveTenantDriveUploadSource, MAX_TENANT_DRIVE_SOURCE_BYTES, assertCurrentDriveSourceBytes } from "./lib/tenant-drive-source";
+import { ownerDirectedRequestTenantId } from "./lib/tenant-context";
+import { createHash } from "node:crypto";
 const VISIONCLAW_FOLDER_ID = process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID || "";
 const VISIONCLAW_FOLDER_NAME = process.env.SITE_PLATFORM_NAME ? `${process.env.SITE_PLATFORM_NAME} Agent` : "VisionClaw Agent";
 const CUSTOMER_DELIVERIES_FOLDER_NAME = "VisionClaw Customer Deliveries";
@@ -94,16 +99,18 @@ export function getDriveHealthStatus(detailed = false) {
 }
 
 export async function setDriveToken(token: string, expiresInMs?: number) {
+  driveCheckpoint();
   _cachedToken = token;
   _tokenExpiry = Date.now() + (expiresInMs || 3500000);
   try {
     const encrypted = encryptApiKey(token);
-    const { sql } = await import("drizzle-orm");
-    await db.execute(sql`
+    const { sql } = await driveAwait(import("drizzle-orm"));
+    driveCheckpoint();
+    await driveAwait(db.execute(sql`
       INSERT INTO provider_keys (provider, api_key, enabled)
       VALUES (${GDRIVE_PROVIDER_KEY}, ${encrypted}, true)
       ON CONFLICT (provider) DO UPDATE SET api_key = ${encrypted}, enabled = true
-    `);
+    `));
     log("Token saved to DB (encrypted), expires in", Math.round((_tokenExpiry - Date.now()) / 1000), "s");
   } catch (err: unknown) {
     warn("Failed to save token to DB:", errorMessage(err));
@@ -135,14 +142,14 @@ async function tryConnectorRefresh(): Promise<string | null> {
       url.searchParams.set("connector_names", "google-drive");
       url.searchParams.set("environment", env);
 
-      const resp = await fetchWithTimeout(url.toString(), {
+      const resp = await driveFetch(url.toString(), {
         headers: { Accept: "application/json", "X-Replit-Token": xReplitToken },
         timeoutMs: 30_000,
       });
 
-      if (!resp.ok) continue;
+      if (!resp.ok) { void resp.body?.cancel().catch(() => undefined); continue; }
 
-      const data = await resp.json();
+      const data = await driveAwait(resp.json());
       if (data?.items?.[0]) {
         conn = data.items[0];
         log("Found connector in", env, "environment");
@@ -159,6 +166,7 @@ async function tryConnectorRefresh(): Promise<string | null> {
     if (token && typeof token === "string" && token.length > 20) {
       log("Got fresh token via connector (expires in:", Math.round(expiryMs / 1000), "s)");
       await setDriveToken(token, expiryMs > 0 ? expiryMs : 3500000);
+      driveCheckpoint();
       _lastSuccessfulRefreshSource = "replit-connector";
       return token;
     }
@@ -172,9 +180,10 @@ async function tryConnectorRefresh(): Promise<string | null> {
 
 async function tryOAuthSubscriptionRefresh(): Promise<string | null> {
   try {
-    const { refreshAccessToken, getSubscriptionAccessToken } = await import("./oauth-subscriptions");
+    const { refreshAccessToken, getSubscriptionAccessToken } = await driveAwait(import("./oauth-subscriptions"));
     for (const provider of ["google-workspace", "google"]) {
-      const refreshed = await refreshAccessToken(provider, 1);
+      driveCheckpoint();
+      const refreshed = await driveAwait(refreshAccessToken(provider, 1));
       if (refreshed) {
         _cachedToken = refreshed;
         _tokenExpiry = Date.now() + 3500000;
@@ -182,7 +191,7 @@ async function tryOAuthSubscriptionRefresh(): Promise<string | null> {
         log(`Refreshed via oauth subscription (${provider})`);
         return refreshed;
       }
-      const existing = await getSubscriptionAccessToken(provider, 1);
+      const existing = await driveAwait(getSubscriptionAccessToken(provider, 1));
       if (existing) {
         _cachedToken = existing;
         _tokenExpiry = Date.now() + 3500000;
@@ -199,7 +208,8 @@ async function tryOAuthSubscriptionRefresh(): Promise<string | null> {
 
 async function tryDatabaseToken(): Promise<string | null> {
   try {
-    const rows = await db.select().from(providerKeys).where(eq(providerKeys.provider, GDRIVE_PROVIDER_KEY)).limit(1);
+    driveCheckpoint();
+    const rows = await driveAwait(db.select().from(providerKeys).where(eq(providerKeys.provider, GDRIVE_PROVIDER_KEY)).limit(1));
     if (rows.length > 0 && rows[0].apiKey && rows[0].enabled) {
       let dbToken = rows[0].apiKey;
       try { dbToken = decryptApiKey(dbToken); } catch (_silentErr) { logSilentCatch("server/google-drive.ts", _silentErr); }
@@ -221,6 +231,7 @@ async function tryEnvToken(): Promise<string | null> {
   const envToken = process.env.GOOGLE_DRIVE_TOKEN;
   if (envToken && envToken.length > 20) {
     await setDriveToken(envToken);
+    driveCheckpoint();
     _lastSuccessfulRefreshSource = "env-var";
     log("Token loaded from env var (fallback)");
     return envToken;
@@ -228,15 +239,21 @@ async function tryEnvToken(): Promise<string | null> {
   return null;
 }
 
-let _cascadeInFlight: Promise<string | null> | null = null;
+// Share only within the SAME cancellation owner. A short-lived caller must not
+// poison another caller's refresh, nor join unbounded background work.
+const _cascadeInFlight = new WeakMap<AbortSignal, Promise<string | null>>();
 
 async function fullRefreshCascade(reason: string): Promise<string | null> {
-  if (_cascadeInFlight) {
+  const signal = driveOperationSignal();
+  if (!signal) return runDriveOperation("Drive authentication", {}, 60_000, () => fullRefreshCascade(reason));
+  driveCheckpoint();
+  const existing = _cascadeInFlight.get(signal);
+  if (existing) {
     log(`Cascade already in-flight, joining existing refresh (reason: ${reason})`);
-    return _cascadeInFlight;
+    return driveAwait(existing);
   }
 
-  _cascadeInFlight = (async () => {
+  const inFlight = (async () => {
     log(`Full refresh cascade triggered: ${reason}`);
 
     const sources: Array<[string, () => Promise<string | null>]> = [
@@ -247,8 +264,9 @@ async function fullRefreshCascade(reason: string): Promise<string | null> {
     ];
 
     for (const [name, fn] of sources) {
+      driveCheckpoint();
       try {
-        const token = await fn();
+        const token = await driveAwait(fn());
         if (token) {
           log(`Cascade succeeded via: ${name}`);
           _consecutiveFailures = 0;
@@ -259,15 +277,17 @@ async function fullRefreshCascade(reason: string): Promise<string | null> {
       }
     }
 
+    driveCheckpoint();
     _consecutiveFailures++;
     warn(`Full refresh cascade FAILED (consecutive failures: ${_consecutiveFailures})`);
     return null;
   })();
+  _cascadeInFlight.set(signal, inFlight);
 
   try {
-    return await _cascadeInFlight;
+    return await driveAwait(inFlight);
   } finally {
-    _cascadeInFlight = null;
+    if (_cascadeInFlight.get(signal) === inFlight) _cascadeInFlight.delete(signal);
   }
 }
 
@@ -278,7 +298,9 @@ export async function forceTokenRefresh(): Promise<boolean> {
   return !!token;
 }
 
-export async function getAccessToken(): Promise<string> {
+export async function getAccessToken(options: DriveOperationOptions = {}): Promise<string> {
+  if (!driveOperationSignal() || options.signal || options.timeoutMs !== undefined) return runDriveOperation("Drive authentication", options, 60_000, () => getAccessToken());
+  driveCheckpoint();
   if (_cachedToken && Date.now() < _tokenExpiry - 60000) {
     return _cachedToken;
   }
@@ -292,7 +314,7 @@ export async function getAccessToken(): Promise<string> {
 
 async function verifyTokenWithApi(token: string): Promise<boolean> {
   try {
-    const resp = await fetchWithTimeout(`${DRIVE_API}/drive/v3/about?fields=user`, {
+    const resp = await driveFetch(`${DRIVE_API}/drive/v3/about?fields=user`, {
       headers: { Authorization: `Bearer ${token}` },
       timeoutMs: 30_000,
     });
@@ -404,9 +426,11 @@ async function proactiveRefresh() {
 
 export async function driveRequest(endpoint: string, options?: {
   method?: string; headers?: Record<string, string>; body?: string | Buffer;
-  redirect?: RequestRedirect; timeoutMs?: number;
+  redirect?: RequestRedirect; timeoutMs?: number; signal?: AbortSignal;
 }, _retryCount = 0): Promise<Response> {
-  const token = await getAccessToken();
+  return requestDriveResponse(options ?? {}, async () => {
+  const token = await driveAwait(getAccessToken());
+  driveCheckpoint();
   const url = endpoint.startsWith("http") ? endpoint : `${DRIVE_API}${endpoint}`;
 
   const resp = await fetchWithTimeout(url, {
@@ -418,13 +442,15 @@ export async function driveRequest(endpoint: string, options?: {
     body: options?.body,
     redirect: options?.redirect,
     timeoutMs: options?.timeoutMs ?? 60_000,
+    signal: driveOperationSignal(),
   });
 
   if (resp.status === 401 && _retryCount < 2) {
+    void resp.body?.cancel().catch(() => undefined);
     log(`401 on attempt ${_retryCount + 1} — forcing full refresh cascade...`);
     _cachedToken = null;
     _tokenExpiry = 0;
-    const newToken = await fullRefreshCascade(`401-retry-${_retryCount + 1}`);
+    const newToken = await driveAwait(fullRefreshCascade(`401-retry-${_retryCount + 1}`));
     if (newToken) {
       return driveRequest(endpoint, options, _retryCount + 1);
     }
@@ -432,18 +458,20 @@ export async function driveRequest(endpoint: string, options?: {
   }
 
   if (resp.status === 401) {
+    void resp.body?.cancel().catch(() => undefined);
     throw new Error("Google Drive token expired after 2 retry attempts. Reconnect required.");
   }
 
   return resp;
+  });
 }
 
-export async function driveJson(endpoint: string, options?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<any> {
+export async function driveJson(endpoint: string, options?: { method?: string; headers?: Record<string, string>; body?: string } & DriveOperationOptions): Promise<any> {
   const resp = await driveRequest(endpoint, options);
   return resp.json();
 }
 
-async function driveJsonStrict(endpoint: string, options?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<any> {
+async function driveJsonStrict(endpoint: string, options?: { method?: string; headers?: Record<string, string>; body?: string } & DriveOperationOptions): Promise<any> {
   const resp = await driveRequest(endpoint, options);
   const payload = await resp.json().catch(() => null);
   if (!resp.ok) {
@@ -690,6 +718,7 @@ export async function verifyDriveFileExists(fileId: string): Promise<{ exists: b
       if (data && data.trashed) return { exists: false, reason: "trashed" };
       return { exists: false, reason: "no-id-in-body" };
     }
+    void resp.body?.cancel().catch(() => undefined);
     if (resp.status === 400 || resp.status === 403 || resp.status === 404) {
       return { exists: false, reason: `http-${resp.status}` };
     }
@@ -992,23 +1021,33 @@ export async function uploadToDrive(params: {
   confidentialBackup?: boolean;
   /** Server-issued artifact identity used to recover a provider-success/local-crash gap. */
   durableArtifactKey?: string;
+  signal?: AbortSignal;
+  timeoutMs?: number;
   _retryCount?: number;
 }): Promise<{ success: boolean; fileId?: string; webViewLink?: string; webContentLink?: string; shareableLink?: string; directDownloadLink?: string; customerFolderId?: string; customerFolderLink?: string; completionUncertain?: boolean; error?: string }> {
+  let dispatched = false;
+  let knownFileId: string | undefined;
+  let recoveryUncertain = false;
   try {
+    return await runDriveOperation("Drive upload", params, 120_000, async () => {
     if (params.confidentialBackup) {
       if (params.share !== false || params.durableArtifactKey || params.customerDelivery || params.parentFolderId) {
         throw new Error("Confidential backups cannot use public sharing, recovery or external parent folders");
       }
     }
     if (params.durableArtifactKey) {
-      const recovered = await findDriveFileByDurableArtifactKey(params.durableArtifactKey);
+      recoveryUncertain = true;
+      const recovered = await driveAwait(findDriveFileByDurableArtifactKey(params.durableArtifactKey));
+      recoveryUncertain = false;
       if (recovered) {
-        const sharing = await ensureRecoveredDriveFileSharing(recovered, params.share, {
+        driveCheckpoint();
+        knownFileId = recovered.fileId;
+        const sharing = await driveAwait(ensureRecoveredDriveFileSharing(recovered, params.share, {
           forcePermissionRepair: params.customerDelivery,
           makeShareable: params.customerDelivery
             ? (fileId) => makeFileShareable(fileId, { relocateToPrivateRoot: true })
             : undefined,
-        });
+        }));
         if (!sharing.success) {
           return {
             success: false,
@@ -1117,10 +1156,12 @@ export async function uploadToDrive(params: {
       fileBuffer,
     });
 
-    const token = await getAccessToken();
+    let token = await driveAwait(getAccessToken());
     let response: Response;
-    try {
-      response = await fetchWithTimeout(`${DRIVE_API}/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink,webContentLink${params.confidentialBackup ? "&ignoreDefaultVisibility=true" : ""}`, {
+    const dispatchUpload = async () => {
+      driveCheckpoint();
+      dispatched = true;
+      return driveFetch(`${DRIVE_API}/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink,webContentLink${params.confidentialBackup ? "&ignoreDefaultVisibility=true" : ""}`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${token}`,
@@ -1129,39 +1170,39 @@ export async function uploadToDrive(params: {
         body,
         timeoutMs: 120_000,
       });
+    };
+    try {
+      response = await dispatchUpload();
     } catch (error: any) {
       return {
         success: false,
-        completionUncertain: true,
-        error: `Drive upload outcome is uncertain after request dispatch: ${String(error?.message || error).slice(0, 500)}`,
+        completionUncertain: dispatched,
+        error: dispatched
+          ? `Drive upload outcome is uncertain after request dispatch: ${String(error?.message || error).slice(0, 500)}`
+          : `Drive upload deadline exceeded before request dispatch: ${String(error?.message || error).slice(0, 500)}`,
       };
     }
 
-    const retryUnauthorizedUpload = async (): Promise<{
-      success: boolean;
-      fileId?: string;
-      webViewLink?: string;
-      webContentLink?: string;
-      shareableLink?: string;
-      directDownloadLink?: string;
-      customerFolderId?: string;
-      customerFolderLink?: string;
-      completionUncertain?: boolean;
-      error?: string;
-    }> => {
+    // Only an observed 401 permits another POST. Reuse the exact body and
+    // destination; never recursively repeat folder/recovery preparation.
+    if (response.status === 401) {
+      dispatched = false;
+      void response.body?.cancel().catch(() => undefined);
       if (!params._retryCount) {
         _cachedToken = null;
         _tokenExpiry = 0;
         log("Upload got 401 — attempting recovery (retry 1 of 1)...");
-        const recovered = await fullRefreshCascade("upload-401");
-        if (recovered) return uploadToDrive({ ...params, _retryCount: 1 });
-        return { success: false, error: "Google Drive token expired during upload. All recovery attempts failed." };
+        const recovered = await driveAwait(fullRefreshCascade("upload-401"));
+        if (!recovered) return { success: false, error: "Google Drive token expired during upload. All recovery attempts failed." };
+        token = recovered;
+        response = await dispatchUpload();
       }
-      return { success: false, error: "Google Drive token expired during upload. Retry also failed — check token sources." };
-    };
-    // A received HTTP 401 proves Drive rejected the request before creating a
-    // file, even when a proxy sends an empty or non-JSON error body.
-    if (response.status === 401) return retryUnauthorizedUpload();
+      if (response.status === 401) {
+        dispatched = false;
+        void response.body?.cancel().catch(() => undefined);
+        return { success: false, error: "Google Drive token expired during upload. Retry also failed — check token sources." };
+      }
+    }
 
     let result: any;
     try {
@@ -1195,6 +1236,10 @@ export async function uploadToDrive(params: {
         error: "Drive upload response did not include a valid file ID; outcome is uncertain",
       };
     }
+    knownFileId = result.id;
+    driveCheckpoint();
+    notePacketReviewFilingReceipt({ fileName: params.fileName, parentFolderId: subfolder.id,
+      bytes: fileBuffer, fileId: result.id });
 
     if (params.confidentialBackup) {
       try {
@@ -1217,6 +1262,7 @@ export async function uploadToDrive(params: {
       // inherited access"). Always allow the sharing helper to inspect the
       // parent and relocate only when necessary; suitable parents stay put.
       const shareResult = await makeFileShareable(result.id, { relocateToPrivateRoot: true });
+      driveCheckpoint();
       if (!shareResult.success) {
         warn("Share permission failed (file still uploaded):", shareResult.error);
         return {
@@ -1239,6 +1285,7 @@ export async function uploadToDrive(params: {
       }
     }
 
+    driveCheckpoint();
     log("Upload complete. File:", result.id, "Folder:", subfolder.id);
 
     return {
@@ -1251,8 +1298,9 @@ export async function uploadToDrive(params: {
       customerFolderId: subfolder.id,
       customerFolderLink: subfolder.webViewLink,
     };
+    });
   } catch (err: any) {
-    return { success: false, error: err.message };
+    return { success: false, ...(dispatched || knownFileId || recoveryUncertain ? { completionUncertain: true, fileId: knownFileId } : {}), error: err.message };
   }
 }
 
@@ -1260,20 +1308,25 @@ async function findDriveFileByDurableArtifactKey(key: string): Promise<{ fileId:
   // Bare artifact row IDs are recycled/collide across historical runs. Every
   // new key binds its namespace and artifact content before Drive can reuse it.
   key = driveArtifactPropertyValue(key);
-  const token = await getAccessToken();
+  const token = await driveAwait(getAccessToken());
   const query = `appProperties has { key='visionclawArtifactKey' and value='${key}' } and trashed = false`;
   const url = `${DRIVE_API}/drive/v3/files?${new URLSearchParams({
     q: query,
     pageSize: "2",
-    fields: "files(id,webViewLink,webContentLink,parents)",
+    fields: "files(id,webViewLink,webContentLink,parents),nextPageToken,incompleteSearch",
   }).toString()}`;
-  const response = await fetchWithTimeout(url, {
+  const response = await driveFetch(url, {
     headers: { Authorization: `Bearer ${token}` },
     timeoutMs: 30_000,
   });
-  const payload = await response.json().catch(() => null) as any;
+  const payload = await response.json() as any;
   if (!response.ok) throw new Error(payload?.error?.message || `Drive artifact recovery search failed with HTTP ${response.status}`);
-  if (!Array.isArray(payload?.files) || payload.files.length === 0) return null;
+  if (!Array.isArray(payload?.files) ||
+      (payload.incompleteSearch !== undefined && payload.incompleteSearch !== false) ||
+      (payload.nextPageToken !== undefined && payload.nextPageToken !== "")) {
+    throw new Error("Drive artifact recovery search was malformed or incomplete; outcome is uncertain");
+  }
+  if (payload.files.length === 0) return null;
   if (payload.files.length !== 1 || !payload.files[0]?.id) throw new Error("Drive artifact recovery found an ambiguous receipt");
   const file = payload.files[0];
   return {
@@ -1335,15 +1388,57 @@ export async function getTenantDriveRoots(tenantId: number, projectId?: number):
   return roots;
 }
 
-export async function requireTenantDriveFileAccess(tenantId: number, fileId: string, projectId?: number) {
+export async function requireTenantDriveFileAccess(
+  tenantId: number, fileId: string, projectId?: number, options?: { readOnly?: boolean },
+) {
+  assertDriveTenant(tenantId);
+  if (projectId != null && (!Number.isSafeInteger(projectId) || projectId <= 0)) throw new Error("Invalid Drive project");
   return authorizeTenantDriveFile(tenantId, fileId, {
-    getRoots: () => getTenantDriveRoots(tenantId, projectId),
-    readMetadata: id => driveJson(`/drive/v3/files/${encodeURIComponent(id)}?fields=id,name,mimeType,parents,trashed`),
+    isRoot: async (_tenant, id) => {
+      // A scoped project never inherits another project's or a shared source's authority.
+      if (projectId == null && options?.readOnly === true && ownerSharedDriveReadRoots(tenantId).includes(id)) return true;
+      const { sql } = await import("drizzle-orm");
+      const result: any = projectId != null
+        ? await db.execute(sql`SELECT 1 FROM projects WHERE tenant_id = ${tenantId} AND id = ${projectId} AND drive_folder_id = ${id} LIMIT 1`)
+        : await db.execute(sql`
+            SELECT 1 FROM tenants WHERE id = ${tenantId} AND drive_folder_id = ${id}
+            UNION ALL SELECT 1 FROM projects WHERE tenant_id = ${tenantId} AND drive_folder_id = ${id}
+            LIMIT 1
+          `);
+      return (result.rows || result).length > 0;
+    },
+    readMetadata: id => driveJson(`/drive/v3/files/${encodeURIComponent(id)}?supportsAllDrives=true&fields=id,name,mimeType,parents,trashed`),
   });
 }
 
-export async function ensureToolDriveFolder(tenantId: number, projectId?: number) {
+export async function getTenantDriveReadRoots(tenantId: number, projectId?: number, folderId?: string): Promise<string[]> {
+  if (!folderId) return getTenantDriveRoots(tenantId, projectId);
+  const meta = await requireTenantDriveFileAccess(tenantId, folderId, projectId, { readOnly: true });
+  if (meta.mimeType !== "application/vnd.google-apps.folder") throw new Error("Drive source must be an authorized folder");
+  return [meta.id];
+}
+
+export async function ensureToolDriveFolder(
+  tenantId: number, projectId?: number,
+  destination?: { folderId?: unknown; fileName: string; share?: boolean; size: number },
+): Promise<{ id: string; name?: string; reviewFiling?: boolean }> {
   assertDriveTenant(tenantId);
+  if (destination?.folderId != null) {
+    const folderId = destination.folderId;
+    if (typeof folderId !== "string" || !/^[A-Za-z0-9_-]{10,180}$/.test(folderId)) throw new Error("Invalid Drive destination folder");
+    // Separate, narrowly scoped owner authorization. Shared READ roots remain
+    // read-only for every other operation, caller and destination.
+    const reviewRoot = "1DIoxMTB5BY-QAVBKELwO3k9s0L8K5cKA";
+    const ownerReview = folderId === reviewRoot && projectId == null &&
+      tenantId === 1 && ownerDirectedRequestTenantId() === 1 &&
+      destination.share === false && destination.size > 0 && destination.size <= 2 * 1024 * 1024 &&
+      /^\d{4}-\d{2}-\d{2}__felix__review__[a-z0-9][a-z0-9_-]{0,130}__v[0-9]{3,6}\.md$/.test(destination.fileName);
+    const meta = await requireTenantDriveFileAccess(tenantId, folderId, projectId, { readOnly: ownerReview });
+    if (meta.id !== folderId) throw new Error("Drive folder metadata identity does not match the requested destination");
+    if (meta.mimeType !== "application/vnd.google-apps.folder") throw new Error("Drive destination must be an authorized folder");
+    await assertReviewFilingNotPublic(folderId);
+    return { id: folderId, name: meta.name, reviewFiling: ownerReview };
+  }
   const { sql } = await import("drizzle-orm");
   const result: any = await db.execute(sql`SELECT name FROM tenants WHERE id = ${tenantId}`);
   const tenant = (result.rows || result)[0];
@@ -1357,33 +1452,73 @@ export async function ensureToolDriveFolder(tenantId: number, projectId?: number
   return ensureTenantFolder(tenantId, tenant.name);
 }
 
+/** Post-write verification does not grant access. Caller must authorize first.
+ * Unknown outcomes preserve the returned file ID; never create a replacement. */
+async function assertReviewFilingNotPublic(fileId: string): Promise<void> {
+  const active = (await listAllDrivePermissions(fileId)).filter(permission => !permission?.deleted);
+  if (!active.length || active.some(permission =>
+    typeof permission?.id !== "string" || typeof permission.type !== "string" ||
+    !["user", "group"].includes(permission.type) || typeof permission.role !== "string" ||
+    !["owner", "organizer", "fileOrganizer", "writer", "commenter", "reader"].includes(permission.role))) {
+    throw new Error("Private review permissions are missing, public/domain-wide, or unverifiable");
+  }
+}
+
+export async function verifyToolDriveFiling(params: {
+  fileId: string; folderId: string; fileName: string; bytes: Buffer;
+}) {
+  if (!/^[A-Za-z0-9_-]{10,180}$/.test(params.fileId)) throw new Error("Upload returned an invalid Drive file ID");
+  const meta = await driveJson(`/drive/v3/files/${encodeURIComponent(params.fileId)}?supportsAllDrives=true&fields=id,name,parents,size,md5Checksum,sha256Checksum,trashed`);
+  if (meta.error || meta.id !== params.fileId || meta.trashed || meta.name !== params.fileName ||
+      !Array.isArray(meta.parents) || meta.parents.length !== 1 || meta.parents[0] !== params.folderId) {
+    throw new Error("Drive filing does not match the exact requested name and parent");
+  }
+  assertCurrentDriveSourceBytes(params.bytes, meta, true);
+  await assertReviewFilingNotPublic(params.folderId);
+  await assertReviewFilingNotPublic(params.fileId);
+  return {
+    fileId: meta.id, folderId: params.folderId, name: meta.name, size: params.bytes.length,
+    sha256: createHash("sha256").update(params.bytes).digest("hex"),
+    privacy: "no-public-or-domain-permissions" as const,
+  };
+}
+
 export async function listDriveFiles(params?: {
   query?: string;
   pageSize?: number;
   folderId?: string;
   tenantId?: number;
   projectId?: number;
-}): Promise<{ success: boolean; files?: any[]; error?: string }> {
+  pageToken?: string;
+}): Promise<{ success: boolean; files?: any[]; error?: string; nextPageToken?: string; complete?: boolean; authorizedReadFolderIds?: readonly string[] }> {
   try {
     const folderId = params?.folderId || getVisionClawFolderId();
-    const pageSize = params?.pageSize || 50;
+    const pageSize = Number.isSafeInteger(params?.pageSize) ? Math.max(1, Math.min(100, params!.pageSize!)) : 50;
 
-    const roots = params?.tenantId != null ? await getTenantDriveRoots(params.tenantId, params.projectId) : null;
+    const roots = params?.tenantId != null ? await getTenantDriveReadRoots(params.tenantId, params.projectId, params.folderId) : null;
     if (roots && !roots.length) return { success: true, files: [] };
     let q = `${roots ? driveParentQuery(roots) : `'${folderId}' in parents`} and trashed=false`;
     if (params?.query) {
       q += ` and name contains '${params.query.replace(/['\\]/g, "\\$&")}'`;
     }
 
-    const url = `/drive/v3/files?q=${encodeURIComponent(q)}&pageSize=${pageSize}&fields=files(id,name,mimeType,size,createdTime,modifiedTime,webViewLink,webContentLink)&orderBy=modifiedTime desc`;
+    if (params?.pageToken != null && (typeof params.pageToken !== "string" || params.pageToken.length > 4096)) throw new Error("Invalid Drive page token");
+    const url = `/drive/v3/files?supportsAllDrives=true&includeItemsFromAllDrives=true&q=${encodeURIComponent(q)}&pageSize=${pageSize}&fields=nextPageToken,incompleteSearch,files(id,name,mimeType,size,createdTime,modifiedTime,webViewLink,webContentLink)&orderBy=modifiedTime desc${params?.pageToken ? `&pageToken=${encodeURIComponent(params.pageToken)}` : ""}`;
     const result = await driveJson(url);
+    if (result?.error || !Array.isArray(result?.files)) throw new Error("Drive listing failed; source availability is not verified");
 
     return {
-      success: true,
+      success: result.incompleteSearch !== true,
       files: result.files || [],
+      nextPageToken: result.nextPageToken || undefined,
+      complete: !result.nextPageToken && result.incompleteSearch !== true,
+      ...(result.incompleteSearch === true ? { error: "Google reported an incomplete source search. Narrow the folder/query; source coverage is not verified." } : {}),
     };
   } catch (err: any) {
-    return { success: false, error: err.message };
+    return {
+      success: false, error: err.message,
+      ...(params?.tenantId != null && params.projectId == null ? { authorizedReadFolderIds: ownerSharedDriveReadRoots(params.tenantId) } : {}),
+    };
   }
 }
 
@@ -1391,12 +1526,16 @@ export async function downloadFromDrive(params: {
   fileId: string;
   savePath?: string;
   tenantId: number;
+  projectId?: number;
   /** Internal recovery only: reuse an existing cache after trusted remote authorization. */
   reuseExisting?: boolean;
+  timeoutMs?: number;
+  signal?: AbortSignal;
 }): Promise<{ success: boolean; path?: string; size?: number; error?: string }> {
   try {
-    await requireTenantDriveFileAccess(params.tenantId, params.fileId);
-    const metaResult = await driveJson(`/drive/v3/files/${encodeURIComponent(params.fileId)}?fields=id,name,mimeType,size`);
+    return await runDriveOperation("Drive download", params, 60_000, async () => {
+    await driveAwait(requireTenantDriveFileAccess(params.tenantId, params.fileId, params.projectId, { readOnly: true }));
+    const metaResult = await driveAwait(driveJson(`/drive/v3/files/${encodeURIComponent(params.fileId)}?supportsAllDrives=true&fields=id,name,mimeType,size,md5Checksum,sha256Checksum`));
     if (metaResult.error) {
       return { success: false, error: metaResult.error.message || JSON.stringify(metaResult.error) };
     }
@@ -1415,17 +1554,23 @@ export async function downloadFromDrive(params: {
     }
     if (fs.existsSync(resolved)) {
       if (params.reuseExisting === true && params.tenantId != null) {
-        const cached = await readTenantDriveUploadBytes(resolved, params.tenantId);
+        const cached = await driveAwait(readTenantDriveUploadBytes(resolved, params.tenantId));
+        assertCurrentDriveSourceBytes(cached, metaResult, true);
         return { success: true, path: `uploads/${path.relative(UPLOADS_DIR, resolved)}`, size: cached.length };
       }
       throw new Error("Drive download destination already exists; choose a new filename");
     }
     if (Number(metaResult.size) > MAX_TENANT_DRIVE_SOURCE_BYTES) throw new Error("Drive download exceeds the 100 MB limit");
-    const response = await driveRequest(`/drive/v3/files/${encodeURIComponent(params.fileId)}?alt=media`);
-    if (!response.ok) throw new Error(`Drive download failed with HTTP ${response.status}`);
+    const response = await driveRequest(`/drive/v3/files/${encodeURIComponent(params.fileId)}?alt=media&supportsAllDrives=true`);
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => undefined);
+      throw new Error(`Drive download failed with HTTP ${response.status}`);
+    }
     const arrayBuf = await response.arrayBuffer();
     const buffer = Buffer.from(arrayBuf);
     if (buffer.length > MAX_TENANT_DRIVE_SOURCE_BYTES) throw new Error("Drive download exceeds the 100 MB limit");
+    assertCurrentDriveSourceBytes(buffer, metaResult);
+    driveCheckpoint();
     fs.writeFileSync(resolved, buffer, { flag: "wx" });
 
     return {
@@ -1433,6 +1578,7 @@ export async function downloadFromDrive(params: {
       path: `uploads/${path.relative(UPLOADS_DIR, resolved)}`,
       size: buffer.length,
     };
+    });
   } catch (err: any) {
     return { success: false, error: err.message };
   }
@@ -1443,19 +1589,25 @@ export async function downloadFromDrive(params: {
  * verification uses this immediately after upload so a successful HTTP upload
  * response cannot be mistaken for a complete, retrievable file.
  */
-export async function readDriveFileBytes(fileId: string): Promise<Buffer> {
-  if (!/^[a-zA-Z0-9_-]{10,}$/.test(fileId)) throw new Error("Drive file id is malformed");
-  const response = await driveRequest(`/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`);
-  if (!response.ok) throw new Error(`Drive file read failed with HTTP ${response.status}`);
-  const bytes = Buffer.from(await response.arrayBuffer());
-  if (bytes.length === 0) throw new Error("Drive returned an empty file");
-  return bytes;
+export async function readDriveFileBytes(fileId: string, options: DriveOperationOptions = {}): Promise<Buffer> {
+  return runDriveOperation("Drive file read", options, 60_000, async () => {
+    if (!/^[a-zA-Z0-9_-]{10,}$/.test(fileId)) throw new Error("Drive file id is malformed");
+    const response = await driveRequest(`/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`);
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => undefined);
+      throw new Error(`Drive file read failed with HTTP ${response.status}`);
+    }
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length === 0) throw new Error("Drive returned an empty file");
+    return bytes;
+  });
 }
 
 export async function deleteDriveFile(fileId: string, tenantId: number): Promise<{ success: boolean; error?: string }> {
   try {
     await requireTenantDriveFileAccess(tenantId, fileId);
     const response = await driveRequest(`/drive/v3/files/${encodeURIComponent(fileId)}`, { method: "DELETE" });
+    void response.body?.cancel().catch(() => undefined);
     if (!response.ok) return { success: false, error: `Drive deletion failed with HTTP ${response.status}` };
     return { success: true };
   } catch (err: any) {
@@ -1559,6 +1711,8 @@ export async function uploadAndShare(params: {
         metadata: params.generatedArtifact.metadata,
       });
       artifactId = artifact.id;
+      notePacketReviewFilingReceipt({ fileName: params.fileName, parentFolderId: params.parentFolderId,
+        bytes: artifactBytes, artifactId, fileId: artifact.driveFileId || undefined });
       artifactRecoveryKey = `artifact:${artifactTenantId}:${artifactId}:${artifact.sha256.slice(0, 32)}`;
       // A prior process may have uploaded successfully and then lost its local
       // completion step. Re-verify the persisted receipt instead of uploading
@@ -1783,7 +1937,7 @@ export async function uploadAndShare(params: {
 
   const isImage = mimeType.startsWith("image/");
 
-  backupToOneDrive(params).catch(() => {});
+  if (params.parentFolderId !== DAILY_REVIEW_ROOT || params.share !== false) backupToOneDrive(params).catch(() => {});
 
   // R98: auto-register in project_files when projectId given. Makes it
   // physically impossible to upload a deliverable without a lookup record,
@@ -1852,13 +2006,19 @@ export async function searchDriveFiles(params: {
   projectId?: number;
   mimeType?: string;
   limit?: number;
-}): Promise<{ success: boolean; matches?: any[]; source?: string; error?: string }> {
+  folderId?: string;
+  pageToken?: string;
+}): Promise<{ success: boolean; matches?: any[]; source?: string; error?: string; partial?: boolean; reviewReady?: false; nextPageToken?: string; complete?: boolean; authorizedReadFolderIds?: readonly string[] }> {
   try {
     if (!params.tenantId || typeof params.tenantId !== "number") {
       return { success: false, error: "searchDriveFiles: tenantId is required (cross-tenant searches blocked)" };
     }
-    const limit = Math.max(1, Math.min(50, params.limit || 10));
+    const limit = Number.isSafeInteger(params.limit) ? Math.max(1, Math.min(50, params.limit!)) : 10;
     const matches: any[] = [];
+    let discoveryFailed = false;
+    let nextPageToken: string | undefined;
+    let providerSearched = false;
+    if (params.pageToken != null && (typeof params.pageToken !== "string" || params.pageToken.length > 4096)) throw new Error("Invalid Drive page token");
     const pattern = params.namePattern.toLowerCase();
 
     // R98 hardening: if projectId given, verify it belongs to the calling tenant
@@ -1880,6 +2040,8 @@ export async function searchDriveFiles(params: {
     // when projectId not given. Without this, a name-only search could surface
     // another tenant's deliverables.
     try {
+      // Registry rows cannot prove membership in an explicit source folder.
+      if (!params.folderId && !params.pageToken) {
       const { sql } = await import("drizzle-orm");
       const dbRows: any = params.projectId
         ? await db.execute(sql`
@@ -1918,23 +2080,30 @@ export async function searchDriveFiles(params: {
           createdAt: r.created_at,
         });
       }
+      }
     } catch (e: any) {
       warn(`[searchDriveFiles] DB pass failed: ${e?.message}`);
+      discoveryFailed = true;
     }
 
     // Pass 2 — Drive API name search (catches files that were uploaded but
     // not registered, including pre-R98 uploads).
     if (matches.length < limit && isDriveConfigured()) {
       try {
-        const roots = await getTenantDriveRoots(params.tenantId, params.projectId);
-        if (!roots.length) return { success: true, matches: matches.slice(0, limit), source: matches.length ? "found" : "no_matches" };
+        const roots = await getTenantDriveReadRoots(params.tenantId, params.projectId, params.folderId);
+        if (!roots.length) throw new Error("Drive source folders are unavailable");
         const folderScope = ` and ${driveParentQuery(roots)}`;
         const safePattern = params.namePattern.replace(/['\\]/g, "\\$&");
         let q = `name contains '${safePattern}' and trashed=false${folderScope}`;
         if (params.mimeType) q += ` and mimeType='${params.mimeType.replace(/['\\]/g, "\\$&")}'`;
-        const url = `/drive/v3/files?q=${encodeURIComponent(q)}&pageSize=${limit}&fields=files(id,name,mimeType,size,createdTime,webViewLink,webContentLink,parents)&orderBy=modifiedTime desc`;
+        const url = `/drive/v3/files?supportsAllDrives=true&includeItemsFromAllDrives=true&q=${encodeURIComponent(q)}&pageSize=${limit - matches.length}&fields=nextPageToken,incompleteSearch,files(id,name,mimeType,size,createdTime,webViewLink,webContentLink,parents)&orderBy=modifiedTime desc${params.pageToken ? `&pageToken=${encodeURIComponent(params.pageToken)}` : ""}`;
         const result = await driveJson(url);
+        if (result?.error || !Array.isArray(result?.files)) throw new Error("Drive source search failed");
+        providerSearched = true;
+        if (result.incompleteSearch === true) discoveryFailed = true;
+        nextPageToken = result.nextPageToken || undefined;
         for (const f of result.files || []) {
+          if (ADMIN_DRIVE_ARTIFACT_RE.test(String(f?.name || ""))) continue;
           if (matches.some(m => m.fileId === f.id)) continue;
           matches.push({
             source: "drive_api",
@@ -1950,13 +2119,25 @@ export async function searchDriveFiles(params: {
         }
       } catch (e: any) {
         warn(`[searchDriveFiles] Drive API pass failed: ${e?.message}`);
+        discoveryFailed = true;
       }
+    } else if (matches.length < limit) {
+      discoveryFailed = true;
     }
 
     return {
-      success: true,
+      success: !discoveryFailed,
       matches: matches.slice(0, limit),
-      source: matches.length ? "found" : "no_matches",
+      source: discoveryFailed ? "incomplete" : matches.length ? "found" : "no_matches",
+      nextPageToken,
+      // Registry hits filling the limit have not exhausted the provider search.
+      complete: !discoveryFailed && providerSearched && !nextPageToken,
+      ...(discoveryFailed ? {
+        error: "Source discovery is incomplete. Use an authorized projectId or exact source folderId; do not infer that packets are missing or reviewable.",
+        partial: matches.length > 0,
+        reviewReady: false as const,
+        ...(params.projectId == null ? { authorizedReadFolderIds: ownerSharedDriveReadRoots(params.tenantId) } : {}),
+      } : {}),
     };
   } catch (err: any) {
     return { success: false, error: err.message || String(err) };
@@ -1988,6 +2169,20 @@ async function backupToOneDrive(params: {
     }
   } catch (err: any) {
     warn(`OneDrive backup error: ${err.message?.substring(0, 100)}`);
+  }
+}
+
+/** Internal metadata read. Agent callers must authorize tenant membership first. */
+export async function getDriveFileInfo(fileId: string): Promise<{ success: boolean; file?: Record<string, unknown>; error?: string }> {
+  try {
+    if (!/^[A-Za-z0-9_-]{10,180}$/.test(fileId)) throw new Error("Invalid Drive file ID");
+    const file = await driveJsonStrict(`/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,parents,size,md5Checksum,modifiedTime&supportsAllDrives=true`);
+    if (!file || typeof file !== "object" || Array.isArray(file) || file.id !== fileId) {
+      return { success: false, error: "Invalid Drive file metadata response; expected the exact requested file object." };
+    }
+    return { success: true, file };
+  } catch {
+    return { success: false, error: "Drive file metadata could not be read; no default folder was substituted." };
   }
 }
 

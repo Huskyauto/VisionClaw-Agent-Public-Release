@@ -3,14 +3,22 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { assertBuildBoundary } = require("./lib/publish-workspace-boundary.cjs");
 
-// Exact development-only exclusions; never remove installed tools, runtime
-// dependencies, source, uploads, or retained data indexes.
+// Exact development-only and foreign-target exclusions. Keep native installed
+// tools, runtime dependencies, source, uploads, and retained data indexes.
 const OMIT = [
   ".git", "public-mirror", "generated-artifacts",
   ".local/state/replit", ".local/aldon-assessment", ".local/private-oauth",
   ".local/testing-agent", ".local/offline-verification", ".local/release-checks",
   ".local/company-deliverables", ".cache/uv", ".cache/pip", ".cache/nix",
   "project-assets/bwb-retrospective-delivery", "data/private-alert-logs",
+  ".local/public-release-source-2026-11-27",
+  // The publishing target is Linux x64 glibc, checked before any mutation.
+  "node_modules/@anthropic-ai/claude-agent-sdk-linux-x64-musl",
+  "node_modules/@anthropic-ai/claude-code-linux-x64-musl",
+  "node_modules/@github/copilot-sdk-linuxmusl-x64",
+  "node_modules/ffprobe-static/bin/darwin",
+  "node_modules/ffprobe-static/bin/win32",
+  "node_modules/ffprobe-static/bin/linux/ia32",
 ];
 const KEEP_ASSETS = new Set([
   "visionclaw-self-audit-2026-05-24.md", "visionclaw-self-audit-2026-05-24.pdf",
@@ -22,10 +30,14 @@ const REQUIRED_RUNTIME = [
   "dist/index.cjs", "dist/proposal-verifier-child.cjs", "dist/lib.es5.d.ts",
   "dist/copilot-chat-worker.mjs", "dist/legion/bin/tailscale", "dist/legion/bin/tailscaled",
   "node_modules/helmet/package.json",
+  "node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/package.json",
+  "node_modules/@anthropic-ai/claude-code-linux-x64/package.json",
+  "node_modules/@github/copilot-sdk-linux-x64/package.json",
+  "node_modules/ffprobe-static/bin/linux/x64/ffprobe",
 ];
-// Reserve at least 2 GiB for the publisher's Nix/base layers. This is an
+// Reserve at least 3 GiB for the publisher's Nix/base layers. This is an
 // admission budget, not a claim about the final provider-measured image size.
-const WORKSPACE_BUDGET_BYTES = 6 * 1024 ** 3;
+const WORKSPACE_BUDGET_BYTES = 5 * 1024 ** 3;
 
 function requireFiles(root, files) {
   for (const file of files) {
@@ -60,6 +72,10 @@ function checkParents(root, relative) {
 
 function prepareSnapshot({ root = process.cwd(), env = process.env, mode = "check", readHost } = {}) {
   if (!["check", "apply", "estimate"].includes(mode)) throw new Error("Unknown snapshot mode");
+  if (process.platform !== "linux" || process.arch !== "x64"
+      || !process.report.getReport().header.glibcVersionRuntime) {
+    throw new Error("Publish snapshot exclusions require Linux x64 glibc");
+  }
   root = path.resolve(root);
   if (fs.realpathSync(root) !== root || root === path.parse(root).root) {
     throw new Error("Refusing a symlinked or filesystem cleanup root");
@@ -80,7 +96,7 @@ function prepareSnapshot({ root = process.cwd(), env = process.env, mode = "chec
     + removedAssets.reduce((sum, name) => sum + bytes(path.join(assets, name)), 0);
   const projectedBytes = beforeBytes - excludedBytes;
   if (mode === "apply" && projectedBytes > WORKSPACE_BUDGET_BYTES - 1024 * 1024) {
-    throw new Error("Retained files exceed the 6 GiB workspace budget; no cleanup was applied");
+    throw new Error("Retained files exceed the 5 GiB workspace budget; no cleanup was applied");
   }
   if (mode === "apply") {
     for (const relative of OMIT) fs.rmSync(path.join(root, relative), { recursive: true, force: true });

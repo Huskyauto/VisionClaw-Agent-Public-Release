@@ -2,7 +2,7 @@
  * build-demo-video.ts — produces the public-repo demo video (1080p MP4).
  *
  * Authentic narrated screenshot tour of the live VisionClaw platform.
- * - TTS narration via OpenAI tts-1-hd (voice: onyx)
+ * - TTS narration via the existing Edge TTS lane
  * - ffmpeg Ken-Burns slideshow from real app screenshots + lower-third captions
  * - dark outro card (logo + tagline + domain)
  *
@@ -15,6 +15,7 @@
 import { execFileSync } from "node:child_process";
 import { writeFileSync, mkdirSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { synthesizeEdgeTts } from "../server/lib/edge-tts";
 
 const ROOT = process.cwd();
 const DIR = join(ROOT, "demo-video");
@@ -24,9 +25,6 @@ const OUT = join(DIR, "visionclaw-demo.mp4");
 const FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf";
 const FONT_REG = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
 const LOGO = join(ROOT, "client/public/visionclaw-logo.png");
-const KEY = process.env.OPENAI_API_KEY;
-if (!KEY) throw new Error("OPENAI_API_KEY not set");
-
 mkdirSync(WORK, { recursive: true });
 mkdirSync(AUDIO, { recursive: true });
 
@@ -86,13 +84,7 @@ function dur(file: string): number {
   return parseFloat(out);
 }
 async function tts(text: string, outFile: string) {
-  const res = await fetch("https://api.openai.com/v1/audio/speech", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model: "tts-1-hd", voice: "onyx", input: text, response_format: "mp3", speed: 1.0 }),
-  });
-  if (!res.ok) throw new Error(`TTS ${res.status}: ${await res.text()}`);
-  const buf = Buffer.from(await res.arrayBuffer());
+  const buf = await synthesizeEdgeTts(text, { voice: "en-US-GuyNeural" });
   writeFileSync(outFile, buf);
 }
 

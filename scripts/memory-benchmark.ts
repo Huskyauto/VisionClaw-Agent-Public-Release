@@ -45,8 +45,8 @@
  *   --max-turns=N     cap dialog turns ingested per conversation (default 0 = all)
  *   --topk=K          memories retrieved per question (default 10)
  *   --tenant-base=ID  base benchmark tenant id for the vc engine (default 990100; convo i uses base+i)
- *   --answer-model=ID OpenRouter model that answers from snippets (default openai/gpt-4o-mini)
- *   --judge-model=ID  OpenRouter model that grades (default openai/gpt-4o-mini)
+ *   --answer-model=ID OpenRouter model that answers from snippets (default openai/gpt-5.4)
+ *   --judge-model=ID  OpenRouter model that grades (default openai/gpt-5.4)
  *   --concurrency=N   parallel embed/insert + upload workers (default 6)
  *   --dataset=path    local LoCoMo json (default data/benchmarks/locomo10.json; auto-downloads)
  *   --no-cleanup      keep ingested rows / namespaces after the run (for inspection)
@@ -502,8 +502,8 @@ async function main() {
   const topK = Number(arg("topk", "10"));
   const maxTurns = Number(arg("max-turns", "0")); // 0 = all
   const tenantBase = Number(arg("tenant-base", "990100"));
-  const answerModel = arg("answer-model", "openai/gpt-4o-mini")!;
-  const judgeModel = arg("judge-model", "openai/gpt-4o-mini")!;
+  const answerModel = arg("answer-model", "openai/gpt-5.4")!;
+  const judgeModel = arg("judge-model", "openai/gpt-5.4")!;
   const concurrency = Math.max(1, Number(arg("concurrency", "6")));
   // Moorcheh's free tier rate-caps hard, so grade it with a gentler concurrency
   // (backoff still kicks in, but starting low keeps the run fast & retry-light).

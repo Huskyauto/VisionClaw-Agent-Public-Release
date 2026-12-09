@@ -119,6 +119,7 @@ import "./domains/derived-api";
 import "./domains/typesafe-jev";
 import "./domains/cmmc-prospecting";
 import "./domains/business-pilots";
+import "./domains/playbook-inspection";
 
 export async function dispatchTool(
   name: string,

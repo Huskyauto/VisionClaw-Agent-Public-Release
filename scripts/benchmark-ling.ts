@@ -149,7 +149,6 @@ const MODELS = [
   "inclusionai/ling-2.6-flash",
   "openai/gpt-5.4",
   "deepseek/deepseek-v4.1-flash",
-  "x-ai/grok-4.1-fast",
 ];
 
 (async () => {

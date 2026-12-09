@@ -5,6 +5,7 @@ import { createDrive, type ReviewDrive } from "./drive";
 import { collectEvidence, readCapabilities, renderReview, sectionExcerptLimit, sourceUrls, synthesize,
   type Capability, type Evidence } from "./review";
 import { isProductionRuntime } from "../lib/runtime-env";
+import { SynthesisRejected } from "./recovery";
 
 interface Options { smoke?: boolean; scheduled?: boolean }
 interface Dependencies {
@@ -56,20 +57,35 @@ export async function runReview(tenant: number, opts: Options = {}, deps: Depend
     }
     stage = "discovery";
     const cursor = state.cursor;
+    // A carried sweep can have listed the month before today's folder existed.
+    // Probe today afresh, rather than waiting another day to restart that sweep.
+    // Both passes share the original page cap; historical work is never reset.
+    const fresh = emptyCursor();
+    let freshPages = 0;
+    await discover(fresh, async (...args) => {
+      await check(); freshPages++;
+      return drive.list(...args);
+    }, Math.floor(LIMITS.pages / 2), async () => {
+      const ids = new Set(fresh.pending.map(file => file.id));
+      cursor.pending = [...fresh.pending, ...cursor.pending.filter(file => !ids.has(file.id))];
+      await store.save(token, { cursor });
+    }, slot.day);
     if (!cursor.folders.length && !cursor.pending.length) {
       const next = emptyCursor(); next.sweep = cursor.sweep + 1;
       Object.assign(cursor, next);
     }
     await discover(cursor, async (...args) => { await check(); return drive.list(...args); },
-      LIMITS.pages, async () => store.save(token, { cursor }));
+      LIMITS.pages - freshPages, async () => store.save(token, { cursor }));
 
-    const warnings: string[] = (cursor.gaps ?? []).map(gap =>
+    const warnings: string[] = [...(cursor.gaps ?? []), ...(fresh.gaps ?? [])].map(gap =>
       `${gap.id}: listing coverage gap (${gap.reason}); stale continuation retired, no report marked processed`);
+    if (fresh.folders.length) warnings.push("Today's priority listing is incomplete within the shared page budget; missing contributors are not proof of absent uploads");
     const reports: Report[] = [];
     let bytes = 0, reads = 0;
     const streamed = { remaining: LIMITS.bytes };
     // Examine only the initial queue, so a deferred entry cannot spin this run.
-    const pending = [...cursor.pending];
+    const pending = [...cursor.pending].sort((a, b) =>
+      Number(b.name.startsWith(`${slot.day}__`)) - Number(a.name.startsWith(`${slot.day}__`)));
     for (const f of pending) {
       await check();
       const prior = state.inventory[f.id];
@@ -124,7 +140,14 @@ export async function runReview(tenant: number, opts: Options = {}, deps: Depend
       warnings.push(`${id}: conflicting file IDs claim the same report/revision with different bytes; no promotion or processed receipt`);
       cursor.pending = cursor.pending.filter(p => p.id !== id);
     }
-    const eligible = reports.filter(r => !conflicts.has(r.id));
+    const valid = reports.filter(r => !conflicts.has(r.id));
+    const known = [...valid, ...Object.values(state.inventory)];
+    const superseded = valid.filter(r => known.some(p => p.reportId === r.reportId && p.revision > r.revision));
+    const supersededIds = new Set(superseded.map(r => r.id));
+    // Preserve original Drive files and older receipts, but do not synthesize
+    // an obsolete revision alongside its validated correction.
+    cursor.pending = cursor.pending.filter(f => !supersededIds.has(f.id));
+    const eligible = valid.filter(r => !supersededIds.has(r.id));
     for (const report of eligible.filter(report => report.status !== "complete")) {
       warnings.push(`Contributor coverage: ${report.id} research status ${report.status}; incomplete research is not a complete advisory review`);
     }
@@ -181,6 +204,7 @@ export async function runReview(tenant: number, opts: Options = {}, deps: Depend
         reportId: r.reportId, revision: r.revision, date: r.date, agent: r.agent,
       })),
       evidence, candidates: synthesis.candidates, missing,
+      synthesisExecution: synthesis.synthesisExecution,
       status: opts.smoke ? "smoke_verified" : !eligible.length ? warnings.length ? "input_errors_or_backlog" : "no_new_reports" :
         warnings.length || missing.length || evidence.some(e => !e.digest) ? "partial" : "reviewed_advisory",
       liveScheduled: !!opts.scheduled && isProductionRuntime(), smoke: !!opts.smoke,
@@ -188,6 +212,12 @@ export async function runReview(tenant: number, opts: Options = {}, deps: Depend
     const reviewId = await store.prepare(token, saved);
     return { ...await deliverPrepared(reviewId), root: ROOT, version: VERSION };
   } catch (e) {
+    if (stage === "synthesis" && e instanceof SynthesisRejected && !controller.signal.aborted) {
+      await store.deferRejected(token, e.attempts, e.retryAfterMs);
+      const deferred = await store.read();
+      return { status: deferred.last!.status, retryAt: deferred.recovery!.nextAt,
+        rejectedRounds: deferred.recovery!.rounds, attempts: deferred.recovery!.attempts };
+    }
     // Store only a bounded diagnostic, not provider response bodies/credentials.
     const message = e instanceof Error ? e.message : "";
     const known = /^(Google Drive HTTP \d+|Output byte read-back failed|Output identity\/parent mismatch|Daily insights paused or lease lost|Synthesis admission already consumed|Conflicting date folders|Drive response exceeded byte budget)$/.test(message);

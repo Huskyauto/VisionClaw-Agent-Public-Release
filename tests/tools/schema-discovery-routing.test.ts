@@ -7,7 +7,7 @@ import * as cap from "../../server/lib/tool-cap";
 import * as routing from "../../server/lib/tool-routing-context";
 import { requestWithModelToolRoster, isToolAllowedInModelRound } from "../../server/lib/model-tool-authorization";
 
-function loadRouter(deprecateInspection: boolean) {
+function loadRouter(deprecateInspection: boolean, withExports = false) {
   const mod = { exports: {} as any };
   vm.runInNewContext(transformSync(readFileSync("server/tool-router.ts", "utf8"), {
     loader: "ts", format: "cjs",
@@ -32,8 +32,45 @@ function loadRouter(deprecateInspection: boolean) {
       throw new Error(`Unexpected router dependency: ${name}`);
     },
   });
-  return mod.exports.routeTools;
+  return withExports ? mod.exports : mod.exports.routeTools;
 }
+
+test("all 18 current persona roles retain schema discovery in capped owner and customer menus", async () => {
+  // Current development role fixtures, not additional grants. The roster below
+  // deliberately contains only tools assumed already authorized by the caller.
+  const roles = [
+    "Personal Assistant", "Media Producer", "Vision Analyst", "Metrics Analyst",
+    "Customer Voice", "Strategist", "Knowledge Lead", "Brand Voice", "Intelligence",
+    "Deep Research", "Project Lead", "Energy Coach", "Designer", "Legal", "Operations",
+    "Wellness Coach ([Your Product])", "Growth Hacker — Acquisition & Experiments",
+    "UX Researcher — Voice of the User",
+  ];
+  const router = loadRouter(true, true);
+  const tools = [
+    "introspect_tools", "recall_context", "read_file", "delegate_task", "project",
+    "spark_send_message", "grok_send_message", "instinct_send_message",
+    ...Array.from({ length: 60 }, (_, i) => `filler_${i}`),
+  ].map(name => ({
+    type: "function", function: { name, description: name, parameters: { type: "object", properties: {} } },
+  }));
+  for (const [index, role] of roles.entries()) {
+    for (const tenantId of [1, 7]) {
+      const personaId = index + 1;
+      const routed = await router.routeTools(tools, [{ role: "user", content:
+        "Find the existing tool and inspect its exact schema before proceeding." }], {
+        tenantId, personaId, personaRole: role, maxTools: 40, forceCategories: ["business"],
+      });
+      const blocked = router.getPersonaBlockedTools(role);
+      const menu = routed.tools.filter((tool: any) => !blocked.has(tool.function.name));
+      let roster: string[] = [];
+      requestWithModelToolRoster({ tools: menu }, names => { roster = names; }, () => undefined);
+      assert.ok(roster.includes("introspect_tools"), `${personaId}/${role}/tenant ${tenantId}`);
+      assert.ok(roster.includes("read_file"), `${personaId}: runbook-reading path remains available`);
+      assert.ok(!roster.includes("exec"), "discovery must not invent owner shell access");
+      assert.ok(!roster.includes("test_api_keys"), "ordinary discovery must not invent diagnostic authority");
+    }
+  }
+});
 
 test("Felix can inspect schemas in the actual capped filing roster even if curator deprecates inspection", async () => {
   const tools = ["introspect_tools", "opportunity_bank_file", "owner_business_overview",

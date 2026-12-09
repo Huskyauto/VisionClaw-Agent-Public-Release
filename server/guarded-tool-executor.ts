@@ -1,6 +1,6 @@
 import { executeToolWithTimeout } from "./tools";
 import { tenantAccessAllowed } from "./lib/owner-only-access";
-import { checkToolRateLimitPaced, recordToolUsage, rateLimitAlternatesHint } from "./tool-rate-limiter";
+import { checkToolRateLimitPaced, reserveDriveToolUsage, recordToolUsage, rateLimitAlternatesHint } from "./tool-rate-limiter";
 import { getPersonaBlockedTools } from "./tool-router";
 
 import { logSilentCatch } from "./lib/silent-catch";
@@ -231,13 +231,15 @@ export async function executeGuardedTool(
   // for a slot instead of failing the call — Felix's research runs were dying
   // on web_fetch 8/8-per-minute here while the dispatcher middleware already
   // paced. Hour/day ceilings still hard-deny.
-  const rateCheck = await checkToolRateLimitPaced(tenantId, toolName, ctx.signal);
+  const rateCheck = toolName === "google_drive"
+    ? await reserveDriveToolUsage(tenantId, ctx.signal)
+    : await checkToolRateLimitPaced(tenantId, toolName, ctx.signal);
   if (ctx.signal?.aborted) return { error: "Trusted execution deadline exceeded before dispatch" };
   if (!rateCheck.allowed) {
     console.warn(`[guarded-exec] RATE LIMITED: tool=${toolName} tenant=${tenantId} via=${ctx.invokedVia} reason=${rateCheck.reason}`);
     return { error: `RATE LIMITED: ${rateCheck.reason}${rateLimitAlternatesHint(toolName, rateCheck.window)}` };
   }
-  recordToolUsage(tenantId, toolName);
+  if (toolName !== "google_drive") recordToolUsage(tenantId, toolName);
 
   // R74.13z-quint+7 SECURITY (Tier-1 #8): unified approval gate. main_chat
   // already runs its own (richer, SSE-streamed) gate and passes
@@ -331,7 +333,7 @@ export async function executeGuardedTool(
       // calls without a roster retain their established direct-call arguments.
       ...trustedConversationScope(ctx.conversationId, hasModelToolRoster),
     };
-    if (toolName === "business_pilot") {
+    if (toolName === "business_pilot" || toolName === "inspect_playbook_package") {
       // No model-authored channel, identity or boolean can authorize pilot access.
       Object.assign(execArgs, { _personaId: ctx.personaId, _conversationId: ctx.conversationId });
       authorizePilotInvocation(execArgs, {

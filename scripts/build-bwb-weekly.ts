@@ -54,6 +54,20 @@ import { sanitizeSpawnEnv } from "../server/safety/spawn-env-guard";
 import { isProductionRuntime } from "../server/lib/runtime-env";
 import { openCheckpoints } from "../server/agentic/pipeline-checkpoint";
 import { setBwbPhase, updateBwbChapters, bumpBwbHeartbeat } from "../server/lib/bwb-job-progress";
+import { withTenantContext } from "../server/lib/tenant-context";
+import { withProtectedWorkflowQuota } from "../server/lib/protected-workflow-quota";
+import { ADMIN_TENANT_ID } from "../server/tenant-constants";
+import {
+  BWB_CANCEL_EXIT_CODE,
+  BWB_CANCEL_UNCERTAIN_EXIT_CODE,
+  BwbCancelError,
+  createBwbCancellationController,
+  isBwbCancelError,
+  isBwbCancelExitCode,
+  isBwbCancelStateUnreadableError,
+  spawnBwbChildWithCancel,
+  type BwbCancellationController,
+} from "../server/lib/bwb-cancel";
 
 // Scenes-per-chapter on the GitHub render farm (mirror DEFAULT_CHAPTER_SIZE in
 // scripts/lib/github-render-farm.ts) so the live progress card shows the same
@@ -70,7 +84,7 @@ const DEFAULT_INTRO_NARRATION =
   "Hey, this is Bob — and this is my weekly Built With Bob wellness journey recap.";
 const DEFAULT_PLAYLIST = "The Build";
 const TITLE_MAX = 60;
-const TENANT_ID = Number(process.env.ADMIN_TENANT_ID) || 1;
+const TENANT_ID = ADMIN_TENANT_ID;
 
 interface WeeklyConfig {
   weekLabel: string;
@@ -91,6 +105,18 @@ interface WeeklyConfig {
 function fail(msg: string): never {
   console.error(`\n[build-bwb-weekly] FAIL: ${msg}\n`);
   process.exit(1);
+}
+
+function effectiveGithubToken(): string | undefined {
+  return process.env.GITHUB_PERSONAL_ACCESS_TOKEN_2 || process.env.GITHUB_TOKEN || undefined;
+}
+
+function requireBwbCredential(envName: "ELEVENLABS_API_KEY" | "FISH_AUDIO_API_KEY", purpose: string): void {
+  if (process.env[envName]) return;
+  fail(
+    `${envName} is not configured; ${purpose} cannot start. ` +
+      `Add ${envName} to the workspace/deployment secrets and retry. Do not paste the key into logs or chat.`,
+  );
 }
 
 function parseUrls(raw: string): string[] {
@@ -251,6 +277,7 @@ async function planScript(
   cfg: WeeklyConfig,
   transcripts: { title: string; transcript: string; clipDate?: string | null; slot?: string | null }[],
   extraPhotos: { name: string; hint?: string; localPath: string }[] = [],
+  cancel?: BwbCancellationController,
 ): Promise<VideoScript> {
   const targetScenes = Math.max(12, Math.round(cfg.targetMinutes * 4), transcripts.length * 2 + 1);
   // Label each clip with its date + time-of-day slot (the transcripts arrive
@@ -420,6 +447,7 @@ Return STRICT JSON only (no markdown):
     weightViolations = [];
 
     for (let attempt = 1; attempt <= MAX_PLAN_ATTEMPTS; attempt++) {
+      await cancel?.check("planning");
       const res = await runLlmTask({
         prompt: corrective
           ? `${prompt}\n\nCORRECTION — your previous draft was REJECTED by a fail-closed guard. Fix ONLY the issue(s) below and resend the COMPLETE JSON (all scenes):\n${corrective}`
@@ -439,7 +467,12 @@ Return STRICT JSON only (no markdown):
         maxTokens: 12_000,
         timeoutMs: 120_000,
         tenantId: TENANT_ID,
+        signal: cancel?.signal,
       });
+      if (cancel?.isCancelled()) {
+        cancel.markUncertain("script planning interrupted mid-request");
+        throw new BwbCancelError("planning", cancel.getReason() || "Cancelled during script planning", true);
+      }
 
       if (!res.success || !res.json) {
         planError = `did not return valid JSON (${res.error || "no json"})`;
@@ -601,12 +634,112 @@ Return STRICT JSON only (no markdown):
   };
 }
 
+/**
+ * Protect the standalone builder too, using the resolved config that this exact
+ * run will consume. The tool/orchestrator checks remain useful at their
+ * boundaries; this one runs before opening checkpoints or starting any paid
+ * transcript/planning work.
+ */
+async function runWeeklyReadiness(cfg: WeeklyConfig): Promise<void> {
+  const { preflightWeeklyRecap } = await import("./lib/bwb-recap-preflight");
+  const githubToken = effectiveGithubToken();
+  const configuredBackend = (process.env.BWB_RENDER_BACKEND || "github").toLowerCase();
+  // The renderer's established behavior is local for an explicit local value
+  // OR an unrecognized value; only github selects the farm.
+  const renderBackend = configuredBackend === "github" ? "github" : "local";
+  const report = preflightWeeklyRecap({
+    currentWeight: cfg.currentWeight,
+    totalLost: cfg.totalLost,
+    startWeight: cfg.startWeight,
+    renderBackend,
+    haveGithubPat: !!githubToken,
+    voiceId: process.env.BWB_VOICE || FISH_VOICE_BOB_DIRECT,
+    voiceOverrideOk: process.env.BWB_VOICE_OVERRIDE_OK === "1",
+    source: cfg.source,
+    haveUrls: cfg.urls.length > 0,
+    driveFolderId: process.env.BWB_DRIVE_FOLDER_ID,
+    ownerEmail:
+      process.env.ADMIN_ALERT_EMAIL ||
+      process.env.SITE_CONTACT_EMAIL ||
+      process.env.SITE_OWNER_EMAIL ||
+      process.env.BWB_OWNER_EMAIL ||
+      process.env.OWNER_EMAIL ||
+      process.env.OWNER_ALERT_EMAIL,
+    weekStart: process.env.BWB_WEEK_START,
+    weekEnd: process.env.BWB_WEEK_END,
+    isProd: isProductionRuntime(),
+    allowWeightless: process.env.BWB_ALLOW_WEIGHTLESS === "1",
+  });
+  if (!report.ok) {
+    fail(
+      `${report.summary} ` +
+        report.blocking.map((check) => `${check.label}: ${check.fix || check.detail}`).join(" "),
+    );
+  }
+  if (!process.env.DRY_RUN) {
+    requireBwbCredential("FISH_AUDIO_API_KEY", "rendering this recap in Bob's strict Fish voice");
+  }
+  if (renderBackend === "github" && githubToken) {
+    const { checkBwbFarmReadiness } = await import("./lib/bwb-farm-readiness");
+    await checkBwbFarmReadiness(
+      githubToken,
+      process.env.GH_RENDER_REPO || "Huskyauto/VisionClaw-Agent",
+    );
+  }
+  console.log(`[build-bwb-weekly] ${report.summary}`);
+}
+
+/**
+ * Provider keys are required only if this retry will actually invoke the Scribe
+ * path. The stage checkpoint and per-clip transcript units are the same reuse
+ * surfaces consumed by the following `ck.stage`/extractor calls.
+ */
+function hasReusableTranscriptInput(
+  cfg: WeeklyConfig,
+  checkpoints: { reused(stage: string, unitKey?: string): boolean; artifact<T = any>(stage: string, unitKey?: string): T | undefined },
+  driveSourceKey: string,
+): boolean {
+  const stageArtifact = checkpoints.artifact<{ transcripts?: any[] }>("transcription", driveSourceKey);
+  if (checkpoints.reused("transcription", driveSourceKey)) {
+    if (cfg.source !== "drive") return true;
+    try {
+      assertCompleteDriveTranscripts(cfg.driveClips ?? [], stageArtifact?.transcripts ?? []);
+      return true;
+    } catch {
+      // The same completeness guard on the actual stage treats this as stale.
+    }
+  }
+
+  const expected = cfg.source === "drive"
+    ? (cfg.driveClips ?? []).map((clip) => ({
+        url: `https://drive.google.com/file/d/${clip.fileId}/view`,
+        videoId: clip.fileId,
+      }))
+    : cfg.urls.map((url) => ({ url }));
+  return expected.length > 0 && expected.every(({ url, videoId }) => {
+    const cached = checkpoints.artifact<any>("transcript_unit", `${driveSourceKey}:${url}`);
+    return cached?.url === url && !!cached.transcript?.trim() && (!videoId || cached.videoId === videoId);
+  });
+}
+
 async function main() {
+  // A production-worker smoke probe is intentionally isolated from the normal
+  // weekly path: no readiness probes, checkpoint work, or live media work.
+  if (process.argv.includes("--verify-runtime")) {
+    await (await import("./lib/bwb-runtime-smoke")).verifyBwbWorkerRuntime();
+    return;
+  }
+
   // Keep the live row warm against the 20-min stale-job reaper during long phases
   // that have no other DB write (multi-clip transcription, LLM script-writing).
   // unref() so it never keeps the process alive; cleared before exit.
-  const heartbeat = setInterval(() => { void bumpBwbHeartbeat(); }, 3 * 60 * 1000);
+  const cancel = createBwbCancellationController();
+  const heartbeat = setInterval(() => {
+    if (!cancel.isCancelled()) void bumpBwbHeartbeat();
+  }, 3 * 60 * 1000);
   heartbeat.unref?.();
+  try {
+  await cancel.check("discovery", { forceDb: true });
 
   // AUTO-PIN the week window (2026-07-12, after the W28 wrong-window incident):
   // when NEITHER BWB_WEEK_START nor BWB_WEEK_END is supplied, resolve the default
@@ -633,6 +766,8 @@ async function main() {
 
   await setBwbPhase("Discovering this week's clips");
   const cfg = await loadConfig();
+  await cancel.check("post_discovery", { forceDb: true });
+  await runWeeklyReadiness(cfg);
   const sourceCount = cfg.source === "drive" ? cfg.driveClips?.length ?? 0 : cfg.urls.length;
   console.log(`[build-bwb-weekly] ${cfg.weekLabel} — ${sourceCount} clip(s) from ${cfg.source}, playlist "${cfg.playlist}", target ${cfg.targetMinutes}min`);
 
@@ -712,6 +847,11 @@ async function main() {
       `[build-bwb-weekly] jobKey="${jobKey}" (${winSuffix ? "ISO week + pinned window — a different BWB_WEEK_START/END gets its OWN manifest" : "ISO week"}) — will REUSE this run's already-produced transcripts/script/images/audio if present. Set BWB_FRESH=1 for a clean rebuild.`,
     );
   }
+  // Explicit cache-reset modes intentionally discard completed checkpoint
+  // stages. Check transcription readiness before BWB_PURGE can delete records.
+  if (process.env.BWB_PURGE === "1" || process.env.BWB_FRESH === "1") {
+    requireBwbCredential("ELEVENLABS_API_KEY", "transcribing this fresh recap");
+  }
   // BWB_PURGE=1 — delete ALL persisted checkpoint manifests for this ISO week
   // (pure key + every window-suffixed variant) BEFORE opening checkpoints, so
   // this run provably starts clean and NOTHING from a prior same-week run
@@ -730,6 +870,9 @@ async function main() {
   });
 
   const driveSourceKey = cfg.source === "drive" ? weeklySourceKey(cfg.driveClips ?? []) : "";
+  if (!hasReusableTranscriptInput(cfg, ck, driveSourceKey)) {
+    requireBwbCredential("ELEVENLABS_API_KEY", "transcribing clips that are not covered by reusable transcript checkpoints");
+  }
   const inputRecovery = createBwbRecovery(`week-${createHash("sha256").update(jobKey + driveSourceKey).digest("hex").slice(0, 32)}`);
   const inputReceipt = await inputRecovery.json("selected-inputs.json", {
     jobKey, driveSourceKey, driveClips: cfg.driveClips, urls: cfg.urls,
@@ -760,8 +903,14 @@ async function main() {
     async () => {
       const { transcripts, failures } =
         cfg.source === "drive"
-          ? await extractWeeklyDriveTranscripts(cfg.driveClips ?? [], backupTranscript, cachedTranscript)
-          : await extractWeeklyTranscripts(cfg.urls, backupTranscript, cachedTranscript);
+          ? await extractWeeklyDriveTranscripts(cfg.driveClips ?? [], backupTranscript, cachedTranscript, {
+              checkCancel: (stage) => cancel.check(stage),
+              signal: cancel.signal,
+            })
+          : await extractWeeklyTranscripts(cfg.urls, backupTranscript, cachedTranscript, {
+              checkCancel: (stage) => cancel.check(stage),
+              signal: cancel.signal,
+            });
       if (transcripts.length === 0) {
         fail(`No transcripts extracted. Failures:\n${failures.map((f) => `  - ${f.url}: ${f.error}`).join("\n")}`);
       }
@@ -827,6 +976,7 @@ async function main() {
   }
   let extraPhotos: { name: string; hint?: string; localPath: string; driveName: string }[] = [];
   if (photoSpecs.length) {
+    await cancel.check("photo_fetch", { forceDb: true });
     await setBwbPhase(`Fetching ${photoSpecs.length} supplied photo(s) from Drive`);
     try {
       extraPhotos = await fetchBwbPhotos(photoSpecs);
@@ -856,6 +1006,7 @@ async function main() {
         .slice(0, 12)
     : "";
 
+  await cancel.check("pre_planning", { forceDb: true });
   await setBwbPhase("Writing the weekly story (AI)");
   // STAGE: planning — checkpointed with the script JSON path. On a retry the
   // synthesized script is reused (skips the Opus planning call) AS LONG AS the
@@ -869,7 +1020,7 @@ async function main() {
       verify: (_s, p) => !!p && existsSyncEIO(p),
     },
     async () => {
-      const s = await planScript(cfg, planTranscripts, extraPhotos);
+      const s = await planScript(cfg, planTranscripts, extraPhotos, cancel);
       s.videoId = weeklyVideoId(s.videoId, driveSourceKey);
       console.log(`[build-bwb-weekly] script: "${s.title}" — ${s.scenes.length} scenes`);
       const out = path.join("data/youtube/scripts", `${s.videoId}.json`);
@@ -945,7 +1096,7 @@ async function main() {
       `[build-bwb-weekly] unrecognized BWB_RENDER_BACKEND="${backend}" — expected "github" or "local"; using the local builder.`,
     );
   }
-  const haveGithubPat = !!(process.env.GITHUB_PERSONAL_ACCESS_TOKEN_2 || process.env.GITHUB_TOKEN);
+  const haveGithubPat = !!effectiveGithubToken();
   let useGithub = backend === "github";
   if (useGithub && !haveGithubPat) {
     if (isProductionRuntime()) {
@@ -966,7 +1117,7 @@ async function main() {
     );
     useGithub = false;
   }
-  let renderScript = useGithub ? "scripts/bwb-render-github.ts" : "scripts/build-bwb-video.ts";
+  let renderBackend: "github" | "local" = useGithub ? "github" : "local";
 
   // Run a render backend as a child process, CAPTURING its output (instead of a
   // bare `stdio:"inherit"`) so that (a) a silent/early crash leaves a quotable
@@ -977,11 +1128,16 @@ async function main() {
   // DB progress card (setBwbPhase / the heartbeat), not stdout, so nothing
   // user-facing regresses. The weekly recap is narrated in Bob's OWN Fish voice
   // clone (not the default "onyx" mapping) unless BWB_VOICE is pinned.
-  const runRender = (script: string): { code: number; out: string } => {
+  const runRender = async (backend: "github" | "local"): Promise<{ code: number; out: string; cancelled: boolean; uncertain: boolean }> => {
+    await cancel.check("render_handoff", { forceDb: true });
+    const script = backend === "github" ? "scripts/bwb-weekly-render-github.ts" : "scripts/bwb-weekly-render-local.ts";
     const r = bwbScriptCommand(script);
-    const res = spawnSync(r.cmd, r.args, {
-      encoding: "utf8",
+    const res = await spawnBwbChildWithCancel({
+      cmd: r.cmd,
+      cmdArgs: r.args,
       maxBuffer: 64 * 1024 * 1024,
+      controller: cancel,
+      stage: `render_${backend}`,
       env: {
         ...sanitizeSpawnEnv(process.env),
         SCRIPT: outPath,
@@ -991,11 +1147,9 @@ async function main() {
         BWB_VOICE: process.env.BWB_VOICE || FISH_VOICE_BOB_DIRECT,
         // Only the GitHub backend gates delivery on DELIVER=true; the local
         // in-process builder always delivers + writes the same result sidecar.
-        ...(script.includes("bwb-render-github") ? { DELIVER: "true" } : {}),
+        ...(backend === "github" ? { DELIVER: "true" } : {}),
       },
     });
-    if (res.stdout) process.stdout.write(res.stdout);
-    if (res.stderr) process.stderr.write(res.stderr);
     const out = [
       res.error ? `spawn error: ${res.error.message}` : "",
       res.stderr || "",
@@ -1003,19 +1157,26 @@ async function main() {
     ]
       .join("\n")
       .trim();
-    return { code: res.status ?? 1, out };
+    return { code: res.status ?? 1, out, cancelled: res.cancelled, uncertain: res.uncertain };
   };
 
+  await cancel.check("render_handoff", { forceDb: true });
   console.log(
-    `[build-bwb-weekly] handing off to ${renderScript} ` +
+    `[build-bwb-weekly] handing off to ${renderBackend} ` +
       `(${useGithub ? "GitHub Actions render farm — parallel chapters" : "local in-process builder"}) …\n`,
   );
   await setBwbPhase(
     useGithub ? "Rendering chapters on the GitHub farm" : "Rendering locally (in-process)",
   );
-  let { code, out } = runRender(renderScript);
+  let { code, out, cancelled: renderCancelled, uncertain: renderUncertain } = await runRender(renderBackend);
   let farmReason = "";
   const inProd = isProductionRuntime();
+
+  if (renderCancelled || isBwbCancelExitCode(code) || cancel.isCancelled()) {
+    const isUncertain = renderUncertain || code === BWB_CANCEL_UNCERTAIN_EXIT_CODE || cancel.isUncertain();
+    console.error(`[build-bwb-weekly] CANCELLED${isUncertain ? " (uncertain in-flight outcome)" : ""} — stopping without retry, local fallback, or checkpoint cleanup.`);
+    process.exit(isUncertain ? BWB_CANCEL_UNCERTAIN_EXIT_CODE : BWB_CANCEL_EXIT_CODE);
+  }
 
   // RESILIENCE (Bob 2026-06-07, revised): how we recover from a failed GitHub
   // render-farm handoff depends on WHERE we run — because the local in-process
@@ -1035,22 +1196,32 @@ async function main() {
     // Preserve the FARM's real reason — it is the primary failure. Losing it is
     // why every alert used to read "render failed — Node.js vX" with no cause.
     farmReason = renderFailureReason(out) || `farm backend exited ${code}`;
-    if (inProd && classifyTransientFailure({ stderr: farmReason })) {
+    if (inProd && classifyTransientFailure({ status: code, stderr: farmReason })) {
+      await cancel.check("render_farm_retry", { forceDb: true });
       console.error(
         `[build-bwb-weekly] GitHub render farm failed (exit ${code}) — ${farmReason}; ` +
           `retrying the farm once (prod: the local fallback is disabled — it would die on the Reserved VM and strand a zombie card).`,
       );
       await setBwbPhase("Render farm failed — retrying the farm");
-      ({ code, out } = runRender(renderScript));
+      ({ code, out, cancelled: renderCancelled, uncertain: renderUncertain } = await runRender(renderBackend));
+      if (renderCancelled || isBwbCancelExitCode(code) || cancel.isCancelled()) {
+        const isUncertain = renderUncertain || code === BWB_CANCEL_UNCERTAIN_EXIT_CODE || cancel.isUncertain();
+        process.exit(isUncertain ? BWB_CANCEL_UNCERTAIN_EXIT_CODE : BWB_CANCEL_EXIT_CODE);
+      }
       if (code !== 0) farmReason = renderFailureReason(out) || farmReason;
     } else if (!inProd && process.env.BWB_NO_LOCAL_FALLBACK !== "1" && !farmReason.includes("BWB recovery paused:")) {
+      await cancel.check("render_local_fallback", { forceDb: true });
       console.error(
         `[build-bwb-weekly] GitHub render farm failed (exit ${code}) — ${farmReason}; ` +
           `falling back to the LOCAL in-process builder (dev workspace).`,
       );
       await setBwbPhase("Render farm failed — rendering locally (fallback)");
-      renderScript = "scripts/build-bwb-video.ts";
-      ({ code, out } = runRender(renderScript));
+      renderBackend = "local";
+      ({ code, out, cancelled: renderCancelled, uncertain: renderUncertain } = await runRender(renderBackend));
+      if (renderCancelled || isBwbCancelExitCode(code) || cancel.isCancelled()) {
+        const isUncertain = renderUncertain || code === BWB_CANCEL_UNCERTAIN_EXIT_CODE || cancel.isUncertain();
+        process.exit(isUncertain ? BWB_CANCEL_UNCERTAIN_EXIT_CODE : BWB_CANCEL_EXIT_CODE);
+      }
     }
   }
 
@@ -1062,15 +1233,15 @@ async function main() {
   if (code !== 0) {
     const localWhy = renderFailureReason(out) || `render backend exited ${code}`;
     let reason: string;
-    if (farmReason && renderScript.includes("bwb-render-github")) {
+    if (farmReason && renderBackend === "github") {
       // We stayed on the farm (prod retried it once; or BWB_NO_LOCAL_FALLBACK).
       // The farm reason IS the cause — do NOT mislabel it as a "local fallback".
       reason = `GitHub render preparation or execution failed: ${farmReason}`;
     } else if (farmReason) {
       // Dev path: the farm failed, then the local fallback builder failed too.
-      reason = `GitHub render farm: ${farmReason}  ||  local fallback (${renderScript}): ${localWhy}`;
+      reason = `GitHub render farm: ${farmReason}  ||  local fallback (${renderBackend}): ${localWhy}`;
     } else {
-      reason = `render failed (${renderScript}) — ${localWhy}`;
+      reason = `render failed (${renderBackend}) — ${localWhy}`;
     }
     console.error(`[build-bwb-weekly] FAIL: ${reason}`);
     process.exit(code);
@@ -1157,6 +1328,10 @@ async function main() {
     }
   }
   process.exit(code);
+  } finally {
+    clearInterval(heartbeat);
+    cancel.dispose();
+  }
 }
 
 // Only run when invoked directly (so importing findWeightViolations for tests
@@ -1169,4 +1344,19 @@ async function main() {
 const isMain =
   process.env.BWB_RUN_AS_MAIN === "1" ||
   import.meta.url === pathToFileURL(process.argv[1] || "").href;
-if (isMain) main().catch((e) => fail(e?.message || String(e)));
+// The owner-only weekly tool launches a new OS process: the authenticated chat
+// scope cannot cross that boundary. Establish ownership here, never by relaxing
+// the shared media resolver or trusting a caller-supplied tenant environment.
+if (isMain) withTenantContext(
+  { tenantId: TENANT_ID, source: "background-job" },
+  () => withProtectedWorkflowQuota("bwb-weekly", main),
+).catch((e) => {
+  if (isBwbCancelError(e)) {
+    console.error(`[build-bwb-weekly] CANCELLED${e.uncertainInFlight ? " (uncertain in-flight outcome)" : ""}: ${e.message}`);
+    process.exit(e.uncertainInFlight ? BWB_CANCEL_UNCERTAIN_EXIT_CODE : BWB_CANCEL_EXIT_CODE);
+  }
+  if (isBwbCancelStateUnreadableError(e)) {
+    fail(`BWB recovery paused: ${e.message}`);
+  }
+  fail(e?.message || String(e));
+});

@@ -72,5 +72,5 @@ test("catalog embedding writes compare the content they were generated from", ()
 
   assert.match(embeddings, /expectedKnowledgeContent/);
   assert.match(embeddings, /LEFT\(title \|\| ' ' \|\| content,\s*6000\) = \$\{expectedKnowledgeContent\}/);
-  assert.match(refresh, /storeEmbeddingVec\("agent_knowledge", row\.id, emb, \{ expectedKnowledgeContent: text \}\)/);
+  assert.match(refresh, /storeEmbeddingVec\("agent_knowledge", row\.id, emb, \{\s*tenantId: Number\(row\.tenant_id\),\s*expectedKnowledgeContent: text,/);
 });

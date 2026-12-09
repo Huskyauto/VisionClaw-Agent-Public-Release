@@ -14,7 +14,7 @@ async function ocr(p: string) {
   const b64 = buf.toString("base64");
   const t0 = Date.now();
   const resp = await client.messages.create({
-    model: "claude-sonnet-4-5",
+    model: "claude-sonnet-5",
     max_tokens: 4000,
     messages: [{
       role: "user",

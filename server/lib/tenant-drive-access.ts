@@ -1,4 +1,5 @@
 import path from "node:path";
+import { ADMIN_TENANT_ID } from "../tools/lib/tenant-constants";
 
 export type DriveAccessMetadata = {
   id: string;
@@ -12,6 +13,15 @@ export type DriveAccessMetadata = {
 export const ADMIN_DRIVE_ARTIFACT_RE = /^(?:__(?:admin[-_]|VisionClaw-Admin[-_])|(?:visionclaw-backup|memory-snapshot)-\d{4}-\d{2}-\d{2}.*\.json$|VisionClaw Backups$|Memory Snapshots$)/i;
 const DRIVE_ID_RE = /^[A-Za-z0-9_-]{1,180}$/;
 
+/** Existing owner collaboration sources. These are READ grants, never write/share grants. */
+export function ownerSharedDriveReadRoots(tenantId: number): readonly string[] {
+  return tenantId === ADMIN_TENANT_ID ? [
+    "1mQC-fBhmQ-6fDHVjgMy82TM6k7bxHN2w", // No Hype Website
+    "1DIoxMTB5BY-QAVBKELwO3k9s0L8K5cKA", // Daily AI Insights
+    "1QTlcAAOZS-tBACxRmv-xz6mV5qNAS6Cb", // Storefront Build Insights
+  ] : [];
+}
+
 export function assertDriveTenant(tenantId: unknown): asserts tenantId is number {
   if (!Number.isSafeInteger(tenantId) || Number(tenantId) <= 0) throw new Error("Drive requires a valid trusted tenant");
 }
@@ -23,12 +33,14 @@ export function driveParentQuery(roots: readonly string[]): string {
   return `(${roots.map(id => `'${id}' in parents`).join(" or ")})`;
 }
 
-/** Folder IDs must come from server-managed tenant/project records, never tool arguments. */
+/** Membership must come from server-managed tenant/project records, never tool arguments. */
 export async function authorizeTenantDriveFile(
   tenantId: unknown,
   fileId: unknown,
   deps: {
-    getRoots: (tenantId: number) => Promise<string[]>;
+    getRoots?: (tenantId: number) => Promise<string[]>;
+    /** Indexed membership avoids loading an unbounded folder registry into a provider query. */
+    isRoot?: (tenantId: number, id: string) => Promise<boolean>;
     readMetadata: (id: string) => Promise<DriveAccessMetadata>;
   },
 ): Promise<DriveAccessMetadata> {
@@ -37,8 +49,8 @@ export async function authorizeTenantDriveFile(
   let expired = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const check = async () => {
-    const roots = await deps.getRoots(tenantId);
-    driveParentQuery(roots);
+    const roots = deps.isRoot ? [] : await deps.getRoots!(tenantId);
+    if (!deps.isRoot) driveParentQuery(roots);
     const owned = new Set(roots);
     const seen = new Set<string>();
     const queue = [{ id: fileId, depth: 0 }];
@@ -56,7 +68,9 @@ export async function authorizeTenantDriveFile(
         throw new Error("Drive file metadata is unavailable or restricted");
       }
       subject ||= meta;
-      if (owned.has(node.id)) return subject;
+      const isOwned = deps.isRoot ? await deps.isRoot(tenantId, node.id) : owned.has(node.id);
+      if (expired) throw new Error("Drive ownership verification timed out");
+      if (isOwned) return subject;
       if (!Array.isArray(meta.parents) || meta.parents.some(id => !DRIVE_ID_RE.test(id))) {
         throw new Error("Drive file ownership is unavailable");
       }

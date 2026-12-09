@@ -1,6 +1,6 @@
 {
   "name": "visionclaw-agent",
-  "version": "138.0.0-sec",
+  "version": "139.0.0-sec",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -107,6 +107,7 @@
     "qs": "^6.16.0",
     "rollup": "^4.59.0",
     "sharp": "^0.35.5",
+    "smol-toml": "^1.9.1",
     "source-map-js": "^1.2.2",
     "stripe": "^20.4.1",
     "stripe-replit-sync": "^1.0.0",

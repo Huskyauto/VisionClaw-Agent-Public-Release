@@ -382,9 +382,9 @@ ${JSON.stringify(logs.slice(0, 30).map((l: any) => ({ reference: `TASK-${l.id}`,
       const { getAvailableModels } = await import("../providers");
       const availableModels = await getAvailableModels();
       const settings = await storage.getSettings();
-      let model = settings?.defaultModel || "gpt-5";
+      let model = settings?.defaultModel || "gpt-5.4";
       if (model === "auto") {
-        model = availableModels.find((m: any) => m.id === "gpt-5" || m.id === "gpt-5.6-sol")?.id || "gpt-5";
+        model = availableModels.find((m: any) => m.id === "gpt-5.4" || m.id === "gpt-5.6-sol")?.id || "gpt-5.4";
       }
 
       const { result: resp, usedModel } = await executeWithFailover(

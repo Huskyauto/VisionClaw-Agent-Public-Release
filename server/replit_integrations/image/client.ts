@@ -1,7 +1,8 @@
-import { GoogleGenAI, Modality } from "@google/genai";
+import { GoogleGenAI } from "@google/genai";
 import { cachedString } from "../../cache-gate";
 import { decideImageQuality, logQualityDecision, type ImagePurpose } from "../../image-quality-decider";
 import { generateCheaperImage } from "../../lib/cheaper-inference-images";
+import { assertModelNotRetiring } from "../../../shared/model-retirement-policy";
 
 export const ai = new GoogleGenAI({
   apiKey: process.env.AI_INTEGRATIONS_GEMINI_API_KEY,
@@ -12,7 +13,7 @@ export const ai = new GoogleGenAI({
 });
 
 export type ImageQuality = "fast" | "high";
-export type ImageModel = "auto" | "gpt-image-2" | "gemini" | "dalle-3" |
+export type ImageModel = "auto" | "gpt-image-2" | "gemini" |
   "cheaperinference/nano-banana" | "cheaperinference/grok-imagine";
 export type ImageSize = "1024x1024" | "1024x1536" | "1536x1024" | "1792x1024" | "auto";
 
@@ -30,7 +31,7 @@ export interface GenerateImageOptions {
   hasTextInImage?: boolean;
   callerLabel?: string;
   // R99.1 — Reference image paths. When non-empty AND a refs-capable model
-  // (gpt-image-2) is selected, the call is routed through the OpenAI Images
+  // (gpt-image-2 legacy selection) is selected, the call is routed through OpenAI Images
   // Edit endpoint (multipart, image[] array) so the model can SEE the
   // references rather than reading a text description of them. Caching is
   // bypassed for refs-edit calls since each scene's reference set is unique.
@@ -38,55 +39,46 @@ export interface GenerateImageOptions {
   // input image costs input tokens — 4 is the sweet spot for character +
   // environment continuity at acceptable latency/cost).
   referenceImagePaths?: string[];
+  /** Optional abort signal for cooperative cancellation (no fallback cascade on abort). */
+  signal?: AbortSignal;
 }
 
 const REFS_EDIT_MAX_IMAGES = 4;
 const REFS_EDIT_MAX_BYTES_PER_IMAGE = 8 * 1024 * 1024;
 
-async function generateImageGemini(prompt: string): Promise<string> {
-  const response = await ai.models.generateContent({
-    model: "gemini-2.5-flash-image",
-    contents: [{ role: "user", parts: [{ text: prompt }] }],
-    config: {
-      responseModalities: [Modality.TEXT, Modality.IMAGE],
-    },
-  });
-  const candidate = response.candidates?.[0];
-  const imagePart = candidate?.content?.parts?.find(
-    (part: { inlineData?: { data?: string; mimeType?: string } }) => part.inlineData
-  );
-  if (!imagePart?.inlineData?.data) throw new Error("No image data in Gemini response");
-  const mimeType = imagePart.inlineData.mimeType || "image/png";
-  return `data:${mimeType};base64,${imagePart.inlineData.data}`;
+async function generateImageGemini(_prompt: string): Promise<string> {
+  throw new Error("Google image generation requires a verified Interactions adapter for gemini-3.1-flash-lite-image; the retired generateContent image route is disabled. Select the supported OpenAI or an already authorized image lane.");
 }
 
-// R64.D — gpt-image-2: OpenAI's latest image model. Token-priced (input + output
-// image tokens). Higher quality than gpt-image-1 / dall-e-3 for product shots,
-// realistic humans, and embedded text. Requires Verified Organization on the
-// OpenAI dashboard. Returns b64_json (no url field).
-async function generateImageGptImage2(prompt: string, size: ImageSize = "1024x1024"): Promise<string> {
+// Legacy gpt-image-2 selection now routes to the currently supported Sunburst
+// model; the Image API response parser remains b64_json (no url field).
+const OPENAI_IMAGE_MODEL = "gpt-image-2.6-sunburst";
+
+async function generateImageGptImage2(prompt: string, size: ImageSize = "1024x1024", signal?: AbortSignal): Promise<string> {
   const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) throw new Error("gpt-image-2 unavailable: no OPENAI_API_KEY");
-  // gpt-image-2 only accepts square or its own portrait/landscape — coerce dall-e-3-style sizes.
+  if (!apiKey) throw new Error(`${OPENAI_IMAGE_MODEL} unavailable: no OPENAI_API_KEY`);
+  assertModelNotRetiring(OPENAI_IMAGE_MODEL);
+  // Preserve the existing square/portrait/landscape size policy.
   const apiSize = size === "1792x1024" ? "1536x1024" : size === "auto" ? "1024x1024" : size;
   const resp = await fetch("https://api.openai.com/v1/images/generations", {
     method: "POST",
     headers: { "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json" },
     body: JSON.stringify({
-      model: "gpt-image-2",
+      model: OPENAI_IMAGE_MODEL,
       prompt: prompt.slice(0, 4000),
       n: 1,
       size: apiSize,
     }),
+    signal,
   });
   if (!resp.ok) {
     const errBody = await resp.text().catch(() => "");
-    throw new Error(`gpt-image-2 API error ${resp.status}: ${errBody.slice(0, 220)}`);
+    throw new Error(`${OPENAI_IMAGE_MODEL} API error ${resp.status}: ${errBody.slice(0, 220)}`);
   }
   const data = await resp.json() as { data?: { b64_json?: string }[]; usage?: { total_tokens?: number } };
   const b64 = data.data?.[0]?.b64_json;
-  if (!b64) throw new Error("No image data in gpt-image-2 response");
-  if (data.usage?.total_tokens) console.log(`[image-gen] gpt-image-2 used ${data.usage.total_tokens} tokens`);
+  if (!b64) throw new Error(`No image data in ${OPENAI_IMAGE_MODEL} response`);
+  if (data.usage?.total_tokens) console.log(`[image-gen] ${OPENAI_IMAGE_MODEL} used ${data.usage.total_tokens} tokens`);
   return `data:image/png;base64,${b64}`;
 }
 
@@ -99,16 +91,18 @@ async function generateImageGptImage2WithRefs(
   prompt: string,
   refPaths: string[],
   size: ImageSize = "1024x1024",
+  signal?: AbortSignal,
 ): Promise<string> {
   const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) throw new Error("gpt-image-2 (refs) unavailable: no OPENAI_API_KEY");
+  if (!apiKey) throw new Error(`${OPENAI_IMAGE_MODEL} (refs) unavailable: no OPENAI_API_KEY`);
+  assertModelNotRetiring(OPENAI_IMAGE_MODEL);
   const fs = await import("fs/promises");
   const path = await import("path");
 
   const apiSize = size === "1792x1024" ? "1536x1024" : size === "auto" ? "1024x1024" : size;
 
   const form = new FormData();
-  form.append("model", "gpt-image-2");
+  form.append("model", OPENAI_IMAGE_MODEL);
   form.append("prompt", prompt.slice(0, 4000));
   form.append("n", "1");
   form.append("size", apiSize);
@@ -150,41 +144,16 @@ async function generateImageGptImage2WithRefs(
     method: "POST",
     headers: { "Authorization": `Bearer ${apiKey}` }, // Content-Type set by FormData
     body: form,
+    signal,
   });
   if (!resp.ok) {
     const errBody = await resp.text().catch(() => "");
-    throw new Error(`gpt-image-2 edits API error ${resp.status}: ${errBody.slice(0, 220)}`);
+    throw new Error(`${OPENAI_IMAGE_MODEL} edits API error ${resp.status}: ${errBody.slice(0, 220)}`);
   }
   const data = await resp.json() as { data?: { b64_json?: string }[]; usage?: { total_tokens?: number } };
   const b64 = data.data?.[0]?.b64_json;
-  if (!b64) throw new Error("No image data in gpt-image-2 edits response");
+  if (!b64) throw new Error(`No image data in ${OPENAI_IMAGE_MODEL} edits response`);
   if (data.usage?.total_tokens) console.log(`[image-gen] gpt-image-2 edits used ${data.usage.total_tokens} tokens (${appended} refs)`);
-  return `data:image/png;base64,${b64}`;
-}
-
-async function generateImageDallE(prompt: string, size: ImageSize = "1792x1024"): Promise<string> {
-  const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) throw new Error("DALL-E fallback unavailable: no OPENAI_API_KEY");
-  const apiSize = size === "1024x1536" ? "1024x1792" : size === "1536x1024" ? "1792x1024" : size === "auto" ? "1024x1024" : size;
-  const resp = await fetch("https://api.openai.com/v1/images/generations", {
-    method: "POST",
-    headers: { "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model: "dall-e-3",
-      prompt: prompt.slice(0, 4000),
-      n: 1,
-      size: apiSize,
-      quality: "standard",
-      response_format: "b64_json",
-    }),
-  });
-  if (!resp.ok) {
-    const errBody = await resp.text().catch(() => "");
-    throw new Error(`DALL-E API error ${resp.status}: ${errBody.slice(0, 200)}`);
-  }
-  const data = await resp.json() as { data?: { b64_json?: string }[] };
-  const b64 = data.data?.[0]?.b64_json;
-  if (!b64) throw new Error("No image data in DALL-E response");
   return `data:image/png;base64,${b64}`;
 }
 
@@ -205,7 +174,7 @@ async function tryProvider(name: string, fn: () => Promise<string>): Promise<str
 /**
  * R64.D / R74.10 — Generate an image with a tiered cascade.
  *
- * - opts.model="gpt-image-2" | "gemini" | "dalle-3": force one provider (no fallback).
+ * - opts.model="gpt-image-2" | "gemini": force one provider (no fallback).
  * - opts.quality="high" (DEFAULT as of R74.10): cascade gpt-image-2 → Gemini → DALL-E 3.
  *   Best-quality model first, premium fallback chain if it fails or rate-limits.
  *   Bob's standing direction: "we want good images for PDFs, pictures, video,
@@ -232,7 +201,12 @@ export async function generateImage(prompt: string, opts: GenerateImageOptions =
   // R74.11 — If caller passes a `purpose` (or aux signals) instead of explicit
   // `quality`, the decider picks the right tier for the workload's cost
   // profile. Explicit `quality` still wins if both are provided.
-  const { model = "auto" } = opts;
+  const { model = "auto", signal } = opts;
+  if (signal?.aborted) {
+    throw signal.reason instanceof Error ? signal.reason : new Error("Image generation aborted");
+  }
+  if ((model as string) === "dalle-3") assertModelNotRetiring("dall-e-3");
+  if (model === "gemini") assertModelNotRetiring("gemini-2.5-flash-image");
   const size = opts.size ?? (model.startsWith("cheaperinference/") ? "1024x1024" : "1536x1024");
   let quality: ImageQuality;
   if (opts.quality) {
@@ -276,8 +250,9 @@ export async function generateImage(prompt: string, opts: GenerateImageOptions =
   }
   if (refPathsRaw.length > 0) {
     try {
-      return await tryProvider("gpt-image-2 (refs)", () => generateImageGptImage2WithRefs(prompt, refPathsRaw, size));
+      return await tryProvider("gpt-image-2 (refs)", () => generateImageGptImage2WithRefs(prompt, refPathsRaw, size, signal));
     } catch (err: any) {
+      if (signal?.aborted || err?.name === "AbortError") throw err;
       console.warn(`[image-gen] R99.1 refs path failed (${(err?.message || "").slice(0, 100)}); falling back to refs-less cascade`);
     }
   }
@@ -287,9 +262,9 @@ export async function generateImage(prompt: string, opts: GenerateImageOptions =
   if (model !== "auto") {
     const cacheNs = `images-${model}`;
     return cachedString(cacheNs, prompt.trim() + (size ? `|${size}` : ""), async () => {
-      if (model === "gpt-image-2") return tryProvider("gpt-image-2", () => generateImageGptImage2(prompt, size));
+      if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("Image generation aborted");
+      if (model === "gpt-image-2") return tryProvider("gpt-image-2", () => generateImageGptImage2(prompt, size, signal));
       if (model === "gemini")      return tryProvider("Gemini",       () => generateImageGemini(prompt));
-      if (model === "dalle-3")     return tryProvider("DALL-E 3",     () => generateImageDallE(prompt, size));
       throw new Error(`Unknown image model: ${model}`);
     });
   }
@@ -297,23 +272,25 @@ export async function generateImage(prompt: string, opts: GenerateImageOptions =
   // Cascade order depends on quality tier.
   const cascade: Array<{ name: string; fn: () => Promise<string> }> = quality === "high"
     ? [
-        { name: "gpt-image-2", fn: () => generateImageGptImage2(prompt, size) },
+        { name: "gpt-image-2", fn: () => generateImageGptImage2(prompt, size, signal) },
         { name: "Gemini",      fn: () => generateImageGemini(prompt) },
-        { name: "DALL-E 3",    fn: () => generateImageDallE(prompt, size) },
       ]
     : [
         { name: "Gemini",      fn: () => generateImageGemini(prompt) },
-        { name: "gpt-image-2", fn: () => generateImageGptImage2(prompt, size) },
-        { name: "DALL-E 3",    fn: () => generateImageDallE(prompt, size) },
+        { name: "gpt-image-2", fn: () => generateImageGptImage2(prompt, size, signal) },
       ];
 
   const cacheNs = `images-cascade-${quality}`;
   return cachedString(cacheNs, prompt.trim() + (size ? `|${size}` : ""), async () => {
     const errors: string[] = [];
     for (const tier of cascade) {
+      if (signal?.aborted) {
+        throw signal.reason instanceof Error ? signal.reason : new Error("Image generation aborted");
+      }
       try {
         return await tryProvider(tier.name, tier.fn);
       } catch (err: any) {
+        if (signal?.aborted || err?.name === "AbortError") throw err;
         errors.push(`${tier.name}: ${(err?.message || "").slice(0, 100)}`);
       }
     }

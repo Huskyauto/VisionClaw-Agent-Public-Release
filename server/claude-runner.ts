@@ -136,7 +136,7 @@ function extractSystemPrompt(messages: Array<{ role: string; content: unknown }>
 
 export function mapModelId(model: string): string {
   // The Claude Code CLI (verified against v2.1.169) accepts the platform's BARE Claude
-  // version ids directly — claude-opus-4-8 / 4-7 / 4-6 / 4-5, claude-sonnet-4-6 / 4-5,
+  // version ids directly — claude-opus-4-8 / 4-7 / 4-6, claude-sonnet-5 / 4-6,
   // claude-haiku-4-5 — plus the family aliases opus/sonnet/haiku.
   // It returns 404 "model may not exist" on several dated-suffix ids. The previous table
   // remapped WORKING bare ids onto those 404 ids (e.g. claude-haiku-4-5 →
@@ -144,10 +144,13 @@ export function mapModelId(model: string): string {
   // Claude bridge call failed once the CLI was actually installed. Now we remap ONLY the
   // known-bad ids onto a verified-working equivalent and pass everything else through.
   const remap: Record<string, string> = {
-    "claude-sonnet-4-20250514": "claude-sonnet-4-5",
-    "claude-opus-4-5-20250115": "claude-opus-4-5",
+    "claude-sonnet-4-20250514": "claude-sonnet-5",
+    "claude-sonnet-4": "claude-sonnet-5",
+    "claude-sonnet-4-5": "claude-sonnet-5",
+    "claude-sonnet-4-5-20250929": "claude-sonnet-5",
+    "claude-opus-4-5-20250115": "claude-opus-4-8",
+    "claude-opus-4-5": "claude-opus-4-8",
     "claude-haiku-4-5-20250115": "claude-haiku-4-5",
-    "claude-sonnet-4": "claude-sonnet-4-5",
   };
   return remap[model] || model;
 }
@@ -518,8 +521,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
         { id: "claude-opus-4-7", object: "model", owned_by: "claude-runner" },
         { id: "claude-opus-4-6", object: "model", owned_by: "claude-runner" },
         { id: "claude-sonnet-4-6", object: "model", owned_by: "claude-runner" },
-        { id: "claude-opus-4-5", object: "model", owned_by: "claude-runner" },
-        { id: "claude-sonnet-4-5", object: "model", owned_by: "claude-runner" },
+        { id: "claude-sonnet-5", object: "model", owned_by: "claude-runner" },
       ],
     }));
     return;

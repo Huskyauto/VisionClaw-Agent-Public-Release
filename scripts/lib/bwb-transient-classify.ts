@@ -17,6 +17,7 @@
 
 /** Minimal structural shape of a spawnSync result (decoupled for testability). */
 export interface BuildOutcome {
+  status?: number | null;
   stderr?: string | Buffer | null;
   stdout?: string | Buffer | null;
   error?: { code?: string } | null;
@@ -43,9 +44,11 @@ const TRANSIENT: Array<[RegExp, string]> = [
 ];
 
 export function classifyTransientFailure(b: BuildOutcome): string | null {
+  // User-initiated cooperative cancellation (75/76) is NEVER a transient fault to retry.
+  if (b.status === 75 || b.status === 76) return null;
   const hay = `${b.stderr ? String(b.stderr) : ""}\n${b.stdout ? String(b.stdout) : ""}`;
-  // Explicit pre-dispatch denials dominate unrelated startup/network warnings.
-  if (/Missing trusted tool authority|Tool authority or policy enforcement unavailable|Narration generation refused:|BWB recovery paused:/i.test(hay)) return null;
+  // Explicit pre-dispatch denials and cancellation dominate unrelated startup/network warnings.
+  if (/Missing trusted tool authority|Tool authority or policy enforcement unavailable|Narration generation refused:|BWB recovery paused:|BWB_CANCELLED|BWB_CANCEL_STATE_UNREADABLE/i.test(hay)) return null;
   const spawnCode = b.error?.code;
   if (spawnCode && ["EIO", "EAGAIN", "ETIMEDOUT", "ENOMEM"].includes(spawnCode)) {
     return `builder spawn ${spawnCode}`;

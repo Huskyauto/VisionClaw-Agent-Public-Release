@@ -216,8 +216,11 @@ export function resolveBriefVoiceLock(
 }
 
 /**
- * R125+19 — pure intent detector for Bob's Built With Bob WEEKLY RECAP.
+ * R125+19 — pure topic detector for Bob's Built With Bob WEEKLY RECAP.
  * Exported so the routing invariant is unit-testable without a render.
+ * NOT authorization to launch work: negative/quoted/discussion text can match.
+ * Pre-model owner-chat dispatch additionally requires the narrower affirmative
+ * task/source admission in lib/bwb-web-chat-intent.ts.
  *
  * Fires only on genuine *weekly recap* intent, NOT "weekly OR recap" (which
  * would wrongly divert "BWB weekly check-in on mindset" or "BWB recap of my

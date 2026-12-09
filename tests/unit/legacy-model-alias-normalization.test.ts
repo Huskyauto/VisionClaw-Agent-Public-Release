@@ -10,7 +10,7 @@
  *   1. normalizeModelId maps every LEGACY_MODEL_ALIASES key to an id that
  *      exists in MODEL_REGISTRY (i.e. normalization always lands on a
  *      registered model — the exact check the request paths perform).
- *   2. "gpt-4.1" specifically resolves to "gpt-5" and passes the registry
+ *   2. "gpt-4.1" specifically resolves to current "gpt-5.4" and passes the registry
  *      lookup used by the request paths.
  *   3. Both request-path boundaries actually call normalizeModelId on the
  *      persisted conversation model (static source check, so a refactor
@@ -45,13 +45,13 @@ test("every legacy alias normalizes to a registered model", () => {
 
 test("persisted gpt-4.1 resolves to gpt-5 and passes the registry check", () => {
   const model = normalizeModelId("gpt-4.1");
-  assert.equal(model, "gpt-5");
+  assert.equal(model, "gpt-5.4");
   const registeredModel = MODEL_REGISTRY.find((m) => m.id === model);
   assert.ok(registeredModel, "gpt-5 must be in MODEL_REGISTRY");
 });
 
 test("non-legacy ids pass through normalizeModelId unchanged", () => {
-  assert.equal(normalizeModelId("gpt-5"), "gpt-5");
+  assert.equal(normalizeModelId("gpt-5.4"), "gpt-5.4");
   assert.equal(normalizeModelId("auto"), "auto");
   assert.equal(normalizeModelId("totally-unknown"), "totally-unknown");
 });

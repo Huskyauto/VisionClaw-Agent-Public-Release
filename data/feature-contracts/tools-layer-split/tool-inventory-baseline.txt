@@ -426,3 +426,4 @@ instinct_send_message
 opportunity_bank_file
 owner_business_overview
 spark_send_message
+inspect_playbook_package

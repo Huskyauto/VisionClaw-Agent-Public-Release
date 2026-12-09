@@ -1,11 +1,13 @@
 import { generateOmniFlashClip, OmniFlashError } from "../server/video/gemini-omni-flash";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { assertModelNotRetiring } from "../shared/model-retirement-policy";
 
 async function main() {
   const [,, model, outDir, ...rest] = process.argv;
   const prompt = rest.join(" ");
   if (!model || !outDir || !prompt) { console.error("usage: run-one-veo MODEL OUTDIR PROMPT..."); process.exit(2); }
+  assertModelNotRetiring(model);
   fs.mkdirSync(outDir, { recursive: true });
   const t0 = Date.now();
   try {

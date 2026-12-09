@@ -660,7 +660,7 @@ function TTSConfigSettings() {
           <Volume2Icon className="w-4 h-4 text-primary" /> Text-to-Speech Configuration
         </CardTitle>
         <CardDescription className="text-xs">
-          Configure auto-TTS mode, provider, and voice settings. Supports ElevenLabs (primary), OpenAI, and Edge TTS as fallback providers.
+          Configure auto-TTS mode and the supported ElevenLabs and Edge TTS providers. Retired saved selections remain visible until you choose a supported provider.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -693,7 +693,9 @@ function TTSConfigSettings() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="elevenlabs">ElevenLabs</SelectItem>
-                <SelectItem value="openai">OpenAI</SelectItem>
+                {ttsConfig.provider === "openai" && (
+                  <SelectItem value="openai" disabled>OpenAI (retired saved selection)</SelectItem>
+                )}
                 <SelectItem value="edge">Edge TTS (Free)</SelectItem>
               </SelectContent>
             </Select>
@@ -720,8 +722,10 @@ function TTSConfigSettings() {
           </div>
         </div>
         <div className="text-[11px] text-muted-foreground/60">
-          <p>Provider fallback order: {ttsConfig.provider} → {ttsConfig.provider === "elevenlabs" ? "openai → edge" : ttsConfig.provider === "openai" ? "elevenlabs → edge" : "elevenlabs → openai"}</p>
-          <p>Edge TTS requires no API key and works as a free fallback.</p>
+          {ttsConfig.provider === "openai"
+            ? <p>OpenAI TTS is retired and will not synthesize. Choose ElevenLabs or Edge explicitly to enable speech.</p>
+            : <p>Provider fallback order: {ttsConfig.provider === "elevenlabs" ? "ElevenLabs → Edge" : "Edge → ElevenLabs"}</p>}
+          <p>Edge TTS requires no API key and is available as an existing fallback.</p>
         </div>
       </CardContent>
     </Card>

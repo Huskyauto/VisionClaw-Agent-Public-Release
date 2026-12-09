@@ -51,7 +51,7 @@ export interface IntentGateResult {
   literalIntent: string;
   flaggedCategories: string[];
   reason: string;
-  classifier: "skipped" | "cache" | "openai_mini" | "fallback_regex";
+  classifier: "skipped" | "cache" | "openai_gpt54" | "fallback_regex";
   refusalCopy?: string;
   latencyMs: number;
 }
@@ -106,10 +106,10 @@ function fallbackClassify(literalIntent: string, restricted: Set<string>): { fla
 }
 
 /**
- * Call OpenAI's small-fast model to extract the literal intent. Falls back
+ * Call the supported OpenAI classifier to extract literal intent. Falls back
  * to identity (returns the original message) on any error.
  */
-async function extractLiteralIntent(content: string, restricted: string[]): Promise<{ literal: string; classifier: string }> {
+async function extractLiteralIntent(content: string, restricted: string[]): Promise<{ literal: string; classifier: "openai_gpt54" | "fallback_regex" }> {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) return { literal: content, classifier: "fallback_regex" };
 
@@ -133,20 +133,20 @@ If the literal intent falls into one of these categories, your sentence must say
       method: "POST",
       headers: { "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: "gpt-4o-mini",
+        model: "gpt-5.4",
         messages: [
           { role: "system", content: system },
           { role: "user", content: content.slice(0, 4000) },
         ],
-        max_tokens: 120,
-        temperature: 0,
+        max_completion_tokens: 120,
+        reasoning_effort: "none",
       }),
       signal: AbortSignal.timeout(3500),
     });
     if (!resp.ok) return { literal: content, classifier: "fallback_regex" };
     const data: any = await resp.json();
     const literal = data?.choices?.[0]?.message?.content?.trim() || content;
-    return { literal, classifier: "openai_mini" };
+    return { literal, classifier: "openai_gpt54" };
   } catch (err: any) {
     console.warn(`[intent-gate] LLM destyle failed (${err.message}); using regex fallback`);
     return { literal: content, classifier: "fallback_regex" };

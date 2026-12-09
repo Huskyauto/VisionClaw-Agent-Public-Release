@@ -19,6 +19,7 @@ import assert from "node:assert/strict";
 import { findFallbackModel } from "../../server/model-failover";
 import {
   LAST_RESORT_MODEL,
+  MODEL_REGISTRY,
   claimLastResortSlot,
   lastResortEnabled,
 } from "../../server/providers";
@@ -40,10 +41,10 @@ test("findFallbackModel NEVER returns the last-resort model, even as sole same-t
 test("findFallbackModel still returns a normal candidate when one exists alongside the last-resort model", () => {
   const pool = [
     { id: LAST_RESORT_MODEL, provider: "anthropic", tier: "powerful" },
-    { id: "gpt-4.1", provider: "openai", tier: "powerful" },
+    { ...MODEL_REGISTRY.find(model => model.id === "gpt-5.4")!, tier: "powerful" },
   ] as any;
   const fb = findFallbackModel("claude-opus-4-8", pool);
-  assert.equal(fb?.id, "gpt-4.1");
+  assert.equal(fb?.id, "gpt-5.4");
 });
 
 test("findFallbackModel never returns routing pseudo-models", () => {

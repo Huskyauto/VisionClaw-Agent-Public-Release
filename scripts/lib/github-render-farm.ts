@@ -42,6 +42,13 @@ import { generateImage } from "../../server/replit_integrations/image/client";
 import { executeTool } from "../../server/tools";
 import { snapshotToolAuthority, type ToolAuthority } from "../../server/tools/invocation-authority";
 import { checkDailyCap, resolveDailyCap, DAILY_CAP_FILE, MAX_CHAPTERS_PER_RENDER } from "./render-farm-cap";
+import { openFarmRecovery } from "./bwb-farm-recovery";
+import {
+  BwbCancelError,
+  isBwbCancelError,
+  isBwbCancelStateUnreadableError,
+  type BwbCancellationController,
+} from "../../server/lib/bwb-cancel";
 
 export { MAX_CHAPTERS_PER_RENDER } from "./render-farm-cap";
 
@@ -118,6 +125,19 @@ export interface RenderFarmOptions {
    * the chat banner + /jobs popup show live progress; the generic path omits it.
    */
   onProgress?: (p: FarmProgress) => void;
+  /** Optional cooperative cancellation controller (stops paid stages + aborts in-flight calls). */
+  cancel?: BwbCancellationController;
+  /** Optional dependency injection hooks for offline tests. */
+  testHooks?: {
+    generateImage?: typeof generateImage;
+    executeTool?: typeof executeTool;
+    fetch?: typeof fetch;
+    ffprobeDuration?: (file: string) => number;
+    validImageDims?: (file: string) => boolean;
+    pollIntervalMs?: number;
+    locateIntervalMs?: number;
+    token?: string;
+  };
 }
 
 export interface FarmProgressChapter {
@@ -170,6 +190,8 @@ async function gh(
   body?: any,
   extraHeaders?: Record<string, string>,
   timeoutMs = 120_000,
+  parentSignal?: AbortSignal,
+  fetchFn: typeof fetch = fetch,
 ): Promise<Response> {
   const headers: Record<string, string> = {
     Authorization: `Bearer ${token}`,
@@ -184,8 +206,13 @@ async function gh(
   // API/transfer call into a thrown error the caller's die() handles.
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const onParentAbort = () => ctrl.abort(parentSignal?.reason);
+  if (parentSignal) {
+    if (parentSignal.aborted) ctrl.abort(parentSignal.reason);
+    else parentSignal.addEventListener("abort", onParentAbort, { once: true });
+  }
   try {
-    return await fetch(url.startsWith("http") ? url : `${API}${url}`, {
+    return await fetchFn(url.startsWith("http") ? url : `${API}${url}`, {
       method,
       headers,
       body: body ? (Buffer.isBuffer(body) ? body : JSON.stringify(body)) : undefined,
@@ -193,6 +220,7 @@ async function gh(
     });
   } finally {
     clearTimeout(timer);
+    if (parentSignal) parentSignal.removeEventListener("abort", onParentAbort);
   }
 }
 
@@ -264,8 +292,19 @@ function validImageDims(file: string): boolean {
   return r.status === 0 && nums.length >= 2 && nums.every((n) => Number.isFinite(n) && n > 0);
 }
 
-async function bakeImage(prompt: string, dest: string, opts: { callerLabel: string; purpose: string; isCustomerFacing: boolean }, fail: (msg: string) => never): Promise<void> {
-  const result = await generateImage(prompt, { purpose: opts.purpose as any, isCustomerFacing: opts.isCustomerFacing, callerLabel: opts.callerLabel });
+async function bakeImage(
+  prompt: string,
+  dest: string,
+  opts: { callerLabel: string; purpose: string; isCustomerFacing: boolean; signal?: AbortSignal },
+  fail: (msg: string) => never,
+  genImageFn: typeof generateImage = generateImage,
+): Promise<void> {
+  const result = await genImageFn(prompt, {
+    purpose: opts.purpose as any,
+    isCustomerFacing: opts.isCustomerFacing,
+    callerLabel: opts.callerLabel,
+    signal: opts.signal,
+  });
   const m = result.match(/^data:([^;]+);base64,(.+)$/);
   if (!m) fail(`generateImage returned non-data-URI (first 80): ${result.slice(0, 80)}`);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -281,6 +320,7 @@ async function genSceneAudio(
   fail: (msg: string) => never,
   toolAuthority: ToolAuthority,
   recovery?: import("./bwb-drive-recovery").BwbRecovery,
+  execToolFn: typeof executeTool = executeTool,
 ): Promise<string> {
   // The handler sanitizes the filename and writes project-assets/<sanitized>.<ext>.
   const sanitized = filename.replace(/[^a-zA-Z0-9_-]/g, "_");
@@ -303,7 +343,7 @@ async function genSceneAudio(
     }
   }
 
-  const res = await executeTool("generate_audio", { provider: cfg.provider, text, voice: cfg.voice, strictVoice: cfg.strictVoice, filename }, toolAuthority);
+  const res = await execToolFn("generate_audio", { provider: cfg.provider, text, voice: cfg.voice, strictVoice: cfg.strictVoice, filename }, toolAuthority);
   if (res?.blocked || res?.error) fail(`Narration generation refused: ${res.error || "tool execution blocked"}`);
   const candidates = [
     (res && (res.audioPath || res.path || res.filePath || res.file)) as string | undefined,
@@ -418,13 +458,23 @@ export async function renderOnGithubFarm(opts: RenderFarmOptions): Promise<Rende
   const toolAuthority = snapshotToolAuthority(opts.toolAuthority);
   const fail = opts.fail || defaultDie;
   const log = opts.log || ((m: string) => console.log(m));
+  const cancel = opts.cancel;
+  const genImageFn = opts.testHooks?.generateImage ?? generateImage;
+  const execToolFn = opts.testHooks?.executeTool ?? executeTool;
+  const fetchFn = opts.testHooks?.fetch ?? fetch;
+  const probeDurFn = opts.testHooks?.ffprobeDuration ?? ffprobeDuration;
+  const validDimsFn = opts.testHooks?.validImageDims ?? validImageDims;
+  const pollIntervalMs = opts.testHooks?.pollIntervalMs ?? POLL_INTERVAL_MS;
+  const locateIntervalMs = opts.testHooks?.locateIntervalMs ?? 5000;
   // Best-effort progress sink — NEVER let a progress write break the render.
   const report = (p: FarmProgress): void => {
+    if (cancel?.isCancelled()) return;
     try { opts.onProgress?.(p); } catch { /* progress is advisory only */ }
   };
-  const token = ghToken();
+  const token = opts.testHooks?.token ?? ghToken();
   if (!token) fail("GITHUB_PERSONAL_ACCESS_TOKEN_2 (or GITHUB_TOKEN) is required");
   if (!opts.scenes || opts.scenes.length === 0) fail("renderOnGithubFarm: at least one scene is required");
+  await cancel?.check("farm_preflight", { forceDb: true });
 
   const width = opts.width ?? 1920;
   const height = opts.height ?? 1080;
@@ -438,12 +488,26 @@ export async function renderOnGithubFarm(opts: RenderFarmOptions): Promise<Rende
   const isCustomerFacing = opts.isCustomerFacing ?? true;
   const pollTimeout = opts.pollTimeoutMs ?? POLL_TIMEOUT_MS;
   const sceneDir = opts.sceneDir || `data/youtube/scenes/${opts.videoId}`;
-  await opts.recovery?.json("farm-request.json", {
+  const farmRequest = {
     videoId: opts.videoId, scenes: opts.scenes, voiceProvider, voice: opts.voice,
     strictVoice, width, height, fps, crf, chapterSize,
-  });
+  };
 
   const { owner, repo } = resolveRepo(fail, opts.repoSpec);
+  const farmRecovery = openFarmRecovery({ videoId: opts.videoId, owner, repo, request: farmRequest, recovery: opts.recovery });
+  if (farmRecovery.retained) {
+    // An existing farm run is not permission to repurchase missing/damaged
+    // restored inputs. Repair its recovery copy or reconcile that same run.
+    for (const [i, scene] of opts.scenes.entries()) {
+      const image = scene.imagePath || `${sceneDir}/scene-${i + 1}.png`;
+      const audio = path.resolve("project-assets", `${opts.videoId}_scene_${i + 1}`);
+      if (!existsSyncEIO(image) || (!scene.imagePath && scene.imagePrompt && !imageMatchesPrompt(image, scene.imagePrompt)) ||
+          !["mp3", "wav"].some(ext => audioMatchesInputs(`${audio}.${ext}`, voiceProvider, opts.voice, scene.narration))) {
+        throw new Error("BWB recovery paused: retained farm inputs or fingerprints missing/mismatched; restore before resuming");
+      }
+    }
+  }
+  await opts.recovery?.json("farm-request.json", farmRequest);
   // Customer/generic path: refuse to stage customer media on a public repo.
   // Verified BEFORE the cap is incremented so a repo-visibility misconfig fails
   // fast without consuming the day's quota (a failed run shouldn't starve the cap).
@@ -457,7 +521,7 @@ export async function renderOnGithubFarm(opts: RenderFarmOptions): Promise<Rende
   } else {
     enforceDailyCap(fail, log);
   }
-  const jobId = `${opts.videoId}-${Date.now()}`;
+  const jobId = farmRecovery.retained?.jobId ?? `${opts.videoId}-${Date.now()}`;
   log(`[gh-render] ${opts.videoId} -> ${owner}/${repo} (job ${jobId}), ${opts.scenes.length} scenes`);
 
   // 1. Images (reuse on-disk ONLY when the fingerprint matches this prompt)
@@ -472,6 +536,7 @@ export async function renderOnGithubFarm(opts: RenderFarmOptions): Promise<Rende
   // pick up a prior run's image. Hygiene only — reuse below is fingerprint-gated.
   pruneStaleSceneImages(sceneDir, opts.scenes);
   for (let i = 0; i < opts.scenes.length; i++) {
+    await cancel?.check(`images (${i}/${opts.scenes.length})`, { forceDb: true });
     const s = opts.scenes[i];
     if (s.imagePath) {
       // A scene that names a specific imagePath (hero photo, a real photo Bob
@@ -494,7 +559,26 @@ export async function renderOnGithubFarm(opts: RenderFarmOptions): Promise<Rende
     if (!s.imagePrompt) fail(`scene ${i + 1}: no imagePath and no imagePrompt`);
     report({ phase: `Baking scene images (${i + 1}/${opts.scenes.length})` });
     process.stdout.write(`[gh-render] baking scene ${i + 1}... `);
-    await bakeImage(s.imagePrompt!, dest, { callerLabel, purpose: imagePurpose, isCustomerFacing }, fail);
+    try {
+      await bakeImage(
+        s.imagePrompt!,
+        dest,
+        { callerLabel, purpose: imagePurpose, isCustomerFacing, signal: cancel?.signal },
+        fail,
+        genImageFn,
+      );
+    } catch (err: any) {
+      if (isBwbCancelError(err)) throw err;
+      if (cancel?.isCancelled() || err?.name === "AbortError") {
+        cancel?.markUncertain(`in-flight image request aborted at scene ${i + 1}`);
+        throw new BwbCancelError(
+          `images (${i + 1}/${opts.scenes.length})`,
+          cancel?.getReason() || "Cancelled during image generation",
+          true,
+        );
+      }
+      throw err;
+    }
     writeScenePromptSidecar(dest, s.imagePrompt!);
     s.imagePath = dest;
     await opts.recovery?.file(dest);
@@ -502,6 +586,7 @@ export async function renderOnGithubFarm(opts: RenderFarmOptions): Promise<Rende
     log("OK");
   }
 
+  await cancel?.check("pre_narration", { forceDb: true });
   // 2. Per-scene audio + durations
   log(`[gh-render] generating narration audio (provider=${voiceProvider}, voice=${opts.voice})...`);
   const bundleDir = fs.mkdtempSync(path.join(os.tmpdir(), "render-bundle-"));
@@ -509,17 +594,26 @@ export async function renderOnGithubFarm(opts: RenderFarmOptions): Promise<Rende
   fs.mkdirSync(path.join(bundleDir, "audio"));
   const sceneMeta: { image: string; audio: string; duration: number }[] = [];
   for (let i = 0; i < opts.scenes.length; i++) {
+    await cancel?.check(`narration (${i}/${opts.scenes.length})`, { forceDb: true });
     const s = opts.scenes[i];
     report({ phase: `Generating narration (${i + 1}/${opts.scenes.length})` });
-    const audioSrc = await genSceneAudio(s.narration, `${opts.videoId}_scene_${i + 1}`, { provider: voiceProvider, voice: opts.voice, strictVoice }, fail, toolAuthority, opts.recovery);
-    const audioDur = ffprobeDuration(audioSrc);
+    const audioSrc = await genSceneAudio(
+      s.narration,
+      `${opts.videoId}_scene_${i + 1}`,
+      { provider: voiceProvider, voice: opts.voice, strictVoice },
+      fail,
+      toolAuthority,
+      opts.recovery,
+      execToolFn,
+    );
+    const audioDur = probeDurFn(audioSrc);
     if (!Number.isFinite(audioDur) || audioDur <= 0) {
       fail(`scene ${i + 1}: could not probe narration audio duration for ${audioSrc} (ffprobe failed or returned 0) — refusing to substitute a fake fixed scene length, which would desync audio/video.`);
     }
     const dur = audioDur + 2.5; // mirror engine: image outlasts audio; -shortest trims to narration
     const imgRel = `scenes/${i}.png`;
     const audRel = `audio/${i}.mp3`;
-    if (!validImageDims(s.imagePath!)) {
+    if (!validDimsFn(s.imagePath!)) {
       fail(`scene ${i + 1}: image is corrupt/undecodable (${s.imagePath}) — ffprobe reports no valid video stream. Delete it and re-bake before rendering (a bad image hangs ffmpeg in CI).`);
     }
     copyFileSyncEIO(s.imagePath!, path.join(bundleDir, imgRel));
@@ -536,6 +630,8 @@ export async function renderOnGithubFarm(opts: RenderFarmOptions): Promise<Rende
         (cmp.withinTolerance ? "" : ` ⚠ narration timing drift > ${TIMING_TOLERANCE_SEC}s`),
     );
   }
+
+  await cancel?.check("pre_farm_bundle", { forceDb: true });
 
   // 3. Manifest + renderer + tarball
   const chapters: { index: number; scenes: typeof sceneMeta }[] = [];
@@ -576,25 +672,54 @@ export async function renderOnGithubFarm(opts: RenderFarmOptions): Promise<Rende
   log(`[gh-render] bundle: ${chapters.length} chapters, ${(tarBytes.length / 1024 / 1024).toFixed(1)} MB`);
 
   let releaseId: number | null = null;
+  let dispatchAttempted = false;
+  let activeRunId: number | null = farmRecovery.retained?.runId ?? null;
+  const ghCall = (
+    method: string,
+    url: string,
+    body?: any,
+    extraHeaders?: Record<string, string>,
+    timeoutMs = 120_000,
+    signalOverride?: AbortSignal,
+  ) => gh(token, method, url, body, extraHeaders, timeoutMs, signalOverride ?? cancel?.signal, fetchFn);
+  const sleepCancelable = (ms: number, stage: string) =>
+    cancel ? cancel.abortableSleep(ms, stage) : new Promise<void>((r) => setTimeout(r, ms));
+  const bestEffortCancelRemoteRun = async (runIdToCancel: number) => {
+    try {
+      await gh(token, "POST", `/repos/${owner}/${repo}/actions/runs/${runIdToCancel}/cancel`, undefined, undefined, 10_000, undefined, fetchFn);
+      log(`[gh-render] requested GitHub Actions cancellation for run ${runIdToCancel}`);
+    } catch {
+      /* best-effort; remote state remains uncertain and preserved in recovery */
+    }
+  };
   try {
+    await cancel?.check("pre_farm_dispatch", { forceDb: true });
+    let runId: number | null = activeRunId;
+    if (runId === null) {
+    // A durable intent precedes every externally visible farm operation.
+    dispatchAttempted = true;
+    await farmRecovery.dispatched(jobId);
     // 4. Release + asset
-    const relResp = await gh(token, "POST", `/repos/${owner}/${repo}/releases`, {
+    const relResp = await ghCall("POST", `/repos/${owner}/${repo}/releases`, {
       tag_name: `render-${jobId}`, name: `render ${jobId}`, body: "Transient render bundle (auto-deleted).", prerelease: true, target_commitish: "main",
     });
     if (!relResp.ok) fail(`create release failed: HTTP ${relResp.status} ${(await relResp.text()).slice(0, 300)}`);
     const rel = await relResp.json() as { id: number; upload_url: string };
     releaseId = rel.id;
+    await cancel?.check("pre_farm_upload", { forceDb: true });
     const uploadUrl = `${rel.upload_url.split("{")[0]}?name=${jobId}.tar.gz`;
-    const upResp = await gh(token, "POST", uploadUrl, tarBytes, { "Content-Type": "application/gzip" }, 600_000);
+    const upResp = await ghCall("POST", uploadUrl, tarBytes, { "Content-Type": "application/gzip" }, 600_000);
     if (!upResp.ok) fail(`asset upload failed: HTTP ${upResp.status} ${(await upResp.text()).slice(0, 300)}`);
     const asset = await upResp.json() as { id: number };
     // CI fetches via the API asset URL + built-in GITHUB_TOKEN (works for private repos).
     const bundleUrl = `${API}/repos/${owner}/${repo}/releases/assets/${asset.id}`;
     log(`[gh-render] bundle uploaded (asset ${asset.id})`);
 
+    // Final cancel check immediately before workflow dispatch!
+    await cancel?.check("pre_workflow_dispatch", { forceDb: true });
     // 5. Dispatch
     const dispatchAt = Date.now();
-    const dispResp = await gh(token, "POST", `/repos/${owner}/${repo}/actions/workflows/${WORKFLOW_FILE}/dispatches`, {
+    const dispResp = await ghCall("POST", `/repos/${owner}/${repo}/actions/workflows/${WORKFLOW_FILE}/dispatches`, {
       ref: "main", inputs: { bundle_url: bundleUrl, num_chapters: String(chapters.length), job_id: jobId },
     });
     if (dispResp.status !== 204) fail(`workflow dispatch failed: HTTP ${dispResp.status} ${(await dispResp.text()).slice(0, 300)} (is ${WORKFLOW_FILE} pushed to main on GitHub?)`);
@@ -604,19 +729,25 @@ export async function renderOnGithubFarm(opts: RenderFarmOptions): Promise<Rende
     // so we correlate by exact name (deterministic even under concurrent
     // dispatches); the timestamp window is only a secondary guard.
     const expectedRunName = `bwb-render-${jobId}`;
-    let runId: number | null = null;
     for (let i = 0; i < 18 && runId === null; i++) {
-      await new Promise((r) => setTimeout(r, 5000));
-      const runsResp = await gh(token, "GET", `/repos/${owner}/${repo}/actions/workflows/${WORKFLOW_FILE}/runs?event=workflow_dispatch&per_page=20`);
+      await sleepCancelable(locateIntervalMs, "farm_locate_run");
+      const runsResp = await ghCall("GET", `/repos/${owner}/${repo}/actions/workflows/${WORKFLOW_FILE}/runs?event=workflow_dispatch&per_page=20`);
       if (!runsResp.ok) continue;
       const runs = (await runsResp.json()).workflow_runs as { id: number; name?: string; created_at: string; status: string }[];
       const recent = runs.filter((r) => new Date(r.created_at).getTime() >= dispatchAt - 15000);
-      const candidate = recent.filter((r) => r.name === expectedRunName).sort((a, b) => b.id - a.id)[0];
-      if (candidate) runId = candidate.id;
+      const matching = recent.filter((r) => r.name === expectedRunName);
+      if (matching.length > 1) throw new Error("BWB recovery paused: ambiguous farm run receipt");
+      const candidate = matching[0];
+      if (candidate) {
+        runId = candidate.id;
+        activeRunId = runId;
+      }
     }
-    if (runId === null) fail(`could not locate dispatched workflow run "${expectedRunName}" after 90s`);
+    if (runId === null) throw new Error(`BWB recovery paused: could not locate dispatched workflow run "${expectedRunName}" after 90s`);
+    await farmRecovery.received({ runId, jobId });
+    }
+    activeRunId = runId;
     const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${runId}`;
-    await opts.recovery?.json("github-run.json", { runId, runUrl, owner, repo, jobId });
     log(`[gh-render] run ${runId} — ${runUrl}`);
     const backedChapterArtifacts = new Set<number>();
 
@@ -624,8 +755,8 @@ export async function renderOnGithubFarm(opts: RenderFarmOptions): Promise<Rende
     let conclusion = "";
     log(`[gh-render] ${chapters.length} chapters fanned out to ${chapters.length} parallel GitHub runners — polling per-chapter status:`);
     while (Date.now() - startedAt < pollTimeout) {
-      await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
-      const runResp = await gh(token, "GET", `/repos/${owner}/${repo}/actions/runs/${runId}`);
+      await sleepCancelable(pollIntervalMs, "farm_poll");
+      const runResp = await ghCall("GET", `/repos/${owner}/${repo}/actions/runs/${runId}`);
       if (!runResp.ok) continue;
       const run = await runResp.json() as { status: string; conclusion: string | null };
 
@@ -635,7 +766,7 @@ export async function renderOnGithubFarm(opts: RenderFarmOptions): Promise<Rende
       // same time rather than one after another.
       let chapterLine = "";
       try {
-        const jobsResp = await gh(token, "GET", `/repos/${owner}/${repo}/actions/runs/${runId}/jobs?per_page=100`);
+        const jobsResp = await ghCall("GET", `/repos/${owner}/${repo}/actions/runs/${runId}/jobs?per_page=100`);
         if (jobsResp.ok) {
           const jobs = (await jobsResp.json()).jobs as { name: string; status: string; conclusion: string | null }[];
           const chJobs = jobs.filter((j) => /render chapter \d+/i.test(j.name));
@@ -667,21 +798,30 @@ export async function renderOnGithubFarm(opts: RenderFarmOptions): Promise<Rende
             });
           }
         }
-      } catch { /* per-chapter view is best-effort; overall run status below is authoritative */ }
+      } catch (e: any) {
+        if (isBwbCancelError(e) || isBwbCancelStateUnreadableError(e) || cancel?.isCancelled()) throw e;
+        /* per-chapter view is best-effort; overall run status below is authoritative */
+      }
 
       // Outside the best-effort progress catch: recovery failures must stop
       // advancement, never be mistaken for cosmetic polling failures.
       if (opts.recovery) {
-        const artifacts = await gh(token, "GET", `/repos/${owner}/${repo}/actions/runs/${runId}/artifacts?per_page=100`)
-          .catch(() => { throw new Error("BWB recovery paused: chapter artifact listing transport failed"); });
+        const artifacts = await ghCall("GET", `/repos/${owner}/${repo}/actions/runs/${runId}/artifacts?per_page=100`)
+          .catch((e) => {
+            if (isBwbCancelError(e) || cancel?.isCancelled()) throw e;
+            throw new Error("BWB recovery paused: chapter artifact listing transport failed");
+          });
         if (!artifacts.ok) throw new Error(`BWB recovery paused: chapter artifact listing failed (HTTP ${artifacts.status})`);
         const listed: { artifacts: { id: number; name: string; expired: boolean; size_in_bytes: number }[] } = await artifacts.json() as any;
         if (!Array.isArray(listed.artifacts)) throw new Error("BWB recovery paused: malformed chapter artifact listing");
         for (const artifact of listed.artifacts) {
           if (!/^chapter-\d+$/.test(artifact.name) || artifact.expired || backedChapterArtifacts.has(artifact.id)) continue;
           if (artifact.size_in_bytes > 512 * 1024 * 1024) throw new Error("BWB recovery paused: chapter archive exceeds recovery limit");
-          const archive = await gh(token, "GET", `/repos/${owner}/${repo}/actions/artifacts/${artifact.id}/zip`)
-            .catch(() => { throw new Error("BWB recovery paused: chapter archive transport failed"); });
+          const archive = await ghCall("GET", `/repos/${owner}/${repo}/actions/artifacts/${artifact.id}/zip`)
+            .catch((e) => {
+              if (isBwbCancelError(e) || cancel?.isCancelled()) throw e;
+              throw new Error("BWB recovery paused: chapter archive transport failed");
+            });
           if (!archive.ok) throw new Error(`BWB recovery paused: chapter archive download failed (HTTP ${archive.status})`);
           await opts.recovery.save(`github-artifacts/${artifact.name}.zip`, Buffer.from(await archive.arrayBuffer()));
           backedChapterArtifacts.add(artifact.id);
@@ -696,15 +836,16 @@ export async function renderOnGithubFarm(opts: RenderFarmOptions): Promise<Rende
     log("");
     if (conclusion !== "success") fail(`render run finished with conclusion="${conclusion || "timeout"}" — see ${runUrl}`);
 
+    await cancel?.check("farm_download_final", { forceDb: true });
     // 7. Download final-video artifact
-    const artResp = await gh(token, "GET", `/repos/${owner}/${repo}/actions/runs/${runId}/artifacts`);
+    const artResp = await ghCall("GET", `/repos/${owner}/${repo}/actions/runs/${runId}/artifacts`);
     if (!artResp.ok) fail(`artifact list failed: HTTP ${artResp.status} — see ${runUrl}`);
     const artJson: any = await artResp.json();
     const arts = (Array.isArray(artJson?.artifacts) ? artJson.artifacts : []) as { id: number; name: string }[];
     if (arts.length === 0) fail(`no artifacts returned for run ${runId} — see ${runUrl}`);
     const finalArt = arts.find((a) => a.name === "final-video");
     if (!finalArt) fail(`final-video artifact not found (have: ${arts.map((a) => a.name).join(", ")})`);
-    const zipResp = await gh(token, "GET", `/repos/${owner}/${repo}/actions/artifacts/${finalArt!.id}/zip`, undefined, undefined, 600_000);
+    const zipResp = await ghCall("GET", `/repos/${owner}/${repo}/actions/artifacts/${finalArt!.id}/zip`, undefined, undefined, 600_000);
     if (!zipResp.ok) fail(`artifact download failed: HTTP ${zipResp.status}`);
     const zipPath = path.join(path.dirname(bundleDir), `${jobId}-final.zip`);
     writeFileSyncEIO(zipPath, Buffer.from(await zipResp.arrayBuffer()));
@@ -734,11 +875,31 @@ export async function renderOnGithubFarm(opts: RenderFarmOptions): Promise<Rende
     await opts.recovery?.file(outMp4);
     await opts.recovery?.json("render-completed.json", { outMp4, chapters: chapters.length, runUrl, jobId });
     return { outMp4, chapters: chapters.length, runUrl, jobId };
+  } catch (err: any) {
+    if (isBwbCancelError(err) || cancel?.isCancelled() || err?.name === "AbortError") {
+      if (activeRunId !== null) {
+        await bestEffortCancelRemoteRun(activeRunId);
+      }
+      const uncertain = dispatchAttempted || activeRunId !== null || (isBwbCancelError(err) && err.uncertainInFlight) || !!cancel?.isUncertain();
+      if (uncertain) {
+        cancel?.markUncertain(
+          activeRunId !== null
+            ? `remote GitHub Actions run ${activeRunId} was signalled to cancel; verify remote state before retry`
+            : "farm dispatch was already in progress; verify remote state before retry",
+        );
+      }
+      throw new BwbCancelError(
+        isBwbCancelError(err) ? err.stage : "farm_dispatch_or_poll",
+        cancel?.getReason() || (err instanceof Error ? err.message : "Cancelled during GitHub farm render"),
+        uncertain,
+      );
+    }
+    throw err;
   } finally {
     if (releaseId !== null) {
       try {
-        await gh(token, "DELETE", `/repos/${owner}/${repo}/releases/${releaseId}`);
-        await gh(token, "DELETE", `/repos/${owner}/${repo}/git/refs/tags/render-${jobId}`);
+        await gh(token, "DELETE", `/repos/${owner}/${repo}/releases/${releaseId}`, undefined, undefined, 15_000, undefined, fetchFn);
+        await gh(token, "DELETE", `/repos/${owner}/${repo}/git/refs/tags/render-${jobId}`, undefined, undefined, 15_000, undefined, fetchFn);
         log(`[gh-render] cleaned up transient release`);
       } catch { /* best-effort */ }
     }

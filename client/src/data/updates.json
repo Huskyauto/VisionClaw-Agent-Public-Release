@@ -1,5 +1,19 @@
 [
   {
+    "version": "R139+sec",
+    "date": "December 9, 2026",
+    "title": "Playbook Builder, weekly-recap reliability, owner cost notices and cross-app security review",
+    "type": "security",
+    "highlights": [
+      { "icon": "BookOpen", "text": "Owner Playbook Builder (/admin/playbook-builder) adds private versioned drafts, reviewed synthetic test suites, retained run ledgers, exact correction approvals, private archive exports, and playbook-inspection tools. Authoring and review work while execution is disabled; no global skill activation or automatic deployment occurs." },
+      { "icon": "Film", "text": "Weekly recap reliability repairs add cooperative whole-worker cancellation with PID-reuse guards, bounded affirmative owner-chat launch intent (blocking maintenance and read-only prompts from triggering paid builds), offline crash-restart asset reuse preventing duplicate farm dispatch, and whole-operation Drive transfer deadlines without replaying uncertain uploads." },
+      { "icon": "DollarSign", "text": "Advisory owner cost notices summarize previous-UTC-day recorded provider/model/workload spend and deduplicated rapid-growth warnings via verified owner Gmail without changing caps or pausing work. Owner model trials (/admin/model-trials) and guarded Lenovo owner recovery preserve explicit approval and no-uncertain-replay boundaries." },
+      { "icon": "ShieldCheck", "text": "December 9 cross-app security fixes: enforced requireTenantDriveFileAccess on google_drive share and info commands and scoped non-admin status probes; restricted /api/browser/screenshots/global/:filename to platform admins; validated Playbook Builder Drive links with safeUrl(); and reordered all 8 outreach handlers so trusted tenant context always wins." },
+      { "icon": "CheckCircle2", "text": "December 9 reliability and UI fixes: guarded Playbook runner and Legion recovery timeout races against unhandled promise rejections; wired observed overrun retention into CheaperInference budgeted settlement; preserved knownFileId and pre-dispatch uncertainty in Drive uploads; normalized empty tool_name in owner spend-notice SQL; fixed Playbook Builder step-ID focus loss, Restore button, and conversion checks sync; guarded localStorage in Home/Landing; and fixed polite-question matching in BWB chat intent." },
+      { "icon": "AlertTriangle", "text": "Targeted cross-app review and automated checks are not presented as certification of every source line, live external integration, or production journey. Known tenant-audit and RLS limitations remain explicit; GitHub repository synchronization is separate from Replit production deployment." }
+    ]
+  },
+  {
     "version": "R138+sec",
     "date": "November 27, 2026",
     "title": "Mellum background work, verified Spark relay and safer source fetching",

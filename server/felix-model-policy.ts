@@ -1,6 +1,8 @@
 import { DEFAULT_CHAT_MODEL_ID, HIGH_END_WORK_MODEL_ID } from "./chat-model-default";
 import type { ProviderLane } from "./providers";
 import { META_MODEL_ID, META_WONDER_MODEL_ID, metaModel, metaPrimaryAllowed } from "./lib/meta";
+import { cheaperAutomaticAllowed } from "./lib/cheaper-inference-automatic";
+import { CHEAPER_INFERENCE_MODEL_ID, CHEAPER_INFERENCE_UPSTREAM_MODEL } from "./lib/cheaper-inference";
 
 type FelixModelContext = {
   tenantId: number;
@@ -42,7 +44,7 @@ export function selectFelixModel(model: string, context: FelixModelContext): str
 
 export type FelixExpertLane = Readonly<{ modelId: string; actualModelId: string; providerLane: ProviderLane }>;
 
-/** Approved Meta-primary owner work; legacy lanes remain strictly pinned. */
+/** Owner-only exact recovery routes; paid wallet admission remains separately guarded. */
 export function getFelixExpertLanes(
   context: FelixModelContext & { source?: string; model?: string },
   env: Record<string, string | undefined> = process.env,
@@ -64,6 +66,10 @@ export function getFelixExpertLanes(
     // Retain the previously authorized fallback, not a new API-key spend lane.
     { modelId: "gpt-5.4", actualModelId: "gpt-5.4", providerLane: "replit" },
   ];
+  if (cheaperAutomaticAllowed(context.tenantId, env)) {
+    lanes.push({ modelId: CHEAPER_INFERENCE_MODEL_ID,
+      actualModelId: CHEAPER_INFERENCE_UPSTREAM_MODEL, providerLane: "cheaperinference" });
+  }
   // The A2A expert roster previously bypassed the normal owner Meta-primary
   // selector. Reuse its exact opt-in/owner policy, never a generic paid fallback.
   if (metaPrimaryAllowed(context.tenantId, context.tenantId, {}, env)) {

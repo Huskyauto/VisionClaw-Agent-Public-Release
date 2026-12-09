@@ -31,8 +31,8 @@ async function main() {
   console.log("\n=== TEST F: happy path — allowlisted tool, safe root ===");
   const r_f: any = await executeTool("generate_audio", {
     text: "Gate F test.",
-    voice: "alloy",
-    voice_provider: "openai",
+    voice: "en-US-GuyNeural",
+    provider: "edge",
     _tenantId: 1,
   });
   const f_published = !!r_f?.watch_url;

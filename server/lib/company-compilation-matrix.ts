@@ -1,4 +1,6 @@
 import { correctionCheck, compilationReceiptDigest } from "./company-compilation-correction-policy";
+import { SharedBudgetUnavailable } from "./shared-completion-budget";
+import { isProjectProcessingWindowExpired } from "./project-processing-window";
 /** Exact owner-requested topology; optional owner-approved one-shot corrections
  * retain original receipts and never create another jury or retry loop. */
 export const COMPILATION_KINDS = ["readiness", "executive", "opportunities"] as const;
@@ -41,6 +43,10 @@ export class CompilationPreflightRejection extends Error {
     super(cause instanceof Error ? cause.message : "Compilation preflight rejected", { cause });
     this.name = "CompilationPreflightRejection";
   }
+}
+export function compilationResourceWait(error: unknown): error is CompilationPreflightRejection {
+  return error instanceof CompilationPreflightRejection &&
+    (error.cause instanceof SharedBudgetUnavailable || isProjectProcessingWindowExpired(error.cause));
 }
 export function compilationOperations(): CompilationOperation[] {
   return [
@@ -158,7 +164,7 @@ export async function advanceCompilationMatrix(state: CompilationMatrix, ports: 
       operations.filter(o => o.stage === "author").every(o => state.slots[o.key]?.phase === "complete") ? "synthesis" : "authors";
     await ports.checkpoint(state);
   } catch (error) {
-    if (!deferPhase) state.phase = "blocked";
+    if (!deferPhase) state.phase = compilationResourceWait(error) ? op.stage === "author" ? "authors" : "synthesis" : "blocked";
     await ports.checkpoint(state); throw error;
   }
 }

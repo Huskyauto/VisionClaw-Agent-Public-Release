@@ -5,6 +5,10 @@ import test from "node:test";
 import { MODEL_REGISTRY } from "../../server/model-registry";
 import { estimateCostUsd } from "../../server/agentic/cost-ledger";
 import { buildPatchedCreate, buildPatchedResponsesCreate, getClientForModel } from "../../server/providers";
+// These cases isolate output-accounting behavior; admission is independently
+// exercised by the shared-completion-budget and aggregate-concurrency fixtures.
+const accountingOnlyAdmission: typeof import("../../server/lib/shared-completion-budget").runSharedCompletionBudget =
+  async request => request.invoke(request.params, request.options);
 import { storage } from "../../server/storage";
 
 test("GPT-6 Astra is exposed as an explicit paid OpenAI model", () => {
@@ -164,6 +168,7 @@ test("Fable non-streaming output is rejected unless usage is durably recorded", 
     () => 1,
     "llm.anthropic",
     async () => false,
+    undefined, accountingOnlyAdmission,
   );
   await assert.rejects(
     () => create({ model: "claude-fable-5-1", messages: [] }),
@@ -178,6 +183,7 @@ test("Fable rejects missing usage instead of returning an unaccounted result", a
     () => 1,
     "llm.anthropic",
     async () => true,
+    undefined, accountingOnlyAdmission,
   );
   await assert.rejects(
     () => create({ model: "claude-fable-5-1", messages: [] }),
@@ -196,6 +202,7 @@ test("Fable buffers streamed output until mandatory usage persistence succeeds",
     () => 1,
     "llm.anthropic",
     async () => false,
+    undefined, accountingOnlyAdmission,
   );
   const stream = await create({ model: "claude-fable-5-1", messages: [], stream: true });
   const delivered: unknown[] = [];
@@ -212,6 +219,7 @@ test("Fable rejects a malformed non-iterable stream result", async () => {
     () => 1,
     "llm.anthropic",
     async () => true,
+    undefined, accountingOnlyAdmission,
   );
   await assert.rejects(
     () => create({ model: "claude-fable-5-1", messages: [], stream: true }),
@@ -238,6 +246,7 @@ test("Responses API accounting records completed and incomplete streams exactly 
       9,
       "llm.openai",
       async (entry) => { entries.push(entry); },
+      accountingOnlyAdmission,
     );
 
     const stream: any = await create({ model: "gpt-6-astra", stream: true });
@@ -282,6 +291,7 @@ test("Responses accounting tags Flex usage with its discounted pricing identity"
     1,
     "llm.openai",
     async (entry) => { entries.push(entry); },
+    accountingOnlyAdmission,
   );
 
   await create({ model: "gpt-6-astra", service_tier: "flex" });
@@ -296,6 +306,7 @@ test("Astra Responses fail closed when mandatory usage persistence fails", async
     1,
     "llm.openai",
     async () => false,
+    accountingOnlyAdmission,
   );
   await assert.rejects(
     () => create({ model: "gpt-6-astra", service_tier: "flex" }),
@@ -307,6 +318,7 @@ test("Astra Responses fail closed when mandatory usage persistence fails", async
     1,
     "llm.openai",
     async () => true,
+    accountingOnlyAdmission,
   );
   await assert.rejects(
     () => missingUsage({ model: "gpt-6-astra", service_tier: "flex" }),

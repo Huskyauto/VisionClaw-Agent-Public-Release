@@ -1,4 +1,6 @@
-export type RevenueWorkspaceKey = "customer-revenue-launchpad" | "fable-5" | "work-opportunity-radar";
+import { SPARK_REPLIT_PROGRAMS, SPARK_REPLIT_WORKSPACE, sparkReplitStarterPrompt } from "../../shared/spark-replit-business-programs";
+
+export type RevenueWorkspaceKey = "customer-revenue-launchpad" | "fable-5" | "work-opportunity-radar" | "spark-replit-income";
 
 export type RevenueIdeaDefinition = {
   slug: string;
@@ -24,6 +26,22 @@ const MANUAL_VALIDATION_RULE =
   "Keep this as an evidence-led, owner-approved working session. Do not send outreach, create customers, collect payment, or start fulfillment.";
 
 const WORKSPACES: Record<RevenueWorkspaceKey, RevenueWorkspaceDefinition> = {
+  "spark-replit-income": {
+    key: SPARK_REPLIT_WORKSPACE.key,
+    parentProjectName: SPARK_REPLIT_WORKSPACE.name,
+    parentProjectDescription: SPARK_REPLIT_WORKSPACE.description,
+    parentProjectTags: [...SPARK_REPLIT_WORKSPACE.tags],
+    ownerOnly: true,
+    ideas: SPARK_REPLIT_PROGRAMS.map(program => ({
+      slug: program.slug,
+      title: program.name,
+      summary: `${program.entryOffer} ${program.price}.`,
+      targetBuyer: program.buyer,
+      validationState: "Launch kit prepared; customer demand unvalidated",
+      briefPath: program.briefPath,
+      starterPrompt: sparkReplitStarterPrompt(program),
+    })),
+  },
   "work-opportunity-radar": {
     key: "work-opportunity-radar",
     parentProjectName: "VisionClaw Work Opportunity Radar",

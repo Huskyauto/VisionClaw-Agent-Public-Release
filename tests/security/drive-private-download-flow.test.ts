@@ -1,16 +1,71 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
+import * as driveOperations from "../../server/lib/drive-operation";
 import test from "node:test";
 import { transformSync } from "esbuild";
 import { assertDriveTenant, tenantDriveDownloadPath } from "../../server/lib/tenant-drive-access";
-import { resolveTenantDriveUploadSource } from "../../server/lib/tenant-drive-source";
+import { resolveTenantDriveUploadSource, assertCurrentDriveSourceBytes } from "../../server/lib/tenant-drive-source";
 import { tenantFileAccessFilter, isPrivateOwnerApplicationFile } from "../../server/lib/private-business-pilot-files";
 
 const sourceBytes = Buffer.from("private tenant drive download\nsecond line");
+
+test("recovery refuses stale or unverified cached bytes under the same Drive ID", async () => {
+  const f = await fixture();
+  try {
+    const cachedPath = tenantDriveDownloadPath(f.uploadsRoot, 2, "drive-id-source.txt");
+    await mkdir(path.dirname(cachedPath), { recursive: true });
+    await writeFile(cachedPath, Buffer.from("old body"));
+    const drive = loadDownloadFromDrive(f.uploadsRoot, {
+      metadata: { id: "drive-id", name: "source.txt", size: 8,
+        md5Checksum: createHash("md5").update("new body").digest("hex") },
+      body: Buffer.from("new body"),
+    }, f.reader);
+    const result = await drive.download({ fileId: "drive-id", tenantId: 2, reuseExisting: true });
+    assert.equal(result.success, false);
+    assert.match(result.error, /cache|checksum|current source/i);
+    assert.equal(drive.mediaCalls(), 0, "never silently overwrite/re-fetch a cache");
+    assert.equal((await readFile(cachedPath)).toString(), "old body");
+  } finally { await f.dispose(); }
+});
+
+test("empty or size-inconsistent HTTP-success bodies never become saved source receipts", async () => {
+  const f = await fixture();
+  try {
+    for (const body of [Buffer.alloc(0), Buffer.from("short")]) {
+      const drive = loadDownloadFromDrive(f.uploadsRoot, {
+        metadata: { id: "drive-id", name: "source.txt", size: 20 }, body,
+      });
+      const result = await drive.download({ fileId: "drive-id", tenantId: 2 });
+      assert.equal(result.success, false);
+      assert.equal(fs.existsSync(tenantDriveDownloadPath(f.uploadsRoot, 2, "drive-id-source.txt")), false);
+    }
+  } finally { await f.dispose(); }
+});
+
+test("a cancelled media read cannot write a late successful download", async () => {
+  const f = await fixture();
+  try {
+    let release!: (bytes: Buffer) => void;
+    const lateBody = new Promise<Buffer>(resolve => { release = resolve; });
+    const drive = loadDownloadFromDrive(f.uploadsRoot, {
+      metadata: { id: "drive-id", name: "source.txt", size: sourceBytes.length,
+        md5Checksum: createHash("md5").update(sourceBytes).digest("hex") },
+      body: lateBody,
+    });
+    const result = await drive.download({ fileId: "drive-id", tenantId: 2, timeoutMs: 25 });
+    assert.equal(result.success, false);
+    assert.match(result.error, /deadline/);
+    release(sourceBytes);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(fs.existsSync(tenantDriveDownloadPath(f.uploadsRoot, 2, "drive-id-source.txt")), false);
+    assert.equal(drive.mediaCalls(), 1);
+  } finally { await f.dispose(); }
+});
 
 function extractFunction(source: string, startMarker: string, nextMarker: string): string {
   const start = source.indexOf(startMarker);
@@ -22,7 +77,7 @@ function extractFunction(source: string, startMarker: string, nextMarker: string
 
 function loadDownloadFromDrive(
   uploadsRoot: string,
-  provider: { metadata: any; body: Buffer },
+  provider: { metadata: any; body: Buffer | Promise<Buffer> },
   tenantDriveReader: (sourcePath: string, tenantId: number) => Promise<Buffer> = async () => {
     throw new Error("Cached source reader was not configured");
   },
@@ -33,6 +88,7 @@ function loadDownloadFromDrive(
   const module = { exports: {} as any };
   let mediaCalls = 0;
   vm.runInNewContext(compiled, {
+    ...driveOperations,
     module,
     exports: module.exports,
     Buffer,
@@ -43,6 +99,7 @@ function loadDownloadFromDrive(
     UPLOADS_DIR: uploadsRoot,
     MAX_TENANT_DRIVE_SOURCE_BYTES: 100 * 1024 * 1024,
     tenantDriveDownloadPath,
+    assertCurrentDriveSourceBytes,
     // Explicit authorization fixture: only the supplied metadata object is in
     // scope. Production root/ancestry checks have their own access-boundary suite.
     requireTenantDriveFileAccess: async (tenantId: number, fileId: string) => {
@@ -59,8 +116,7 @@ function loadDownloadFromDrive(
     driveJson: async () => provider.metadata,
     driveRequest: async () => {
       mediaCalls++;
-      const exactArrayBuffer = Uint8Array.from(provider.body).buffer;
-      return { ok: true, arrayBuffer: async () => exactArrayBuffer };
+      return { ok: true, arrayBuffer: async () => Uint8Array.from(await provider.body).buffer };
     },
   });
   return {
@@ -161,13 +217,83 @@ function loadGoogleDriveUploadByteResolver(uploadsRoot: string) {
   return module.exports.readTenantDriveUploadBytes as (sourcePath: string, tenantId: number) => Promise<Buffer>;
 }
 
-async function fixture() {
-  const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), "drive-private-flow-"));
-  const uploadsRoot = path.join(workspaceRoot, "uploads");
+async function fixture(detachedUploads = false) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "drive-private-flow-"));
+  const workspaceRoot = path.join(root, "workspace");
+  const uploadsRoot = path.join(root, detachedUploads ? "runtime" : "workspace", "uploads");
+  await mkdir(workspaceRoot, { recursive: true });
   await mkdir(uploadsRoot, { recursive: true });
   const reader = loadGoogleDriveUploadByteResolver(uploadsRoot);
-  return { workspaceRoot, uploadsRoot, reader, dispose: () => rm(workspaceRoot, { recursive: true, force: true }) };
+  return { workspaceRoot, uploadsRoot, reader, dispose: () => rm(root, { recursive: true, force: true }) };
 }
+
+test("production Drive download is readable when uploads live outside the workspace", async () => {
+  const f = await fixture(true);
+  try {
+    const drive = loadDownloadFromDrive(f.uploadsRoot, {
+      metadata: { id: "drive-id", name: "protocol.md", size: sourceBytes.length },
+      body: sourceBytes,
+    });
+    const downloaded = await drive.download({ fileId: "drive-id", tenantId: 2 });
+    assert.equal(downloaded.success, true, JSON.stringify(downloaded));
+    const reader = loadReadFileHandler(f.workspaceRoot, f.uploadsRoot, f.reader);
+    const result = await reader({ path: downloaded.path, maxLines: 4000 }, { tenantId: 2 });
+    assert.equal(result.success, true, JSON.stringify(result));
+    assert.equal(result.content, sourceBytes.toString("utf8"));
+    assert.equal(result.truncated, false);
+    assert.equal(result.size, sourceBytes.length);
+  } finally { await f.dispose(); }
+});
+
+test("production upload namespace keeps tenant, shadow-file and path-escape protections", async () => {
+  const f = await fixture(true);
+  try {
+    const drive = loadDownloadFromDrive(f.uploadsRoot, {
+      metadata: { id: "drive-id", name: "protocol.md", size: sourceBytes.length },
+      body: sourceBytes,
+    });
+    const downloaded = await drive.download({ fileId: "drive-id", tenantId: 2 });
+    assert.equal(downloaded.success, true);
+    const shadow = path.join(f.workspaceRoot, downloaded.path);
+    await mkdir(path.dirname(shadow), { recursive: true });
+    await writeFile(shadow, "stale workspace copy must not be read");
+    const reader = loadReadFileHandler(f.workspaceRoot, f.uploadsRoot, f.reader);
+    const current = await reader({ path: downloaded.path }, { tenantId: 2 });
+    assert.equal(current.content, sourceBytes.toString("utf8"));
+    assert.ok((await reader({ path: downloaded.path }, { tenantId: 3 })).error);
+    assert.ok((await reader({ path: downloaded.path }, {})).error);
+    const escaped = await reader({ path: `uploads/${shadow}` }, { tenantId: 2 });
+    assert.ok(escaped.error, "an upload path must not escape into a workspace file");
+    const linked = path.join(f.uploadsRoot, "tenant-drive", "2", "linked.md");
+    await symlink(shadow, linked);
+    assert.ok((await reader({ path: "uploads/tenant-drive/2/linked.md" }, { tenantId: 2 })).error);
+    const workspaceArtifact = path.join(f.workspaceRoot, "uploads", "generated", "nested.md");
+    await mkdir(path.dirname(workspaceArtifact), { recursive: true });
+    await writeFile(workspaceArtifact, "existing workspace-generated artifact");
+    const ordinary = await reader({ path: "uploads/generated/nested.md" }, { tenantId: 1 });
+    assert.equal(ordinary.content, "existing workspace-generated artifact");
+  } finally { await f.dispose(); }
+});
+
+test("a missing private Drive cache never substitutes same-named workspace content", async () => {
+  const f = await fixture(true);
+  try {
+    const drive = loadDownloadFromDrive(f.uploadsRoot, {
+      metadata: { id: "drive-id", name: "protocol.md", size: sourceBytes.length },
+      body: sourceBytes,
+    });
+    const downloaded = await drive.download({ fileId: "drive-id", tenantId: 2 });
+    assert.equal(downloaded.success, true);
+    await rm(path.join(f.uploadsRoot, "tenant-drive", "2", "drive-id-protocol.md"));
+    await mkdir(path.join(f.workspaceRoot, "data"), { recursive: true });
+    await writeFile(path.join(f.workspaceRoot, "data", "drive-id-protocol.md"),
+      Buffer.alloc(sourceBytes.length, "x"));
+    const reader = loadReadFileHandler(f.workspaceRoot, f.uploadsRoot, f.reader);
+    const result = await reader({ path: downloaded.path }, { tenantId: 2 });
+    assert.ok(result.error, "must refuse a missing exact source, not certify unrelated same-sized bytes");
+    assert.equal(result.content, undefined);
+  } finally { await f.dispose(); }
+});
 
 test("Drive download path is the exact private file read_file and upload-source resolver consume", async () => {
   const f = await fixture();
@@ -292,7 +418,8 @@ test("recovery reauthorizes before reusing an exact private cache and keeps tena
     const events: string[] = [];
     const recoveredBytes = Buffer.from("authorized project recovery bytes\n");
     const downloader = loadDownloadFromDrive(f.uploadsRoot, {
-      metadata: { id: "authorized-drive-id", name: "source.txt", size: recoveredBytes.length },
+      metadata: { id: "authorized-drive-id", name: "source.txt", size: recoveredBytes.length,
+        md5Checksum: createHash("md5").update(recoveredBytes).digest("hex") },
       body: recoveredBytes,
     }, f.reader);
     const readFileHandler = loadReadFileHandler(f.workspaceRoot, f.uploadsRoot, f.reader, {

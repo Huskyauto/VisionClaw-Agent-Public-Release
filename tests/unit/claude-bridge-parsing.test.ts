@@ -30,7 +30,8 @@ test("bridge is text-only: tools is an empty array (disables ALL built-in agent 
 });
 
 test("known-bad dated model ids are remapped; bare ids pass through", () => {
-  assert.equal(buildQueryOptions("claude-sonnet-4-20250514", undefined).model, "claude-sonnet-4-5");
+  assert.equal(buildQueryOptions("claude-sonnet-4-20250514", undefined).model, "claude-sonnet-5");
+  assert.equal(buildQueryOptions("claude-sonnet-4-5", undefined).model, "claude-sonnet-5");
   assert.equal(buildQueryOptions("claude-opus-4-8", undefined).model, "claude-opus-4-8");
 });
 

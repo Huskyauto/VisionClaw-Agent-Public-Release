@@ -1,12 +1,11 @@
 import { db } from "../db";
 import { sql } from "drizzle-orm";
 import { ADMIN_TENANT_ID } from "../tenant-constants";
+import { getRevenueWorkspace } from "./revenue-idea-catalog";
+import { SPARK_REPLIT_KNOWLEDGE } from "../../shared/spark-replit-business-programs";
+import { redactObjectForStorage } from "../storage-helpers/pii-redaction-guard";
 
 const OWNER_TENANT_ID = ADMIN_TENANT_ID;
-const PROJECT_NAME = "Customer Revenue Launchpad";
-const DESCRIPTION =
-  "Owner-only workspace for five evidence-driven customer offers. Manual validation only; no outreach, customer records, payments, or automatic fulfillment.";
-const TAGS = ["revenue", "launchpad", "owner-only", "manual-validation"];
 const POINTER_NOTE =
   "Workspace created in project-assets/customer-revenue-launchpad. Five offer briefs, the first-proof runbook, and the report-only learning ledger are ready for owner review. This setup does not send outreach, create customers, collect payment, or start fulfillment.";
 
@@ -24,6 +23,25 @@ export type CustomerRevenueLaunchpadSeedResult = {
 export async function seedCustomerRevenueLaunchpad(
   database: Pick<typeof db, "transaction"> = db
 ): Promise<CustomerRevenueLaunchpadSeedResult> {
+  return seedOwnerRevenueWorkspace("customer-revenue-launchpad", database);
+}
+
+export async function seedSparkReplitBusinessOpportunities(
+  database: Pick<typeof db, "transaction"> = db
+): Promise<CustomerRevenueLaunchpadSeedResult> {
+  return seedOwnerRevenueWorkspace("spark-replit-income", database);
+}
+
+async function seedOwnerRevenueWorkspace(
+  key: "customer-revenue-launchpad" | "spark-replit-income",
+  database: Pick<typeof db, "transaction">
+): Promise<CustomerRevenueLaunchpadSeedResult> {
+  const workspace = getRevenueWorkspace(key);
+  const PROJECT_NAME = workspace.parentProjectName;
+  const DESCRIPTION = workspace.parentProjectDescription;
+  const TAGS = workspace.parentProjectTags;
+  const pointer = key === "customer-revenue-launchpad" ? POINTER_NOTE
+    : "Five Spark + Replit business launch kits are ready in this project's revenue-idea cards. Read each brief and use Work on this idea to draft an internal working session. Demand and prices remain hypotheses; no outreach, customers, payments or fulfillment are activated. Source: project-assets/spark-replit-business-opportunities/README.md";
   return database.transaction(async (tx) => {
     // Projects has no tenant/name uniqueness constraint. Serialize this exact
     // seed so concurrent runs cannot each create a matching owner workspace.
@@ -90,7 +108,7 @@ export async function seedCustomerRevenueLaunchpad(
     const existingNotesResult = await tx.execute(sql`
       SELECT id
       FROM project_notes
-      WHERE project_id = ${projectId} AND note = ${POINTER_NOTE}
+      WHERE project_id = ${projectId} AND note = ${pointer}
       ORDER BY id
     `);
     const existingNotes = (existingNotesResult as any).rows || existingNotesResult;
@@ -102,7 +120,7 @@ export async function seedCustomerRevenueLaunchpad(
     if (pointerNoteCreated) {
       await tx.execute(sql`
         INSERT INTO project_notes (project_id, note, author)
-        VALUES (${projectId}, ${POINTER_NOTE}, 'seed-customer-revenue-launchpad')
+        VALUES (${projectId}, ${pointer}, 'seed-customer-revenue-launchpad')
       `);
     }
 
@@ -114,6 +132,40 @@ export async function seedCustomerRevenueLaunchpad(
     const verified = ((verification as any).rows || verification)[0];
     if (!verified || verified.customer_name !== null || verified.customer_email !== null) {
       throw new Error("Launchpad verification failed: missing project or customer fields are not NULL");
+    }
+
+    if (key === "spark-replit-income") {
+      // Reusing the canonical project must preserve its folder/deep-link identity.
+      // Add only required tags; retain any owner-added tags and other metadata.
+      const requiredTags = `{${TAGS.map(tag => `"${tag}"`).join(",")}}`;
+      await tx.execute(sql`
+        UPDATE projects
+        SET tags = ARRAY(
+          SELECT DISTINCT tag FROM unnest(COALESCE(tags, '{}'::text[]) || ${requiredTags}::text[]) AS tag
+        )
+        WHERE id = ${projectId} AND tenant_id = ${OWNER_TENANT_ID}
+          AND NOT (COALESCE(tags, '{}'::text[]) @> ${requiredTags}::text[])
+      `);
+      // The workspace transaction lock also serializes these owner-only titles.
+      // This is deterministic reference ingestion, not model/embedding generation.
+      const entries = JSON.stringify(redactObjectForStorage(SPARK_REPLIT_KNOWLEDGE).redacted);
+      await tx.execute(sql`
+        UPDATE agent_knowledge k
+        SET content = e.content, updated_at = NOW(), embedding = NULL, embedding_vec = NULL
+        FROM jsonb_to_recordset(${entries}::jsonb) AS e(title text, content text)
+        WHERE k.tenant_id = ${OWNER_TENANT_ID} AND k.persona_id IS NULL
+          AND k.title = e.title AND k.source = 'internal_capability'
+          AND k.content IS DISTINCT FROM e.content
+      `);
+      await tx.execute(sql`
+        INSERT INTO agent_knowledge (tenant_id, persona_id, title, content, category, priority, source)
+        SELECT ${OWNER_TENANT_ID}, NULL, e.title, e.content, 'internal_capability', 1, 'internal_capability'
+        FROM jsonb_to_recordset(${entries}::jsonb) AS e(title text, content text)
+        WHERE NOT EXISTS (
+          SELECT 1 FROM agent_knowledge k
+          WHERE k.tenant_id = ${OWNER_TENANT_ID} AND k.persona_id IS NULL AND k.title = e.title
+        )
+      `);
     }
 
     return { projectId, created, pointerNoteCreated, skippedDueToConcurrentSeed: false };

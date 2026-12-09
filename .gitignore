@@ -28,6 +28,9 @@ project-assets/felix-spark-income-ideas/*
 # Customer Revenue Launchpad is a versioned owner template, not runtime upload state.
 !project-assets/customer-revenue-launchpad/
 !project-assets/customer-revenue-launchpad/**
+!project-assets/spark-replit-business-opportunities/
+project-assets/spark-replit-business-opportunities/*
+!project-assets/spark-replit-business-opportunities/*.md
 !project-assets/ai-stack-decision-review/
 project-assets/ai-stack-decision-review/*
 !project-assets/ai-stack-decision-review/README.md

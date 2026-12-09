@@ -1398,6 +1398,7 @@ async function pass24_InternalCapabilityDrift(): Promise<PassResult> {
     for (const [name, codePath] of [
       ["portable_skill_behavior_bundle", "server/lib/skill-behavior-bundle.ts"],
       ["reflection_owner_source_work", "server/lib/reflection-owner-work.ts"],
+      ["owner_playbook_builder", "server/playbooks/runner.ts"],
     ]) {
       const entry = STATIC_CAPABILITIES.find(candidate => candidate.name === name);
       if (!entry || entry.kind !== "fulfillment" || entry.codePath !== codePath || !existsSync(codePath)) {

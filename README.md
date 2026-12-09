@@ -1,6 +1,42 @@
 # VisionClaw Agent
 
-## Latest source update — R138+sec (November 27, 2026)
+## Latest source update — R139+sec (December 9, 2026)
+
+- **Owner Playbook Builder & Inspection Tools:** `/admin/playbook-builder` adds
+  private versioned drafts, reviewed synthetic suites, retained run evidence,
+  exact correction approvals, private archive exports and `playbook-inspection`
+  tools. Authoring and review work while execution is disabled; no global skill
+  activation or automatic dispatch occurs.
+- **Weekly recap reliability & Drive deadlines:** cooperative whole-worker
+  cancellation with PID-reuse guards, bounded affirmative owner-chat launch
+  intent blocking maintenance/read-only prompts from triggering paid builds,
+  crash-restart asset reuse preventing duplicate farm dispatches, and
+  whole-operation Drive auth/upload/download deadlines without replaying
+  uncertain uploads.
+- **Advisory owner spend notices, model trials & Lenovo recovery:** previous-UTC-day
+  recorded usage summaries and deduplicated rapid-growth warnings via verified
+  owner Gmail without changing caps or pausing work; manual owner model trials
+  (`/admin/model-trials`) and CheaperInference catalog discovery; and an
+  interactive owner-only Lenovo recovery checklist.
+- **December 9 cross-app code review (`docs/app-review-2026-12-09.md`):** enforced
+  `requireTenantDriveFileAccess` on `google_drive` `share`/`info` and scoped
+  non-admin `status` probes; restricted `/api/browser/screenshots/global/:filename`
+  to platform admins; validated Playbook Builder Drive links with `safeUrl()` and
+  fixed step-ID focus, Restore button and conversion-checks sync; prevented
+  Playbook/Legion timeout unhandled rejections; wired observed overrun retention
+  into CheaperInference settlement; reordered outreach handlers so trusted tenant
+  context wins; preserved Drive upload `knownFileId` and pre-dispatch uncertainty;
+  normalized empty `tool_name` in owner spend-notice SQL; guarded `localStorage`
+  in Home/Landing; and fixed polite-question `?` matching in BWB chat intent.
+- **Current documentation:** landing views, dashboard updates, navigation,
+  SEO/PWA metadata and `ROADMAP.md` share the `R139+sec` summary. See
+  [remeasured development totals](docs/CURRENT_PLATFORM_TOTALS.md) and
+  [review scope and limitations](docs/app-review-2026-12-09.md). This repository
+  exports eligible sanitized source only—not private records, customer uploads,
+  credentials, runtime state or proprietary material. A source push is not an
+  application deployment or whole-platform certification.
+
+## Previous source update — R138+sec (November 27, 2026)
 
 - **Background processing, not interactive chat:** owner-approved Lenovo work
   uses Mellum 2.1 for screened runbooks and source-backed reference extraction.
@@ -194,9 +230,9 @@ excluded by the existing export policy.
   checks are distinct from a complete tenant audit or permission to publish.
   See the [November source reconciliation](docs/platform-update-2026-11-04.md).
 
-**428 registered tools · 386 publicly documented tools · 18 personas · 68 platform
-skills · 150 active capabilities · 202 declared / 283 live development tables ·
-905 platform indexes · 102 curated models · 41 governance rules.**
+**429 registered tools · 386 publicly documented tools · 18 personas · 68 platform
+skills · 152 active capabilities · 204 declared / 285 live development tables ·
+909 platform indexes · 96 curated models · 41 governance rules.**
 These are dated development measurements, not production telemetry.
 
 Recent source additions include an eight-document **AI Stack Decision Review**
@@ -267,7 +303,7 @@ Instead of a single chatbot, you get a full agent workforce. Give it a task. The
 
 **Earlier source update — R137+sec (October 19, 2026): Business pilots, company report packages and evidence-first operations.** Owner-only health/re-scan, release, governance and cost/routing pilots; read-only website readiness; sourced company reports with required audio; private alert logs; receipt-backed delivery checks, outcome-first briefings and video packaging. Private report packages are excluded from generic tenant file access. [Feature/access matrix](docs/platform-update-2026-10-19.md). Forks need their own credentials, entitlements and configuration. Focused live pilot verification is not universal certification; GitHub synchronization is not website publication.
 
-The retained November 19 application inventory covered 1,644 source modules in `client/src`, `server` and `shared`; that module inventory was not rerun for this census. Not every component is a standalone route. **428 total registered tools · 386 public documented tools · 68 total skills · 150 active capabilities · 18 personas · 202 declared / 283 live development tables · 41 governance rules · 905 platform indexes · 102 curated AI models · 6 AI providers · 6 deployment targets.** These platform counts are the November 27 **development evidence snapshot**, not live production telemetry. The public tool index deliberately excludes trusted-persona-only tools. Current release facts: [`docs/release-facts.json`](docs/release-facts.json). Browsable indexes: [`docs/tools.md`](docs/tools.md) · [`docs/personas.md`](docs/personas.md).
+The retained November 19 application inventory covered 1,644 source modules in `client/src`, `server` and `shared`; that module inventory was not rerun for this census. Not every component is a standalone route. **429 total registered tools · 386 public documented tools · 68 total skills · 152 active capabilities · 18 personas · 204 declared / 285 live development tables · 41 governance rules · 909 platform indexes · 96 curated AI models · 6 AI providers · 6 deployment targets.** These platform counts are the December 4 **development evidence snapshot**, not live production telemetry. The public tool index deliberately excludes trusted-persona-only tools. Current release facts: [`docs/release-facts.json`](docs/release-facts.json). Browsable indexes: [`docs/tools.md`](docs/tools.md) · [`docs/personas.md`](docs/personas.md).
 
 ### October 9–14 source updates
 
@@ -369,7 +405,7 @@ flowchart TB
     P1 --> TOOLS
     P2 --> TOOLS
 
-    subgraph TOOLS["Tool layer — 428 total registered tools"]
+    subgraph TOOLS["Tool layer — 429 total registered tools"]
         direction TB
         T1["File I/O · web · email · LLM · payments · drive"]
         T2["TNR snapshots — supported recovery, not reversal of every side effect"]
@@ -403,7 +439,7 @@ flowchart TB
     Engineer)        Writer)          Research)              runtime adapter)
         │                │                │                       │
         └──────┬─────────┴────────────────┴───────────────────────┘
-               │  tool dispatch (428 total registered tools)
+               │  tool dispatch (429 total registered tools)
                ▼
    ┌──────────────────────────────────────────────────────────────┐
    │  Tool layer: file I/O · web · email · LLM · payments · drive │
@@ -525,16 +561,16 @@ Real screenshots from the live instance at [agenticcorporation.net](https://agen
 
 ---
 
-## Platform at a Glance — November 17 Development Evidence
+## Platform at a Glance — December 4 Development Evidence
 
-> This is the dated development snapshot, not live production telemetry. Evidence date: November 17. Counts agree with [docs/release-facts.json](docs/release-facts.json) and [docs/CURRENT_PLATFORM_TOTALS.md](docs/CURRENT_PLATFORM_TOTALS.md).
+> This is the dated development snapshot, not live production telemetry. Evidence date: December 4. Counts agree with [docs/release-facts.json](docs/release-facts.json) and [docs/CURRENT_PLATFORM_TOTALS.md](docs/CURRENT_PLATFORM_TOTALS.md).
 
 | Metric | Count |
 |--------|-------|
 | AI Agents (Personas) | 18 |
-| Tools (total registered) | 428 |
+| Tools (total registered) | 429 |
 | Tools (public documented) | 386 |
-| AI Models in Core Registry | 102 curated |
+| AI Models in Core Registry | 96 curated |
 | Daily Catalog Discovery | 1000+ models scanned on OpenRouter |
 | AI Providers | 6 (OpenAI, Anthropic, Google, xAI, OpenRouter, Perplexity) |
 | Governance Rules | 41 |
@@ -543,8 +579,8 @@ Real screenshots from the live instance at [agenticcorporation.net](https://agen
 | Skills | 68 total (63 DB-seeded skills + 5 platform agent skills) |
 | Frontend Page Components | 115 (plus one page-data module; not all standalone routes) |
 | API Endpoints | 300+ |
-| Database Tables | 202 declared / 283 live development |
-| Platform Indexes | 905 (628 non-PK) |
+| Database Tables | 204 declared / 285 live development |
+| Platform Indexes | 909 (630 non-PK) |
 
 ---
 
@@ -568,7 +604,7 @@ Real screenshots from the live instance at [agenticcorporation.net](https://agen
                    │             │              │
                    ▼             ▼              ▼
             ┌─────────────────────────────────────────┐
-            │     428 Total Registered Tools          │
+            │     429 Total Registered Tools          │
             │  Search · Write · Build · Analyze ·     │
             │  Email · Pay · Generate · Research       │
             └──────────────────┬──────────────────────┘
@@ -578,7 +614,7 @@ Real screenshots from the live instance at [agenticcorporation.net](https://agen
         ┌────────────┐   ┌────────────┐   ┌────────────┐
         │ PostgreSQL │   │ Google     │   │ 6 AI       │
         │ + pgvector │   │ Drive      │   │ providers  │
-        │ D202/L283  │   │ storage    │   │102 curated │
+        │ D204/L285  │   │ storage    │   │ 96 curated │
         └────────────┘   └────────────┘   └────────────┘
 ```
 
@@ -624,7 +660,7 @@ Every agent has a defined role, personality, skill set, and operating rules. The
 
 ### AI & Intelligence
 
-- **102 Curated AI Models in the Development Registry** with configured routing across supported providers. Bring your own provider credentials — availability and billing are governed by provider and account terms, not a promise of universally free inference.
+- **96 Curated AI Models in the Development Registry** with configured routing across supported providers. Bring your own provider credentials — availability and billing are governed by provider and account terms, not a promise of universally free inference.
 - **Adaptive Model Discovery (R73)** — a daily background task scans OpenRouter's full catalog of 1000+ models, tier-classifies each by completion price (reasoning / powerful / balanced / fast), probes the Replit gateway for new releases, and emails the owner a ranked digest of new models worth adding to the registry. Hard caps prevent inbox spam (10 alerts/run max), lifetime dedupe prevents re-alerts, and silent days mean nothing changed.
 - **Streaming Responses** via Server-Sent Events (SSE) — real-time token-by-token output
 - **Thinking Mode** — explainable reasoning with decision traces for complex problems
@@ -763,7 +799,7 @@ client/                       # React frontend
 server/                       # Express backend
   chat-engine.ts              # Core AI conversation engine with streaming
   tools.ts                    # Legacy tool facade + dispatcher (strangler-fig split in progress)
-  tools/                      # 428 total registered tools — per-domain modules (70+ domains) + shared middleware
+  tools/                      # 429 total registered tools — per-domain modules (70+ domains) + shared middleware
     domains/                  # crm, finance, media, legal, knowledge, delivery, governance, ...
     middleware/               # Extracted dispatch middleware (policy, telemetry, tenant seam)
   routes.ts                   # 300+ API endpoints

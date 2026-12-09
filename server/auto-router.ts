@@ -34,16 +34,16 @@ export function listRouteCategories(): string[] {
 const TASK_CATEGORIES: Record<string, { models: string[]; description: string }> = {
   "simple-chat": {
     models: [
-      "gpt-5",
-      "claude-sonnet-4-5",
+      "gpt-5.4",
+      "claude-sonnet-5",
       "gpt-5.6-sol",
     ],
     description: "Greetings, small talk, simple Q&A, yes/no, quick facts",
   },
   "general": {
     models: [
-      "gpt-5",
-      "claude-sonnet-4-5",
+      "gpt-5.4",
+      "claude-sonnet-5",
       "gpt-5.6-sol",
     ],
     description: "General questions, summaries, explanations, light writing",
@@ -52,8 +52,8 @@ const TASK_CATEGORIES: Record<string, { models: string[]; description: string }>
     models: [
       "google/gemini-3.7-flash",
       "gemini-3-flash-preview",
-      "gpt-5",
-      "claude-sonnet-4-5",
+      "gpt-5.4",
+      "claude-sonnet-5",
       "gpt-5.6-sol",
       "z-ai/glm-5.2",
       "z-ai/glm-5.1",
@@ -66,7 +66,7 @@ const TASK_CATEGORIES: Record<string, { models: string[]; description: string }>
       "google/gemini-3.7-flash",
       "gemini-3.1-pro-preview",
       "gpt-5.6-sol",
-      "gpt-5",
+      "gpt-5.4",
       "deepseek/deepseek-v3.2",
       "xiaomi/mimo-v2-flash",
     ],
@@ -93,7 +93,7 @@ const TASK_CATEGORIES: Record<string, { models: string[]; description: string }>
       "sonar-deep-research",
       "google/gemini-3.7-flash",
       "gemini-3-flash-preview",
-      "gpt-5",
+      "gpt-5.4",
     ],
     description: "Web research, fact-checking, current events, deep investigation",
   },
@@ -113,7 +113,7 @@ const TASK_CATEGORIES: Record<string, { models: string[]; description: string }>
     models: [
       "google/gemini-3.7-flash",
       "gpt-5.6-sol",
-      "gpt-5",
+      "gpt-5.4",
       "xiaomi/mimo-v2-flash",
       "x-ai/grok-4.20-multi-agent",
     ],
@@ -121,8 +121,8 @@ const TASK_CATEGORIES: Record<string, { models: string[]; description: string }>
   },
   "translation": {
     models: [
-      "gpt-5",
-      "claude-sonnet-4-5",
+      "gpt-5.4",
+      "claude-sonnet-5",
       "gpt-5.6-sol",
     ],
     description: "Language translation, multilingual content",
@@ -130,7 +130,7 @@ const TASK_CATEGORIES: Record<string, { models: string[]; description: string }>
   "data-analysis": {
     models: [
       "google/gemini-3.7-flash",
-      "gpt-5",
+      "gpt-5.4",
       "deepseek/deepseek-r1",
       "deepseek/deepseek-v3.2",
       "xiaomi/mimo-v2-flash",
@@ -372,14 +372,14 @@ async function llmClassify(message: string): Promise<{ category: string; complex
 const META_MODEL_IDS = new Set(["auto"]);
 
 const PREMIUM_MODELS = new Set([
-  "claude-sonnet-4-5", "claude-opus-4-5",
+  "claude-sonnet-5", "claude-opus-4-8",
   "claude-sonnet-4-6", "claude-opus-4-6",
   "x-ai/grok-4.20-multi-agent", "deepseek/deepseek-v3.2",
 ]);
 
 const OAUTH_MODELS = new Set([
-  "gpt-5.6-sol", "gpt-5.5", "gpt-5", "gpt-4.1-mini",
-  "gemini-3.1-pro-preview", "gemini-3-pro-preview",
+  "gpt-5.6-sol", "gpt-5.5", "gpt-5.4",
+  "gemini-3.1-pro-preview",
   "gemini-3-flash-preview", "gemini-2.5-flash",
 ]);
 

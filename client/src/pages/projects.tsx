@@ -89,7 +89,7 @@ interface RevenueIdea {
 }
 
 interface RevenueIdeasResponse {
-  workspaceKey: "customer-revenue-launchpad" | "fable-5";
+  workspaceKey: "customer-revenue-launchpad" | "fable-5" | "work-opportunity-radar" | "spark-replit-income";
   projectId: number;
   ownerOnly: boolean;
   ideas: RevenueIdea[];
@@ -225,6 +225,17 @@ export default function ProjectsPage() {
     queryKey: ["/api/projects"],
     refetchInterval: isAdmin ? 5 * 60 * 1000 : false,
   });
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (!isPlatformAdmin || params.has("id") || params.get("workspace") !== "spark-replit-income") return;
+    const workspace = projects.find(project =>
+      project.name === "Spark + Replit Business Opportunities" &&
+      (project.tags || []).includes("spark-replit-income"));
+    if (workspace) {
+      setSelectedProject(workspace.id);
+      navigate(`/projects?id=${workspace.id}`, { replace: true });
+    }
+  }, [projects, location, isPlatformAdmin, navigate]);
   const { data: frontierConcepts = [], isLoading: isFrontierConceptsLoading } = useQuery<FrontierRevenueConceptSummary[]>({
     queryKey: ["/api/frontier-revenue/discoveries"],
     enabled: isAdmin,
@@ -1506,7 +1517,7 @@ export default function ProjectsPage() {
               <ArrowLeft className="w-4 h-4 mr-1" /> All Projects
             </Button>
             <h2 className="text-xl font-bold flex items-center gap-2">
-              <Briefcase className="w-5 h-5 text-primary" /> Historical opportunity reports
+              <Briefcase className="w-5 h-5 text-primary" /> Business Opportunities
             </h2>
             <span className="text-sm text-muted-foreground">{businessOpportunityProjects.length} {businessOpportunityProjects.length === 1 ? "opportunity" : "opportunities"}</span>
             {isPlatformAdmin && <Button size="sm" variant="outline" onClick={() => navigate("/admin/income-opportunities")}>Open Income Opportunities</Button>}
@@ -1515,7 +1526,7 @@ export default function ProjectsPage() {
             <Card className="text-center py-12"><CardContent>
               <Briefcase className="w-12 h-12 mx-auto mb-3 text-muted-foreground" />
               <p className="text-lg font-medium">No business opportunities yet</p>
-              <p className="text-muted-foreground text-sm mt-1">Past IdeaBrowser project reports appear here. New opportunities are in Income Opportunities.</p>
+              <p className="text-muted-foreground text-sm mt-1">Prepared business programs and saved opportunity reports appear here. Browse the full idea bank in Income Opportunities.</p>
             </CardContent></Card>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -1804,12 +1815,12 @@ export default function ProjectsPage() {
               <CardContent className="p-4">
                 <div className="flex items-start justify-between mb-2">
                   <h3 className="font-semibold text-lg leading-tight flex items-center gap-2">
-                    <Briefcase className="w-5 h-5 text-primary" /> Historical opportunity reports
+                    <Briefcase className="w-5 h-5 text-primary" /> Business Opportunities
                   </h3>
                   <Badge variant="outline" className="text-xs">{businessOpportunityProjects.length}</Badge>
                 </div>
                 <p className="text-sm text-muted-foreground line-clamp-2 mb-2">
-                  Older IdeaBrowser project reports. To file or browse ideas, use the Income Opportunities tab.
+                  Prepared business programs and saved opportunity reports. Use Income Opportunities to browse the full idea bank.
                 </p>
                 <div className="flex items-center gap-3 text-xs text-muted-foreground mt-2">
                   <span className="flex items-center gap-1"><ChevronRight className="w-3 h-3" /> Open folder</span>

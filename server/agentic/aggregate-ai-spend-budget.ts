@@ -1,5 +1,9 @@
 import { sql } from "drizzle-orm";
 import { db } from "../db";
+import { SharedBudgetUnavailable } from "../lib/shared-completion-budget";
+import { paidRequestsPaused } from "../lib/project-recovery-control";
+import { protectedWorkflowFor, protectedAttemptKey, protectedAttemptCandidates,
+  assertUnreservedAttemptKey, PROTECTED_ATTEMPT_PATTERN } from "../lib/protected-workflow-quota";
 
 export const AGGREGATE_AI_DAILY_CAP_CENTS = 3_000;
 
@@ -14,10 +18,12 @@ export interface AggregateAiReservation {
 }
 
 export interface AggregateAiBudgetTransaction {
+  /** Production always supplies this; injected offline stores may omit it. */
+  paidPaused?(): Promise<boolean>;
   sumForUtcDay(day: string): Promise<number>;
-  findAttempt(tenantId: number, attemptKey: string): Promise<AggregateAiReservation | undefined>;
+  findAttempt(tenantId: number, attemptKey: string, candidateKeys?: string[]): Promise<AggregateAiReservation | undefined>;
   insertReservation(reservation: Omit<AggregateAiReservation, "id">): Promise<AggregateAiReservation>;
-  findReservation(tenantId: number, id: number, attemptKey: string): Promise<AggregateAiReservation | undefined>;
+  findReservation(tenantId: number, id: number, attemptKey: string, candidateKeys?: string[]): Promise<AggregateAiReservation | undefined>;
   settleReservation(
     tenantId: number,
     id: number,
@@ -61,31 +67,37 @@ export async function reserveAggregateAiSpend(
   args: { tenantId: number; attemptKey: string; maximumCostCents: number },
   deps: AggregateAiBudgetDeps = {},
 ): Promise<AggregateAiReservation> {
+  args = { ...args };
   requirePositiveSafeInteger(args.tenantId, "tenantId");
   requireAttemptKey(args.attemptKey);
+  assertUnreservedAttemptKey(args.attemptKey);
   requirePositiveSafeInteger(args.maximumCostCents, "maximumCostCents");
   if (args.maximumCostCents > AGGREGATE_AI_DAILY_CAP_CENTS) {
     throw new Error("[aggregate-ai-budget] request bound exceeds the $30 UTC-day ceiling");
   }
   const store = deps.store ?? databaseStore;
+  const workflow = protectedWorkflowFor(args.tenantId);
 
   return store.transaction(async (tx) => {
     // The transaction holds the global lock here. A waiter that crossed
     // midnight must charge the day on which it can actually be admitted.
     const utcDay = utcDayFrom(deps.now ?? (() => new Date()));
-    if (await tx.findAttempt(args.tenantId, args.attemptKey)) {
+    if (await tx.paidPaused?.()) {
+      throw new SharedBudgetUnavailable(Date.now() + 15 * 60_000, "admission_unavailable");
+    }
+    if (await tx.findAttempt(args.tenantId, args.attemptKey, protectedAttemptCandidates(args.tenantId, args.attemptKey))) {
       throw new Error("[aggregate-ai-budget] attempt key already used; an ambiguous attempt cannot be re-reserved");
     }
     const committedAndHeld = await tx.sumForUtcDay(utcDay);
     if (!Number.isSafeInteger(committedAndHeld) || committedAndHeld < 0) {
       throw new Error("[aggregate-ai-budget] stored daily total is invalid; refusing paid admission");
     }
-    if (committedAndHeld + args.maximumCostCents > AGGREGATE_AI_DAILY_CAP_CENTS) {
-      throw new Error("[aggregate-ai-budget] $30 UTC-day metered-AI budget exhausted");
+    if (!workflow && committedAndHeld + args.maximumCostCents > AGGREGATE_AI_DAILY_CAP_CENTS) {
+      throw new SharedBudgetUnavailable(Date.parse(`${utcDay}T00:00:00Z`) + 24 * 60 * 60_000, "daily_cap");
     }
     return tx.insertReservation({
       tenantId: args.tenantId,
-      attemptKey: args.attemptKey,
+      attemptKey: workflow ? protectedAttemptKey(workflow, args.attemptKey) : args.attemptKey,
       utcDay,
       reservedCents: args.maximumCostCents,
       actualCents: null,
@@ -107,7 +119,8 @@ export async function settleAggregateAiSpend(
   }
   const store = deps.store ?? databaseStore;
   return store.transaction(async (tx) => {
-    const row = await tx.findReservation(args.tenantId, args.reservationId, args.attemptKey);
+    const row = await tx.findReservation(args.tenantId, args.reservationId, args.attemptKey,
+      protectedAttemptCandidates(args.tenantId, args.attemptKey));
     if (!row) throw new Error("[aggregate-ai-budget] reservation not found for this tenant and attempt");
     if (row.state !== "reserved") {
       throw new Error("[aggregate-ai-budget] reservation is not held; duplicate settlement is forbidden");
@@ -118,7 +131,7 @@ export async function settleAggregateAiSpend(
     const updated = await tx.settleReservation(
       args.tenantId,
       args.reservationId,
-      args.attemptKey,
+      row.attemptKey,
       args.actualCostCents,
     );
     if (!updated) throw new Error("[aggregate-ai-budget] reservation changed concurrently; settlement rejected");
@@ -147,7 +160,7 @@ export async function retainAggregateAiObservedOverrun(args: {
     const result = await tx.execute(sql`
       UPDATE aggregate_ai_spend_reservations SET reserved_cents = ${args.observedCostCents}
       WHERE tenant_id = ${args.tenantId} AND id = ${args.reservationId}
-        AND attempt_key = ${args.attemptKey} AND state = 'reserved'
+        AND attempt_key IN (${sql.join(protectedAttemptCandidates(args.tenantId, args.attemptKey).map(key => sql`${key}`), sql`, `)}) AND state = 'reserved'
         AND reserved_cents < ${args.observedCostCents}
       RETURNING id
     `);
@@ -187,6 +200,7 @@ function dbReservation(row: any): AggregateAiReservation {
 
 function createDatabaseTransaction(tx: any): AggregateAiBudgetTransaction {
   return {
+    paidPaused: () => paidRequestsPaused(tx),
     async sumForUtcDay(day) {
       const result: any = await tx.execute(sql`
         SELECT COALESCE(SUM(
@@ -194,6 +208,7 @@ function createDatabaseTransaction(tx: any): AggregateAiBudgetTransaction {
         ), 0)::text AS total_cents
         FROM aggregate_ai_spend_reservations
         WHERE utc_day = ${day}::date
+          AND NOT (tenant_id=1 AND attempt_key ~ ${PROTECTED_ATTEMPT_PATTERN})
       `);
       const total = rowsOf(result)[0]?.total_cents;
       if (typeof total !== "string" || !/^\d+$/.test(total)) {
@@ -205,12 +220,12 @@ function createDatabaseTransaction(tx: any): AggregateAiBudgetTransaction {
       }
       return parsed;
     },
-    async findAttempt(tenantId, attemptKey) {
+    async findAttempt(tenantId, attemptKey, candidateKeys = [attemptKey]) {
       const result: any = await tx.execute(sql`
         SELECT id, tenant_id, attempt_key, utc_day::text AS utc_day,
           reserved_cents, actual_cents, state
         FROM aggregate_ai_spend_reservations
-        WHERE tenant_id = ${tenantId} AND attempt_key = ${attemptKey}
+        WHERE tenant_id = ${tenantId} AND attempt_key IN (${sql.join(candidateKeys.map(key => sql`${key}`), sql`, `)})
         LIMIT 1
       `);
       const row = rowsOf(result)[0];
@@ -231,12 +246,12 @@ function createDatabaseTransaction(tx: any): AggregateAiBudgetTransaction {
       if (!row) throw new Error("[aggregate-ai-budget] reservation was not persisted");
       return dbReservation(row);
     },
-    async findReservation(tenantId, id, attemptKey) {
+    async findReservation(tenantId, id, attemptKey, candidateKeys = [attemptKey]) {
       const result: any = await tx.execute(sql`
         SELECT id, tenant_id, attempt_key, utc_day::text AS utc_day,
           reserved_cents, actual_cents, state
         FROM aggregate_ai_spend_reservations
-        WHERE tenant_id = ${tenantId} AND id = ${id} AND attempt_key = ${attemptKey}
+        WHERE tenant_id = ${tenantId} AND id = ${id} AND attempt_key IN (${sql.join(candidateKeys.map(key => sql`${key}`), sql`, `)})
         LIMIT 1
       `);
       const row = rowsOf(result)[0];

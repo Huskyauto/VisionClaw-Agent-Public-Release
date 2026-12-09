@@ -368,6 +368,8 @@ export async function routeTools(
   allTools = filterSparkLineTools(allTools, opts?.personaId, opts?.tenantId);
   const ownerPilotPersona = [2, 3].includes(opts?.personaId ?? 0) && opts?.tenantId === ownerTenantId();
   if (!ownerPilotPersona) allTools = allTools.filter(tool => tool.function.name !== "business_pilot");
+  if (opts?.personaId !== 2 || opts?.tenantId !== 1)
+    allTools = allTools.filter(tool => tool.function.name !== "inspect_playbook_package");
   // Instinct cannot use the ordinary Felix menu. Keep the advertised read +
   // private reply tools aligned with the independent executeTool boundary.
   if (isInstinctReadDraft()) {
@@ -393,6 +395,8 @@ export async function routeTools(
     + (ownerFelix ? 2 : 0) + (pilotRequested ? 1 : 0) + (legionDiagnosticsRequested ? 1 : 0);
   const routingContext = buildRecentUserRoutingContext(messages);
   const mandatoryContextTools = getMandatoryContextTools(routingContext);
+  if (ownerFelix && /\binspect_playbook_package\b/i.test(userMsg))
+    mandatoryContextTools.push("inspect_playbook_package");
   if (legionDiagnosticsRequested) mandatoryContextTools.push("test_api_keys");
   if (pilotRequested)
     mandatoryContextTools.push("business_pilot");

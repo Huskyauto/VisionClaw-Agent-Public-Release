@@ -2965,7 +2965,7 @@ export async function delegateTaskFromChat(
 
       const childConv = await storage.createConversation({
         title: `[Delegation] ${taskName}`,
-        model: model || "claude-sonnet-4-5",
+        model: model || "claude-sonnet-5",
         personaId: target.id,
         tenantId,
       });

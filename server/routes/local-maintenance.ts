@@ -14,6 +14,8 @@ import { LEGION_MODEL } from "../legion/model-policy";
 import { localMaintenanceEnvironment, queueLocalMaintenance, resultRows } from "../legion/maintenance";
 import { sparkRelayStore } from "../legion/spark-relay-runtime";
 import { registerSparkRelayOwner } from "./spark-legion-relay";
+import { registerLegionRecoveryRoutes } from "./legion-recovery";
+import { legionRecoveryControl } from "../legion/recovery-runtime";
 
 type Dependencies = {
   authMiddleware: any;
@@ -28,6 +30,7 @@ const selection = z.object({
  * No source paths, free-form prompts, tenant ids or model ids accepted. */
 export function registerLocalMaintenanceRoutes(app: Express, deps: Dependencies) {
   registerSparkRelayOwner(app, deps.authMiddleware, deps.requirePlatformAdmin);
+  registerLegionRecoveryRoutes(app, deps, legionRecoveryControl);
   let windowStart = 0;
   let requests = 0;
   app.get("/api/admin/local-maintenance", deps.authMiddleware, async (req, res) => {

@@ -1,6 +1,14 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { estimateCostUsd } from "../../server/agentic/cost-ledger";
+import { estimateCostUsd, verifiedMaximumCompletionCost } from "../../server/agentic/cost-ledger";
+
+test("paid text admission never treats telemetry-only media or search rates as a maximum", () => {
+  for (const model of ["glm-5.3", "perplexity-sonar", "perplexity-sonar-pro", "whisper-1", "gpt-4o-mini-tts"]) {
+    assert.throws(() => verifiedMaximumCompletionCost(model, 1000, 1000));
+  }
+  assert.ok(verifiedMaximumCompletionCost("claude-sonnet-4-5", 1000, 1000) >= 0.003 * 2 + 0.015);
+  assert.ok(verifiedMaximumCompletionCost("gpt-5.4", 273000, 1000) >= 0.0025 * 273 * 2 + 0.015 * 1.5);
+});
 
 after(() => { setTimeout(() => process.exit(process.exitCode ?? 0), 50).unref(); });
 

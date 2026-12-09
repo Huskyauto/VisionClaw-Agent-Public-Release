@@ -72,7 +72,9 @@ const AdminAiStackDecisionReviewPage = lazy(() => import("@/pages/admin-ai-stack
 const AdminResearchFrontierPage = lazy(() => import("@/pages/admin-research-frontier"));
 const AdminEngineeringReferencePage = lazy(() => import("@/pages/admin-engineering-reference"));
 const AdminDemoStudioPage = lazy(() => import("@/pages/admin-demo-studio"));
+const PlaybookBuilderPage = lazy(() => import("@/pages/playbook-builder"));
 const AdminHumanAiSynergyTrialPage = lazy(() => import("@/pages/admin-human-ai-synergy-trial"));
+const ModelTrialsPage = lazy(() => import("@/pages/model-trials"));
 const OperatorPage = lazy(() => import("@/pages/operator"));
 const AnalyticsPage = lazy(() => import("@/pages/analytics"));
 const EmailPage = lazy(() => import("@/pages/email"));
@@ -267,6 +269,8 @@ function PageRouter() {
          {isPlatformAdmin && config.researchFrontierEnabled && <Route path="/admin/research-frontier" component={AdminResearchFrontierPage} />}
          {isPlatformAdmin && <Route path="/admin/engineering-reference" component={AdminEngineeringReferencePage} />}
          {isPlatformAdmin && <Route path="/admin/demo-studio" component={AdminDemoStudioPage} />}
+         {isPlatformAdmin && <Route path="/admin/playbook-builder" component={PlaybookBuilderPage} />}
+        {isPlatformAdmin && <Route path="/admin/model-trials" component={ModelTrialsPage} />}
         {isPlatformAdmin && humanAiSynergyTrialEnabled && <Route path="/admin/human-ai-synergy-trial" component={AdminHumanAiSynergyTrialPage} />}
         {isAdmin && <Route path="/admin/persona-cost" component={AdminPersonaCostPage} />}
         {isAdmin && <Route path="/admin/repair-ledger" component={AdminRepairLedgerPage} />}
@@ -287,6 +291,7 @@ function PageRouter() {
         <Route path="/whatsapp-approval" component={WhatsAppApprovalPage} />
         <Route path="/telegram" component={TelegramPage} />
         {isAdmin && <Route path="/mcp" component={McpPage} />}
+        {isAdmin && <Route path="/mcp-settings" component={McpPage} />}
         {isAdmin && <Route path="/webhook-triggers" component={WebhookTriggersPage} />}
         {isAdmin && <Route path="/channel-routing" component={ChannelRoutingPage} />}
         <Route path="/activity" component={ActivityPage} />

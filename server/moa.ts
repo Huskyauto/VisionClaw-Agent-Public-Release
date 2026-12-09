@@ -43,7 +43,7 @@ const DEFAULT_FRONTIER_LANES: readonly FrontierLaneSpec[] = [
   { modelId: "claude-sonnet-5-5", providerLane: "anthropic-api" },
 ];
 const METERED_JURY_RECOVERY_LANES: readonly FrontierLaneSpec[] = [
-  { modelId: "z-ai/glm-5.3", providerLane: "zai" },
+  { modelId: "z-ai/glm-5.4", providerLane: "zai" },
   { modelId: "google/gemini-3.8-flash", providerLane: "openrouter" },
 ];
 // Owner-operated discovery variant: preserve two independent flat/free
@@ -95,7 +95,7 @@ export function shouldFireFrontierReserve(args: {
 // these DISTINCT free models instead of all collapsing onto gpt-5.4 (which 429s
 // under the parallel burst and silently drops proposers). Order = powerful /
 // reasoning / balanced for a little intra-family diversity.
-const DISTINCT_FREE_PROPOSERS = ["gpt-5.4", "gpt-5"];
+const DISTINCT_FREE_PROPOSERS = ["gpt-5.4"];
 
 // R125+1 — proposer-diversity pools for the OpenRouter A/B experiment.
 // Hypothesis (Wang et al. 2024 MoA): multiple cheap, lineage-diverse small

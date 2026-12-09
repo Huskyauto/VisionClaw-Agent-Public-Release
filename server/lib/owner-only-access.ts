@@ -51,6 +51,16 @@ export function classifyPrivateRequest(method: string, rawUrl: string): Access {
     || (raw.includes("%") && !raw.toLowerCase().startsWith("/uploads/"))) return "invalid";
   path = path.replace(/\/+$/, "") || "/";
   const read = method === "GET" || method === "HEAD";
+  // Exact settings APIs remain owner-verified AND platform-admin/CSRF-gated.
+  // The SPA uses /mcp-settings; /mcp belongs to the separate OAuth MCP server.
+  const mcpAdmin = (read && (path === "/api/mcp/servers" || path === "/api/mcp/tools"
+      || path === "/api/mcp/tubealfred/oauth/status"))
+    || (method === "POST" && (path === "/api/mcp/servers" || path === "/api/mcp/tools/call"
+      || path === "/api/mcp/refresh" || /^\/api\/mcp\/servers\/[1-9]\d*\/(?:toggle|discover)$/.test(path)
+      || path === "/api/mcp/tubealfred/oauth/start" || path === "/api/mcp/tubealfred/oauth/complete"))
+    || (method === "DELETE" && (/^\/api\/mcp\/servers\/[1-9]\d*$/.test(path)
+      || path === "/api/mcp/tubealfred/oauth/connection"));
+  if (mcpAdmin) return "owner";
   if (path === "/api/tenants/register" || path === "/api/tenants/login"
     || path.startsWith("/api/public-chat") || path.startsWith("/api/mcp/")
     || (path.startsWith("/api/auth/agentid/") && path !== "/api/auth/agentid/config")) return "closed";

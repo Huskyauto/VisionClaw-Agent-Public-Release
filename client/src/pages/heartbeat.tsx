@@ -120,7 +120,7 @@ const TASK_TEMPLATES: TaskTemplate[] = [
     description: "Scans news, trends, and competitor activity relevant to your business every morning",
     type: "routine",
     cronExpression: "0 7 * * *",
-    model: "gpt-5-nano",
+    model: "gpt-5.4",
     promptContent: "Run a comprehensive daily intelligence scan. Review trending topics, competitor movements, industry news, and relevant market signals. Compile a brief with the top 5 most actionable insights. Flag anything that requires immediate attention. Format as a structured briefing with priority levels.",
     icon: Radar,
     scheduleLabel: "Daily at 7 AM",
@@ -132,7 +132,7 @@ const TASK_TEMPLATES: TaskTemplate[] = [
     description: "Reviews today's agenda, pending tasks, and priorities for a morning briefing",
     type: "daily_planning",
     cronExpression: "0 8 * * *",
-    model: "gpt-5-nano",
+    model: "gpt-5.4",
     promptContent: "Conduct the morning standup routine. Review all pending tasks, calendar events, and priorities for today. Summarize what was accomplished yesterday, what's planned for today, and any blockers. Check on delegated tasks from other agents and compile status updates. Deliver a concise morning briefing.",
     icon: Shield,
     scheduleLabel: "Daily at 8 AM",
@@ -144,7 +144,7 @@ const TASK_TEMPLATES: TaskTemplate[] = [
     description: "Analyzes sales pipeline, lead status, and revenue projections",
     type: "routine",
     cronExpression: "0 9 * * *",
-    model: "gpt-5-nano",
+    model: "gpt-5.4",
     promptContent: "Review the current sales pipeline and business development status. Analyze active leads, deal stages, and conversion metrics. Identify stalled opportunities and suggest follow-up actions. Calculate projected revenue for the current period. Provide 3 specific recommendations to accelerate pipeline velocity.",
     icon: TrendingUp,
     scheduleLabel: "Daily at 9 AM",
@@ -156,7 +156,7 @@ const TASK_TEMPLATES: TaskTemplate[] = [
     description: "Processes queued build tasks, code reviews, and technical debt items overnight",
     type: "routine",
     cronExpression: "0 23 * * *",
-    model: "gpt-5-nano",
+    model: "gpt-5.4",
     promptContent: "Process the overnight build queue. Review any pending code changes, technical debt items, and build tasks. Run through the checklist of maintenance items: dependency updates, security patches, performance optimizations. Generate a report of completed items and any issues that need human attention in the morning.",
     icon: Hammer,
     scheduleLabel: "Daily at 11 PM",
@@ -168,7 +168,7 @@ const TASK_TEMPLATES: TaskTemplate[] = [
     description: "Compiles weekly KPIs, metrics, and performance scorecard every Monday",
     type: "reflection",
     cronExpression: "0 8 * * 1",
-    model: "gpt-5-nano",
+    model: "gpt-5.4",
     promptContent: "Compile the weekly performance scorecard. Gather all key metrics from the past 7 days: tasks completed, goals progress, revenue metrics, content performance, and engagement stats. Compare against previous week and monthly targets. Highlight wins, areas needing attention, and trends. Format as a clean scorecard with red/yellow/green status indicators.",
     icon: BarChart3,
     scheduleLabel: "Monday at 8 AM",
@@ -180,7 +180,7 @@ const TASK_TEMPLATES: TaskTemplate[] = [
     description: "Drafts content based on queued topics and brand voice guidelines (on-demand)",
     type: "routine",
     cronExpression: "0 10 * * *",
-    model: "gpt-5-nano",
+    model: "gpt-5.4",
     promptContent: "Check the content queue for pending draft requests. For each queued topic, create a well-structured draft following the brand voice guidelines. Include headline options, key talking points, and a call-to-action. Ensure content aligns with current marketing themes and audience preferences. Save drafts for human review.",
     icon: FileText,
     scheduleLabel: "On-demand (10 AM default)",
@@ -192,7 +192,7 @@ const TASK_TEMPLATES: TaskTemplate[] = [
     description: "Full P&L, cash flow statement, tax provision, and financial health check on the 1st of each month",
     type: "routine",
     cronExpression: "0 9 1 * *",
-    model: "gpt-5-nano",
+    model: "gpt-5.4",
     promptContent: "Run the monthly financial close process: 1) Pull all revenue from Stripe and Coinbase for the past month, 2) Categorize all expenses, 3) Generate a Profit & Loss statement, 4) Calculate cash flow (beginning balance + inflows - outflows), 5) Provision 30% of net income for taxes (federal + Illinois state), 6) Calculate cash runway (current cash / monthly burn rate), 7) Flag any anomalies (transactions > 15% variance from prior month), 8) Produce a monthly financial summary report as a PDF and save to Google Drive. Include period-over-period comparisons.",
     icon: DollarSign,
     scheduleLabel: "Monthly (1st) at 9 AM",
@@ -204,7 +204,7 @@ const TASK_TEMPLATES: TaskTemplate[] = [
     description: "Monthly all-persona executive board report with financials, ops, risks, and decisions needed",
     type: "reflection",
     cronExpression: "0 9 1 * *",
-    model: "gpt-5-nano",
+    model: "gpt-5.4",
     promptContent: "Conduct the monthly AI Board of Directors meeting. As CEO, gather inputs from all departments: 1) FINANCIAL SUMMARY — Pull P&L, revenue trends, cash runway, and expense breakdown, 2) OPERATIONS — Tasks completed, success rate, system health status, 3) INTELLIGENCE — Market trends, competitor activity, regulatory changes detected this month, 4) CONTENT & MARKETING — Content published, engagement metrics, pipeline, 5) ENGINEERING — System improvements, uptime, technical debt addressed, 6) RISKS & OPPORTUNITIES — Top 3 risks and top 3 opportunities identified, 7) DECISIONS NEEDED — List 3-5 high-level decisions requiring human approval. Format as a professional Board Report PDF and upload to Google Drive.",
     icon: Crown,
     scheduleLabel: "Monthly (1st) at 9 AM",
@@ -216,7 +216,7 @@ const TASK_TEMPLATES: TaskTemplate[] = [
     description: "Weekly scan for new regulations affecting AI companies, SaaS, and Illinois business law",
     type: "routine",
     cronExpression: "0 9 * * 1",
-    model: "gpt-5-nano",
+    model: "gpt-5.4",
     promptContent: "Run a weekly regulatory and compliance sweep: 1) Search for new federal regulations affecting AI companies, SaaS platforms, and autonomous agents, 2) Check for Illinois state business law updates and filing requirements, 3) Monitor privacy regulation changes (GDPR, CCPA, state privacy laws), 4) Scan for AI governance frameworks, executive orders, or proposed legislation, 5) Check corporate registration and filing deadlines, 6) Generate a compliance checklist with action items. Flag anything requiring immediate attention or CEO decision.",
     icon: Scale,
     scheduleLabel: "Monday at 9 AM",
@@ -228,7 +228,7 @@ const TASK_TEMPLATES: TaskTemplate[] = [
     description: "Comprehensive PDF report of all corporation operations, agents, and system health",
     type: "reflection",
     cronExpression: "0 9 1 * *",
-    model: "gpt-5-nano",
+    model: "gpt-5.4",
     promptContent: "Generate a comprehensive VisionClaw Corporation Status Report: 1) EXECUTIVE SUMMARY — Overall corporation health, key achievements, and concerns, 2) AGENT TEAM STATUS — Which AI agents are active, their recent task completions and performance, 3) OPERATIONS — Heartbeat task success rates, scheduled task execution history, 4) COMMUNICATIONS — Conversation volume, key interactions, 5) MEMORY & KNOWLEDGE — Total memories stored, knowledge base size, recent additions, 6) SYSTEM HEALTH — Database status, API provider health, uptime, 7) FINANCIAL OVERVIEW — Revenue, expenses, subscription status. Create the report as a professional PDF and upload to Google Drive.",
     icon: BookOpen,
     scheduleLabel: "Monthly (1st) at 9 AM",
@@ -283,7 +283,7 @@ function TaskForm({ onClose, existing, personas }: { onClose: () => void; existi
   const [description, setDescription] = useState(existing?.description || "");
   const [type, setType] = useState(existing?.type || "routine");
   const [cronExpression, setCronExpression] = useState(existing?.cronExpression || "*/30 * * * *");
-  const [model, setModel] = useState(existing?.model || "gpt-5-nano");
+  const [model, setModel] = useState(existing?.model || "gpt-5.4");
   const [promptContent, setPromptContent] = useState(existing?.promptContent || "");
   const [personaId, setPersonaId] = useState<string>(existing?.personaId?.toString() || "none");
 

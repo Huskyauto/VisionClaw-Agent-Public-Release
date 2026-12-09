@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { createBudgetedAnthropic } from "./lib/budgeted-anthropic";
 import { sql } from "drizzle-orm";
 import { boundPostgresArray } from "./lib/bound-postgres-array";
 
@@ -498,7 +499,7 @@ async function executeAgentTask(
   const systemPrompt = await buildAgentSystemPrompt(agent, task, contextOutputs);
   const interpolatedPrompt = interpolateInputs(systemPrompt, inputs);
 
-  const model = agent.config?.model || "anthropic/claude-sonnet-4-5";
+  const model = agent.config?.model || "anthropic/claude-sonnet-5";
   const maxTokens = agent.config?.maxTokens || 4096;
 
   try {
@@ -509,7 +510,7 @@ async function executeAgentTask(
     // delimiter-wrapped + sanitized by the mention-injection lib), never the
     // system prompt.
     const radioSuffix = radioBlock ? `\n\n${radioBlock}` : "";
-    const response = await anthropic.messages.create({
+    const response = await createBudgetedAnthropic(anthropic, {
       model: model.replace("anthropic/", ""),
       max_tokens: maxTokens,
       system: interpolatedPrompt,
@@ -758,8 +759,8 @@ async function selectBestAgent(
     const { default: Anthropic } = await import("@anthropic-ai/sdk");
     const anthropic = new Anthropic();
 
-    const response = await anthropic.messages.create({
-      model: "claude-sonnet-4-5",
+    const response = await createBudgetedAnthropic(anthropic, {
+      model: "claude-sonnet-5",
       max_tokens: 500,
       system: "You are a manager selecting the best agent for a task. Return JSON only: {\"agentIndex\": number, \"reasoning\": string}",
       messages: [{
@@ -791,8 +792,8 @@ async function synthesizeOutputs(
   const { default: Anthropic } = await import("@anthropic-ai/sdk");
   const anthropic = new Anthropic();
 
-  const response = await anthropic.messages.create({
-    model: "claude-sonnet-4-5",
+  const response = await createBudgetedAnthropic(anthropic, {
+    model: "claude-sonnet-5",
     max_tokens: 4096,
     system: `You are the synthesis agent for crew "${crew.name}". Combine all task outputs into a final cohesive result.`,
     messages: [{
@@ -1114,8 +1115,8 @@ async function executeFlowStep(
     const { default: Anthropic } = await import("@anthropic-ai/sdk");
     const anthropic = new Anthropic();
     const prompt = step.actionConfig.prompt || "Process the input";
-    const response = await anthropic.messages.create({
-      model: step.actionConfig.model || "claude-sonnet-4-5",
+    const response = await createBudgetedAnthropic(anthropic, {
+      model: step.actionConfig.model || "claude-sonnet-5",
       max_tokens: step.actionConfig.maxTokens || 2048,
       messages: [{
         role: "user",
@@ -1156,8 +1157,8 @@ async function executeRouterStep(
 
     const routerPrompt = step.actionConfig.prompt || `Based on the context, choose one of these routes: ${step.routerOutputs.join(", ")}`;
 
-    const response = await anthropic.messages.create({
-      model: "claude-sonnet-4-5",
+    const response = await createBudgetedAnthropic(anthropic, {
+      model: "claude-sonnet-5",
       max_tokens: 200,
       system: `You are a router. Analyze the context and choose exactly one route. Return ONLY the route name, nothing else.\nValid routes: ${step.routerOutputs.join(", ")}`,
       messages: [{

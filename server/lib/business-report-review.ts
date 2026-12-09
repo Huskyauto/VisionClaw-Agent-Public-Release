@@ -278,7 +278,11 @@ export async function advanceBusinessReportReview(job: AgentJob, dependencies?: 
     throw new Error(reason);
   };
   if (process.env.REPORT_EVIDENCE_HANDOFFS_DISABLED === "1") return save(state, 60_000);
-  if (Date.now() >= Date.parse(state.expiresAt)) return stop("Muse report review expired after 24 hours; no customer report was approved");
+  if (Date.now() >= Date.parse(state.expiresAt)) {
+    const { holdProjectForApproval } = await import("./project-job-recovery");
+    await holdProjectForApproval(job);
+    return { deferred: true };
+  }
   if (state.phase === "jury_started" || state.phase === "compiling" || state.phase === "blocked") {
     return stop("Report review stopped after uncertain/failed jury execution; owner intervention required, no automatic additional spend");
   }
@@ -397,6 +401,28 @@ export async function advanceBusinessReportReview(job: AgentJob, dependencies?: 
         return await save({ ...state, compilerRecoveryId: undefined, phase: "wait_muse", reply: parsed.data.report,
           replyHash: hashReportBytes(JSON.stringify(parsed.data.report)) });
       } catch (error) {
+        const { SharedBudgetUnavailable } = await import("./shared-completion-budget");
+        if (error instanceof SharedBudgetUnavailable) {
+          const { reportCompilerOperationKey } = await import("./business-report-compiler-budget");
+          const key = reportCompilerOperationKey(state);
+          // Global admission happens before local compiler reservation. Restore
+          // the preparation phase ONLY while absence of that exact dispatch
+          // claim is still proven under the current tenant/attempt/live lease.
+          const restored: any = await db.execute(sql`UPDATE agent_jobs
+            SET payload=jsonb_set(payload,'{state,phase}','"wait_muse"'::jsonb)
+            WHERE id=${job.id} AND tenant_id=${input.tenantId} AND status='running'
+              AND attempts=${job.attempts} AND lease_until>NOW()
+              AND payload->'state'->>'phase'='compiling'
+              AND payload->'state'->>'requestId'=${state.requestId}
+              AND payload->'state'->>'digest'=${state.digest}
+              AND NOT (COALESCE(payload->'compilerRuns','{}'::jsonb) ? ${key})
+            RETURNING id`);
+          if ((restored.rows ?? restored).length === 1) {
+            const { deferCheckpointedProject } = await import("./project-job-recovery");
+            if (await deferCheckpointedProject(job, error, "restored-compiler-preflight")) return { deferred: true };
+            throw new Error("Report budget continuation lost its live lease");
+          }
+        }
         if (error instanceof ReportQualityError) {
           console.warn("[report-compiler] quality rejected", JSON.stringify({ jobId: job.id,
             issues: error.issues.slice(0, 64), issueCount: error.issues.length }));

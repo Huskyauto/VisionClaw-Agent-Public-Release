@@ -568,8 +568,10 @@ export function AppSidebar() {
               </a>
             </SidebarMenuButton>
           </SidebarMenuItem>
+          {isPlatformAdmin && <NavLink path="/admin/model-trials" icon={Sparkles} label="Model Trials" touchFriendly />}
           {isPlatformAdmin && <NavLink path="/admin/engineering-reference" icon={BookOpen} label="Engineering Q&A" badge="NEW" touchFriendly />}
           {isPlatformAdmin && <NavLink path="/admin/demo-studio" icon={Clapperboard} label="Demo Studio" badge="NEW" touchFriendly />}
+          {isPlatformAdmin && <NavLink path="/admin/playbook-builder" icon={BookOpen} label="Playbook Builder" badge="NEW" touchFriendly />}
         </SidebarMenu>
 
         <NavSection title="Workspace" icon={Library} defaultOpen={["/memory", "/knowledge", "/documents", "/files", "/vault"].some(p => location === p)}>
@@ -581,7 +583,7 @@ export function AppSidebar() {
           <NavLink path="/jobs" icon={Clapperboard} label="Video Jobs" />
         </NavSection>
 
-        <NavSection title="Tools" icon={Wrench} defaultOpen={["/skills", "/skills-marketplace", "/personality-files", "/content-writing", "/analytics", "/email", "/whatsapp", "/whatsapp-approval", "/telegram", "/mcp", "/webhook-triggers", "/channel-routing", "/admin/tools/typesafe-jev"].some(p => location === p)}>
+        <NavSection title="Tools" icon={Wrench} defaultOpen={["/skills", "/skills-marketplace", "/personality-files", "/content-writing", "/analytics", "/email", "/whatsapp", "/whatsapp-approval", "/telegram", "/mcp", "/mcp-settings", "/webhook-triggers", "/channel-routing", "/admin/tools/typesafe-jev"].some(p => location === p)}>
             <NavLink path="/skills" icon={Zap} label="Skills" />
             <NavLink path="/skills-marketplace" icon={Download} label="Skill Store" />
             <NavLink path="/content-writing" icon={PenTool} label="Content Writing" badge="UPDATED" />
@@ -591,7 +593,7 @@ export function AppSidebar() {
             {isAdmin && hasEmail && <NavLink path="/whatsapp" icon={Phone} label="WhatsApp" />}
             {hasEmail && <NavLink path="/whatsapp-approval" icon={Phone} label="WhatsApp Approvals" />}
             {hasTelegram && <NavLink path="/telegram" icon={Send} label="Telegram" />}
-            {isAdmin && <NavLink path="/mcp" icon={Radio} label="MCP Servers" />}
+            {isAdmin && <NavLink path="/mcp-settings" icon={Radio} label="MCP Servers" />}
             {isAdmin && <NavLink path="/webhook-triggers" icon={Radio} label="Webhooks" />}
             {isAdmin && <NavLink path="/channel-routing" icon={Radio} label="Channel Routing" />}
             {isAdmin && <NavLink

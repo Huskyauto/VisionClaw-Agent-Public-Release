@@ -12,7 +12,8 @@ export const emptyCursor = (): Cursor => ({ root: ROOT, folders: [{ id: ROOT }],
 export type ListPage = (folder: string, token?: string) => Promise<{ files: DriveFile[]; nextPageToken?: string }>;
 
 /** Mutations are checkpointed by the caller after each page, never just on exit. */
-export async function discover(cursor: Cursor, list: ListPage, pages = LIMITS.pages, checkpoint = async () => {}) {
+export async function discover(cursor: Cursor, list: ListPage, pages: number = LIMITS.pages, checkpoint = async () => {}, day?: string) {
+  if (day && !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error("Invalid discovery day");
   for (let n = 0; n < pages && cursor.folders.length; n++) {
     // Bound a single sweep without discarding an oversized hierarchy.
     // Pending-file pressure clears as reports are consumed. Never gate on the
@@ -37,11 +38,15 @@ export async function discover(cursor: Cursor, list: ListPage, pages = LIMITS.pa
     for (const f of page.files) {
       if (!/^[\w-]+$/.test(f.id) || typeof f.name !== "string") throw new Error("Invalid Drive identity");
       if (f.mimeType === "application/vnd.google-apps.folder") {
+        // A fresh daily probe follows only the canonical month/day path.
+        // Historical discovery remains recursive and keeps its own continuation.
+        if (day && f.name !== (entry.id === ROOT ? day.slice(0, 7) : day)) continue;
         if (!cursor.visited.includes(f.id)) {
           cursor.visited.push(f.id);
           cursor.folders.push({ id: f.id });
         }
       } else if (f.mimeType !== "application/vnd.google-apps.shortcut" && /__report__.*__v\d+\.md$/.test(f.name)) {
+        if (day && !f.name.startsWith(`${day}__`)) continue;
         const prior = cursor.pending.findIndex(p => p.id === f.id);
         const scoped = { ...f, parents: [entry.id] };
         if (prior < 0) cursor.pending.push(scoped);

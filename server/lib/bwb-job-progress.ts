@@ -84,14 +84,49 @@ async function safeShadowRecord(args: {
  * valid tenant fail closed before constructing a DB query. `notDone`/`notFailed`
  * keep late writes from resurrecting a finished row.
  */
-function scope(jobId: string, tenantId: number, opts?: { notDone?: boolean; notFailed?: boolean }) {
+function scope(jobId: string, tenantId: number, opts?: { notDone?: boolean; notFailed?: boolean; notCancelled?: boolean }) {
   const clauses = [
     eq(videoJobs.jobId, jobId),
     eq(videoJobs.tenantId, tenantId),
   ];
   if (opts?.notDone) clauses.push(ne(videoJobs.status, "done"));
   if (opts?.notFailed) clauses.push(ne(videoJobs.status, "failed"));
+  if (opts?.notCancelled) clauses.push(eq(videoJobs.cancelRequested, false));
   return and(...clauses);
+}
+
+export type BwbCancelDbState = "active" | "cancelled" | "terminal" | "unknown";
+
+/**
+ * Authoritative, tenant-scoped cancel-state read for BWB weekly subprocesses.
+ * - Unset BWB_JOB_ID (manual CLI): returns "active" without touching DB.
+ * - Valid BWB_JOB_ID with missing/invalid tenant: fails closed ("unknown").
+ * - DB timeout/error or missing row: fails closed ("unknown") so callers pause
+ *   instead of dispatching paid work blindly.
+ */
+export async function readBwbCancelState(jobIdArg?: string, tenantIdArg?: number): Promise<BwbCancelDbState> {
+  const rawJobId = jobIdArg ?? process.env.BWB_JOB_ID;
+  if (!rawJobId) return "active";
+  const jobId = envJobId(rawJobId);
+  const tenantId = envTenantId(tenantIdArg);
+  if (!jobId || !tenantId) return "unknown";
+  try {
+    const rows = await raceDb(
+      db
+        .select({ status: videoJobs.status, cancelRequested: videoJobs.cancelRequested })
+        .from(videoJobs)
+        .where(scope(jobId, tenantId))
+        .limit(1),
+    );
+    if (!rows || rows.length === 0) return "unknown";
+    const row = rows[0];
+    if (row.cancelRequested === true) return "cancelled";
+    if (row.status === "done" || row.status === "failed") return "terminal";
+    return "active";
+  } catch (e) {
+    logSilentCatch("server/lib/bwb-job-progress.ts:readBwbCancelState", e);
+    return "unknown";
+  }
 }
 
 /**
@@ -220,7 +255,7 @@ export async function setBwbPhase(
     const updated = await raceDb(db
       .update(videoJobs)
       .set(set)
-      .where(scope(jobId, tenantId, { notDone: true, notFailed: true }))
+      .where(scope(jobId, tenantId, { notDone: true, notFailed: true, notCancelled: true }))
       .returning({ jobId: videoJobs.jobId }));
     if (updated?.length) {
       await safeShadowRecord({
@@ -256,7 +291,7 @@ export async function updateBwbChapters(
     await raceDb(db
       .update(videoJobs)
       .set(set)
-      .where(scope(jobId, tenantId, { notDone: true, notFailed: true })));
+      .where(scope(jobId, tenantId, { notDone: true, notFailed: true, notCancelled: true })));
   } catch (e) {
     logSilentCatch("server/lib/bwb-job-progress.ts:updateBwbChapters", e);
   }
@@ -300,10 +335,11 @@ export async function completeBwbJob(args: {
     }
     // No notDone/notFailed guard here: a genuine successful build must be able to
     // flip a row the 20-min reaper prematurely marked "failed" back to done.
+    // Still guard notCancelled: a cancelled job must never be overwritten as done.
     const updated = await raceDb(db
       .update(videoJobs)
       .set(set)
-      .where(scope(jobId, tenantId))
+      .where(scope(jobId, tenantId, { notCancelled: true }))
       .returning({ jobId: videoJobs.jobId }));
     if (updated?.length) {
       await safeShadowRecord({
@@ -332,9 +368,58 @@ export async function bumpBwbHeartbeat(jobIdArg?: string, tenantIdArg?: number):
     await raceDb(db
       .update(videoJobs)
       .set({ updatedAt: new Date() })
-      .where(scope(jobId, tenantId, { notDone: true, notFailed: true })));
+      .where(scope(jobId, tenantId, { notDone: true, notFailed: true, notCancelled: true })));
   } catch (e) {
     logSilentCatch("server/lib/bwb-job-progress.ts:bumpBwbHeartbeat", e);
+  }
+}
+
+/**
+ * Mark a BWB job truthfully terminated by cooperative cancellation.
+ * Preserves completed (`done`) rows and any recorded final links. When
+ * `uncertain` is true (an in-flight paid or remote operation may still have
+ * landed), records that explicitly so operators reconcile before any retry.
+ */
+export async function cancelBwbJob(args: {
+  jobId?: string;
+  tenantId?: number;
+  phase?: string;
+  reason?: string;
+  uncertain?: boolean;
+}): Promise<void> {
+  try {
+    const jobId = envJobId(args.jobId);
+    const tenantId = envTenantId(args.tenantId);
+    if (!jobId || !tenantId) return;
+    const now = new Date();
+    const defaultPhase = args.uncertain ? "Cancelled — in-flight work uncertain" : "Cancelled";
+    const defaultReason = args.uncertain
+      ? "Cancelled by user; an in-flight paid or remote operation had uncertain outcome. Reconcile checkpoints before any retry."
+      : "Cancelled by user";
+    const updated = await raceDb(
+      db
+        .update(videoJobs)
+        .set({
+          status: "failed",
+          cancelRequested: true,
+          phase: (args.phase || defaultPhase).slice(0, 200),
+          errorMessage: (args.reason || defaultReason).slice(0, 2000),
+          updatedAt: now,
+          completedAt: now,
+        })
+        .where(scope(jobId, tenantId, { notDone: true }))
+        .returning({ jobId: videoJobs.jobId }),
+    );
+    if (updated?.length) {
+      await safeShadowRecord({
+        tenantId,
+        jobId,
+        event: "build_failed",
+        metadata: { failureCategory: args.uncertain ? "cancelled_uncertain" : "cancelled" },
+      });
+    }
+  } catch (e) {
+    logSilentCatch("server/lib/bwb-job-progress.ts:cancelBwbJob", e);
   }
 }
 

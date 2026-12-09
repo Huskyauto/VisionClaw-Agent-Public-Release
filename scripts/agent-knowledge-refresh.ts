@@ -3,7 +3,7 @@
  * stays current with the platform's tool inventory + recent capability releases.
  *
  * What it does (idempotent, safe to re-run any time):
- *   1) Runs syncPersonaDocs() — regenerates tools_doc + agents_doc for all 16
+ *   1) Runs syncPersonaDocs() — regenerates tools_doc + agents_doc for all
  *      active personas from the live TOOL_REGISTRY, custom_tools, skills, and
  *      PLATFORM_TOOLS_CONTRACT (which now includes the R98.21 hyperagent block).
  *   2) Upserts a small set of cross-persona briefing entries into agent_knowledge
@@ -20,6 +20,8 @@
 import { syncPersonaDocs, getSyncStatus } from "../server/persona-sync";
 import { waitForProductionClear } from "./lib/production-priority";
 import { db } from "../server/db";
+import { SPARK_REPLIT_KNOWLEDGE } from "../shared/spark-replit-business-programs";
+import { PLAYBOOK_AGENT_GUIDE } from "../server/playbooks/guide";
 import { sql } from "drizzle-orm";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -416,7 +418,7 @@ function walkLoopContracts(): Indexable[] {
 }
 
 function walkInternalCapabilities(): Indexable[] {
-  return [{
+  return [...SPARK_REPLIT_KNOWLEDGE, PLAYBOOK_AGENT_GUIDE, {
     title: "capability:spark_legion_relay",
     category: "internal_capability",
     priority: 1,
@@ -493,6 +495,8 @@ async function upsertIndexables(
   const canonicalTenantId = tenantIds.includes(ADMIN_TENANT_ID) ? ADMIN_TENANT_ID : tenantIds[0];
   for (const tenantId of tenantIds) {
     for (const b of items) {
+      if (b.title.startsWith("capability:spark_replit_business_") && tenantId !== ADMIN_TENANT_ID) continue;
+      if (b.title === PLAYBOOK_AGENT_GUIDE.title && tenantId !== ADMIN_TENANT_ID) continue;
       const existing = await db.execute(sql`
         SELECT id, content FROM agent_knowledge
          WHERE tenant_id = ${tenantId}
@@ -809,8 +813,10 @@ async function main() {
     await initPgVector(); // storeEmbeddingVec silently no-ops unless pgvector is initialized in THIS process
     const activeTenantSql = sql.join(activeTenantIds.map((tenantId) => sql`${tenantId}`), sql`, `);
     const missing = await db.execute(sql`
-      SELECT id, title, content FROM agent_knowledge
+      SELECT id, tenant_id, title, content FROM agent_knowledge
       WHERE embedding_vec IS NULL
+        AND archived_at IS NULL
+        AND (expires_at IS NULL OR expires_at > NOW())
         AND tenant_id IN (${activeTenantSql}) AND persona_id IS NULL
         AND source IN ('release_log', 'agent_skill', 'output_skill', 'loop_contract', 'internal_capability', 'platform_briefing', 'knowledge_compile')
       ORDER BY id DESC
@@ -822,7 +828,10 @@ async function main() {
       const text = `${row.title} ${row.content}`.slice(0, 6000);
       const emb = await generateEmbedding(text);
       if (emb) {
-        const stored = await storeEmbeddingVec("agent_knowledge", row.id, emb, { expectedKnowledgeContent: text });
+        const stored = await storeEmbeddingVec("agent_knowledge", row.id, emb, {
+          tenantId: Number(row.tenant_id),
+          expectedKnowledgeContent: text,
+        });
         if (stored) embedded++;
       }
       await new Promise(r => setTimeout(r, 150));
@@ -830,6 +839,8 @@ async function main() {
     const still = await db.execute(sql`
       SELECT count(*)::int AS n FROM agent_knowledge
       WHERE embedding_vec IS NULL
+        AND archived_at IS NULL
+        AND (expires_at IS NULL OR expires_at > NOW())
         AND tenant_id IN (${activeTenantSql}) AND persona_id IS NULL
         AND source IN ('release_log', 'agent_skill', 'output_skill', 'loop_contract', 'internal_capability', 'platform_briefing', 'knowledge_compile')
     `);

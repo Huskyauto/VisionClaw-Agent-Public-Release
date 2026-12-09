@@ -13,7 +13,8 @@ test("Drive upload handles an unauthorized response before generic HTTP failure"
   assert.ok(upload.indexOf("response.status === 401") < upload.indexOf("if (!response.ok)"));
   assert.doesNotMatch(upload, /result\?\.error\?\.code === 401/);
   assert.match(upload, /fullRefreshCascade\("upload-401"\)/);
-  assert.match(upload, /uploadToDrive\(\{ \.\.\.params, _retryCount: 1 \}\)/);
+  assert.match(upload, /token = recovered;\s*response = await dispatchUpload\(\)/);
+  assert.doesNotMatch(upload, /return uploadToDrive\(/, "401 retry must retain the exact prepared destination/body");
 });
 
 test("a dispatched upload with no observable response becomes reconciliation-only, never an automatic retry", () => {
@@ -21,7 +22,8 @@ test("a dispatched upload with no observable response becomes reconciliation-onl
   const upload = source.slice(uploadStart, source.indexOf("async function findDriveFileByDurableArtifactKey", uploadStart));
 
   assert.match(upload, /let response: Response;/);
-  assert.match(upload, /response = await fetchWithTimeout/);
+  assert.match(upload, /return driveFetch/);
+  assert.match(upload, /runDriveOperation\("Drive upload", params, 120_000/);
   assert.match(upload, /Drive upload outcome is uncertain after request dispatch/);
   assert.match(upload, /Drive upload response could not be read; outcome is uncertain/);
   assert.match(upload, /completionUncertain: true/);

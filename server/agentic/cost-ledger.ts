@@ -8,6 +8,8 @@ import { MODEL_REGISTRY, getCatalogModelPricing } from "../model-registry";
 import { carbonUsageCost } from "../lib/gemini-carbon";
 import { GPT_62_STANDARD_RATES, isGpt62Model } from "../lib/gpt-6-2";
 const MODEL_COST_PER_1K: Record<string, { in: number; out: number }> = {
+  // Exact OpenRouter catalog 2026-12-04, USD/1K. No volume/promo assumption.
+  "minimax/minimax-m4": { in: 0.0008, out: 0.0031 },
   ...GPT_62_STANDARD_RATES,
   // OpenRouter live catalog, 2026-10-15. Report reservations use the higher
   // post-intro $4/$20/M ceiling, NOT this $2/$10/M usage estimate.
@@ -38,6 +40,10 @@ const MODEL_COST_PER_1K: Record<string, { in: number; out: number }> = {
   "claude-sonnet-5": { in: 0.002, out: 0.010 },
   // Official Haiku 5.5 short-context rates; full-request 5x tier above 100K below.
   "claude-haiku-5-5": { in: 0.0001, out: 0.0005 },
+  // Exact legacy native SDK tariffs ($1/$5 and $0.80/$4 per million).
+  // Do not let the permissive unknown-Claude ledger fallback authorize spend.
+  "claude-haiku-4-5": { in: 0.001, out: 0.005 },
+  "claude-3-5-haiku": { in: 0.0008, out: 0.004 },
   // Direct Anthropic 5.5 rates verified against the official model catalog.
   ...INCOME_CLAUDE_COST_PER_1K,
   // R125+137.56 — explicit entry after the retired-id sweep made claude-opus-4-5 the
@@ -92,13 +98,13 @@ const MODEL_COST_PER_1K: Record<string, { in: number; out: number }> = {
   // Nemotron 3 Super — preferred cheap-capable OpenRouter fallback. Live rate
   // verified 2026-09-03: $0.085/M input, $0.40/M output.
   "nvidia/nemotron-3-super-120b-a12b": { in: 0.000085, out: 0.0004 },
-  // GLM-5.3 direct Z.AI lane (owner-funded, 2026-08-14). Z.AI has NOT published
-  // the per-token API rate yet (docs pricing page still tops out at GLM-5.2:
-  // $1.4/M in, $4.4/M out) — record at the GLM-5.2 official rate as an ESTIMATE
-  // so paid usage never ledgers as $0. Update when Z.AI publishes the real rate.
-  // Both the bare id (what the zai lane cost-tracks) and the registry id are keyed.
+  // Historical GLM-5.3 telemetry remains readable. Official GLM-5.4 API tariff
+  // verified 2026-12-03: https://docs.z.ai/guides/overview/pricing
+  // USD per 1K; conservative admission does not assume caching discounts.
   "glm-5.3": { in: 0.0014, out: 0.0044 },
   "z-ai/glm-5.3": { in: 0.0014, out: 0.0044 },
+  "glm-5.4": { in: 0.0014, out: 0.0044 },
+  "z-ai/glm-5.4": { in: 0.0014, out: 0.0044 },
   // GLM-5.3-Flash — live OpenRouter rate verified 2026-08-28:
   // $0.075/M input, $0.25/M output. Evaluation-only; never treat as free.
   "z-ai/glm-5.3-flash": { in: 0.000075, out: 0.00025 },
@@ -133,6 +139,8 @@ const MODEL_COST_PER_1K: Record<string, { in: number; out: number }> = {
 //   Gemini cached ≈ 25%. Unknown families fall back to a conservative 50% read.
 function cacheFactors(model: string): { read: number; write: number } {
   const m = (model || "").toLowerCase();
+  if (m === "minimax/minimax-m4") return { read: 0.05 / 0.80, write: 1 };
+  if (m === "glm-5.4" || m === "z-ai/glm-5.4") return { read: 0.26 / 1.4, write: 1 };
   if (m === "qwen/qwen4-max") return { read: 0.075 / 1.5, write: 1.875 / 1.5 };
   if (m === "moonshotai/kimi-k3.1-pro") return { read: 0.20 / 2, write: 1.0 };
   if (m === "mistralai/mistral-large-4-0") return { read: 0.14 / 1.36, write: 1.0 };
@@ -146,6 +154,32 @@ function cacheFactors(model: string): { read: number; write: number } {
   if (m.startsWith("gpt-") || m.startsWith("o1") || m.startsWith("o3") || m.startsWith("o4")) return { read: 0.25, write: 1.0 };
   if (m.startsWith("gemini")) return { read: 0.25, write: 1.0 };
   return { read: 0.5, write: 1.0 };
+}
+
+/** Admission never uses the permissive unknown-model ledger estimate.
+ * Cache writes are charged conservatively; report Argon reserves its post-intro
+ * rate. This is an upper tariff, not a claim of provider invoice reconciliation.
+ */
+export function verifiedMaximumCompletionCost(model: string, input: number, output: number): number {
+  model = model.replace(/-\d{8}$/, "");
+  if (["glm-5.3", "z-ai/glm-5.3"].includes(model)) {
+    throw new Error("No authorization-grade tariff: a telemetry estimate cannot authorize paid work");
+  }
+  if (/sonar|perplexity|firecrawl|whisper|tts|audio|realtime|image|sora|veo/i.test(model)) {
+    throw new Error("Non-text or search-inclusive tariffs need a dedicated bounded adapter");
+  }
+  const known = MODEL_COST_PER_1K[model] || getCatalogModelPricing(MODEL_REGISTRY.find(entry => entry.id === model));
+  if (!known) throw new Error("No verified tariff for paid completion model");
+  const sonnetLong = model === "claude-sonnet-4-5" && input > 200_000;
+  // Official GPT-5.4 model page (2026-11-30): >272K input is
+  // 2x input / 1.5x output. 2x the whole quote is a conservative ceiling.
+  const gpt54Long = ["gpt-5.4", "openai/gpt-5.4"].includes(model) && input > 272_000;
+  // One-hour Anthropic cache writes cost 2x input. The telemetry estimator
+  // normally uses the cheaper 5-minute cache factor, which is not a ceiling.
+  const cacheCeiling = /^(?:anthropic\/)?claude/.test(model)
+    ? 2 / cacheFactors(model).write : 1;
+  return estimateCostUsd(model, input, output, 0, input) *
+    (model === "google/gemini-4-argon" || sonnetLong || gpt54Long ? 2 : 1) * cacheCeiling;
 }
 
 export function estimateCostUsd(
@@ -316,6 +350,7 @@ export function __resetOwnerJurySpendForTest(): void {
 // missions) lands with mission_id stamped. One chokepoint — no per-call-site
 // threading. Nullable column: non-mission spend is untouched.
 import { AsyncLocalStorage } from "node:async_hooks";
+import { quotaLedgerOperation } from "../lib/protected-workflow-quota";
 const missionCostContext = new AsyncLocalStorage<{ missionId: number }>();
 
 export function currentMissionCostId(): number | null {
@@ -354,6 +389,7 @@ export async function recordCost(params: {
   // scope regardless of event-loop ordering (defense-in-depth; ALS does bind
   // context at continuation registration, verified by probe 2026-08-06).
   const missionIdSnapshot = currentMissionCostId();
+  const operationSnapshot = quotaLedgerOperation(params.tenantId, params.operation);
   try {
     const cost = params.costUsd ?? estimateCostUsd(
       params.model ?? "",
@@ -379,7 +415,7 @@ export async function recordCost(params: {
       tokensOut: params.tokensOut ?? 0,
       cachedTokensIn: params.cachedTokensIn ?? 0,
       cacheWriteTokens: params.cacheWriteTokens ?? 0,
-      operation: params.operation ?? null,
+      operation: operationSnapshot,
       runId: params.runId ?? null,
       missionId: missionIdSnapshot,
       personaId: params.personaId ?? null,

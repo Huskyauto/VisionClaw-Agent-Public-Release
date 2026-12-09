@@ -49,6 +49,65 @@ authentication refresh. A Google HTTP 401 retries the read after refreshing
 credentials. It does not repeat an upload or render, follow a metadata redirect,
 or bypass the owner-only permission and byte checks.
 
+### Lost upload acknowledgments
+
+The development recovery transport now handles an explicitly uncertain artifact
+upload by making **one read-only reconciliation** in the established recovery
+folder. It searches the exact immutable artifact key and accepts only one result
+from a complete, unpaginated search. It then independently verifies owner-only
+permissions, the exact parent, byte count and SHA-256 before continuing.
+No second upload, generation, farm dispatch or public sharing is authorized.
+Missing, ambiguous, malformed, inaccessible or byte-mismatched evidence still
+pauses the job with its local work intact.
+
+Pause diagnostics identify the artifact, expected folder, uncertainty state,
+reconciliation status and a closed provider-error category. Raw provider error
+bodies from this artifact branch are not copied into job messages because they
+can contain credentials. A separate reconciliation category distinguishes a
+thrown authentication failure, HTTP rejection, malformed lookup, deadline or
+unverified private metadata/content. The lookup body is capped at 64 KiB, and a
+30-second reconciliation deadline bounds the caller's wait and cancels a stalled
+lookup body. Late metadata cannot start a new media download or advance the run.
+An unconfirmed upload without a verified matching receipt is not safe to replay.
+This does not repair every possible Drive outage or automatically resume an
+already-failed production process. Source verification, publication and live
+continuation remain separate.
+
+### Shared Drive operation deadlines (development, unpublished)
+
+The shared uploader now has a single 120-second default wall-clock budget for
+recovery discovery, parent/permission preparation, authentication, multipart
+dispatch, response consumption and post-upload permission verification.
+Authenticated requests, raw-byte reads and tenant downloads default to 60
+seconds. These APIs accept an optional `signal` and `timeoutMs`; nested requests
+and confirmed-401 refresh attempts inherit the earlier parent deadline instead
+of resetting it. The existing 30-second recap reconciliation signal now reaches
+its lookup, private-metadata verification and media read.
+
+Drive responses remain streamed, not eagerly buffered. Their deadline remains
+active after headers arrive until EOF, cancellation or error. Cancellation
+actively cancels a stalled reader and aborts network/authentication work.
+Drive-scoped Google OAuth fallbacks check cancellation after database reads and
+before credential writes; late reads cannot start another refresh, cache update,
+upload, or local download write. Independent cancellation owners do not join
+the same token-refresh promise. Unscoped OAuth flows for other providers are not
+part of this change.
+
+An upload's unknown outcome is retained after dispatch, including an unreadable
+success body or a deadline during sharing verification. A known file ID is kept
+for reconciliation, without exposing unverified links. Only an observed HTTP
+401 permits another multipart POST, once, using the exact prepared bytes and
+destination within the original deadline. Recovery discovery must positively
+prove a complete empty result before uploading; unreadable, malformed,
+paginated, or incomplete discovery is uncertain, not proof of absence.
+
+Cancellation cannot prove that Google rolled back a dispatched mutation or
+revoke a database statement already submitted. It bounds the caller and stops
+later application phases; it never authorizes replay of an unknown POST.
+Privacy, tenant/path, checksum and exclusive local-file creation checks remain
+required. This does not implement whole-worker Cancel, prove a live recap
+continuation, or authorize owner publication.
+
 ## Owner recovery commands
 
 Find the named **BWB Recovery VIDEO_ID** folder in the owner's Drive or the

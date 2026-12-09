@@ -293,6 +293,56 @@ export function rateLimitAlternatesHint(toolName: string, window?: RateLimitWind
 // enforcement points (guarded-tool-executor + tools middleware) so the
 // behavior can't drift again.
 export const PACE_MAX_WAIT_MS = 70_000;
+/**
+ * Drive workers share a tenant bucket. Reserve synchronously with the check:
+ * check -> await -> record lets parallel readers all claim the same last slot.
+ * This is pre-dispatch admission, never a retry of a physical Drive operation.
+ * Process-local like usageCache; it makes no distributed admission claim.
+ */
+export async function reserveDriveToolUsage(
+  tenantId: number,
+  signal?: AbortSignal,
+): Promise<ReturnType<typeof checkToolRateLimit> & { pacedMs?: number }> {
+  const started = performance.now();
+  let pacedMs = 0;
+  while (true) {
+    if (signal?.aborted) return { allowed: false, reason: "Execution cancelled" };
+    if (pacedMs && performance.now() - started >= PACE_MAX_WAIT_MS) {
+      return { allowed: false, window: "minute", reason: "Drive admission pacing deadline exceeded; retain partial work.",
+        pacedMs: performance.now() - started };
+    }
+    // Check long windows first even when the minute window is also full.
+    const entries = usageCache.get(getCacheKey(tenantId, "google_drive")) || [];
+    const config = resolveRateLimitConfig(tenantId, "google_drive");
+    for (const [window, ms, limit] of [
+      ["day", 86_400_000, config.maxPerDay],
+      ["hour", 3_600_000, config.maxPerHour],
+    ] as const) {
+      if (countInWindow(entries, ms) >= limit) {
+        return { allowed: false, window, reason: `Drive ${window} usage ceiling reached; retain partial work.`, ...(pacedMs ? { pacedMs } : {}) };
+      }
+    }
+    const verdict = checkToolRateLimit(tenantId, "google_drive");
+    if (verdict.allowed) {
+      // No await between this check and reservation, including after a wakeup.
+      recordToolUsage(tenantId, "google_drive");
+      return { allowed: true, ...(pacedMs ? { pacedMs } : {}) };
+    }
+    const waitMs = (verdict.retryAfterMs ?? Infinity) + 25;
+    if (verdict.window !== "minute" || !Number.isFinite(waitMs) || waitMs <= 0 ||
+        performance.now() - started + waitMs > PACE_MAX_WAIT_MS) {
+      return { ...verdict, ...(pacedMs ? { pacedMs } : {}) };
+    }
+    await new Promise<void>(resolve => {
+      const done = () => { clearTimeout(timer); signal?.removeEventListener("abort", done); resolve(); };
+      const timer = setTimeout(done, waitMs);
+      signal?.addEventListener("abort", done, { once: true });
+      if (signal?.aborted) done();
+    });
+    pacedMs = performance.now() - started;
+  }
+}
+
 export async function checkToolRateLimitPaced(
   tenantId: number,
   toolName: string,

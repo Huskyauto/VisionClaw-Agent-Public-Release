@@ -75,6 +75,7 @@ import { registerWorkspaceVerifierRoutes } from "./routes/workspace-verifier";
 import { registerEventsRoutes } from "./routes/events";
 import { registerGoalLedgerRoutes } from "./routes/goal-ledger";
 import { registerSandboxRoutes } from "./routes/sandbox";
+import { registerPlaybookRoutes } from "./routes/playbooks";
 import { registerLoopPortfolioRoutes } from "./routes/loop-portfolio";
 import { registerTreasuryPaperRoutes } from "./routes/treasury-paper";
 import { registerGalleryRoutes } from "./routes/gallery";
@@ -3745,8 +3746,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     }
     sendStatus("connecting");
 
-    // Owner web-chat invariant: a direct Built With Bob weekly-recap request is
-    // execution, not planning prose. The route has already authenticated,
+    // Owner web-chat invariant: only an affirmative, bounded creation request
+    // may launch paid recap work. Topic mentions, negations, quoted examples,
+    // maintenance and mixed intent fall through without dispatch. The route has already authenticated,
     // tenant-scoped, rate-limited, injection-scanned, persisted, and serialized
     // the request. Only a platform-admin owner request may borrow Felix's
     // protected builder identity; the helper independently verifies Felix and
@@ -7480,6 +7482,7 @@ ${buildFelixProtocol()}`
   registerEventsRoutes(app, { authMiddleware, getTenantFromRequest, isAdminRequest });
   registerGoalLedgerRoutes(app, { authMiddleware, requirePlatformAdmin });
   registerSandboxRoutes(app, { authMiddleware, getTenantFromRequest, isAdminRequest, ADMIN_TENANT_ID });
+  registerPlaybookRoutes(app, { authMiddleware, getTenantFromRequest, isAdminRequest, ADMIN_TENANT_ID });
   registerLoopPortfolioRoutes(app, { authMiddleware, mutateLimiter, getTenantFromRequest, isAdminRequest, ADMIN_TENANT_ID });
   registerGalleryRoutes(app);
   registerTrustRoutes(app);
@@ -7525,6 +7528,12 @@ ${buildFelixProtocol()}`
   await registerDocCollectionsRoutes(app, { getTenantFromRequest, upload, chunkUpload, chunkedUploads, UPLOADS_DIR, validateUploadedFile, extractTextFromFile });
   registerOAuthSubscriptionsRoutes(app, { getTenantFromRequest });
   registerPlatformConfigRoutes(app, { getTenantFromRequest, requirePlatformAdmin, isPlatformAdmin, ADMIN_TENANT_ID });
+  const { registerModelTrialRoutes } = await import("./routes/model-trials");
+  const { modelTrialRuntime, modelTrialStatus } = await import("./lib/model-trials-runtime");
+  registerModelTrialRoutes(app, {
+    auth: authMiddleware, requireOwner: requirePlatformAdmin, tenantFor: getTenantFromRequest,
+    runtime: modelTrialRuntime, status: modelTrialStatus,
+  });
   registerTenantBYOKRoutes(app, { getTenantFromRequest });
   registerArtifactRoutes(app, { authMiddleware, mutateLimiter, getTenantFromRequest });
   registerAgentManagerRoutes(app, { authMiddleware, getTenantFromRequest, requirePlatformAdmin });

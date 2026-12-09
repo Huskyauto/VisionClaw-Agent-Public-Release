@@ -11,6 +11,7 @@ import {
   discoverMcpTools, getAllMcpTools, callMcpTool, refreshAllMcpTools,
 } from "../mcp-client";
 import { validate, mcpServerSchema, toggleSchema, mcpToolCallSchema } from "../validation";
+import { registerTubeAlfredOAuthRoutes } from "./tubealfred-oauth";
 
 type McpHelpers = {
   isAdminRequest: (req: Request) => boolean;
@@ -22,6 +23,7 @@ export function registerMcpRoutes(app: Express, helpers: McpHelpers) {
   // every tenant's available tools). Upgraded from `isAdminRequest` (header-only,
   // weak) to `requirePlatformAdmin` (header + ADMIN_TENANT_ID session, strong).
   const { requirePlatformAdmin } = helpers;
+  registerTubeAlfredOAuthRoutes(app, requirePlatformAdmin);
 
   app.get("/api/mcp/servers", async (req, res) => {
     if (!requirePlatformAdmin(req, res)) return;

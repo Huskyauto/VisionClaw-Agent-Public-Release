@@ -33,6 +33,17 @@ run untrusted code or assume that fake credentials replace mocking transports.
   It reuses `scripts/project-confirmation.ts --profile bwb`, rather than a
   second runner. Extra arguments are rejected. Missing fixtures/binaries are
   failures, not skipped verification.
+- The weekly profile includes a combined abrupt-death/filesystem-replacement
+  fixture. It runs the real weekly orchestrator, builder, checkpoint engine,
+  private recovery transport, inventory merge/restore and farm with synthetic
+  provider/persistence/media-process boundaries and an external-network deny
+  preload. Four selected clips (including a 30-minute daily upload), exact
+  weight facts and strict Fish narration must survive. Counters prove no new
+  transcription, planning, scene image, narration or farm dispatch after restore.
+  Missing, conflicting or mismatched run receipts and invalid image/voice
+  fingerprints must pause before any additional purchase or delivery.
+  Synthetic ZIP/media bytes and delivery receipts are not live rendering,
+  ffprobe quality, production database, Drive availability or inbox evidence.
 - `npm run release:check -- --base <commit SHA>` — existing full targeted release
   process. Weekly-video implementation paths now select the weekly checks;
   generic media-verification paths select their own checks. Regression steps
@@ -83,6 +94,12 @@ This is not an independent whole-platform security review.
   remain separate from the credential-isolated fixture command.
 
 ## Operational use
+
+The configured publishing build now enforces the recap profile before
+release-mode compilation and checks its newly bundled worker afterward.
+See `docs/bwb-release-protection.md` for fixed-fixture network/credential
+isolation, pre-spend readiness and post-publish local verification. This does
+not turn offline results into evidence of live provider or delivery success.
 
 Run this before a paid weekly run when weekly code changes. Read the result and
 log rather than asking another model to reconstruct commands or interpret a

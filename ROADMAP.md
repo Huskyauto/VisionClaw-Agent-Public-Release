@@ -12,6 +12,17 @@ where we're going (so you can decide whether to fork, contribute, or wait).
 
 ---
 
+## R139+sec — December 9, 2026 cross-app review, Playbook Builder and recap reliability
+
+Adds Owner Playbook Builder (`/admin/playbook-builder`) and inspection tools,
+weekly-recap cooperative cancellation, affirmative owner-chat launch intent,
+crash-restart asset reuse, whole-operation Drive deadlines, advisory owner cost
+notices, owner model trials (`/admin/model-trials`), guarded Lenovo owner
+recovery, and December 9 cross-app security and reliability repairs
+([review notes](docs/app-review-2026-12-09.md)). Known tenant-audit and RLS
+limitations remain explicit; source synchronization does not publish Replit
+production.
+
 ## R138+sec — November 27, 2026 cross-app review and background work
 
 Owner-approved Mellum processing handles screened background runbooks, not
@@ -50,7 +61,7 @@ See [scope and remaining verification](docs/platform-update-2026-11-04.md).
 
 ## R137+sec — October 19, 2026
 
-Dated development snapshot: 428 total registered tools, 386 publicly documented
+Current December 1 development snapshot: 429 total registered tools, 386 publicly documented
 tools. Production telemetry is separate from these source-release facts.
 
 Recent source work adds owner-only manual business pilots, read-only website
@@ -137,7 +148,7 @@ evidence required before deferred ideas become active work.
 
 ## Current platform totals
 
-**428 total registered tools · 386 public documented tools · 68 total skills · 18 personas · 150 active capabilities · 202 declared / 283 live development tables · 905 platform indexes · 41 governance rules · 102 curated AI models in the core registry plus daily OpenRouter catalog discovery.** ([authoritative release facts](docs/release-facts.json), November 27 development snapshot). R138+sec adds screened background work, a verified Spark transport, shared daily research, source-bound checks and source-fetch/undo-policy corrections. App publication and production readiness remain separate.
+**429 total registered tools · 386 public documented tools · 68 total skills · 18 personas · 152 active capabilities · 204 declared / 285 live development tables · 909 platform indexes · 41 governance rules · 96 curated AI models in the core registry plus daily OpenRouter catalog discovery.** ([authoritative release facts](docs/release-facts.json), December 4 development snapshot). R139+sec adds Owner Playbook Builder, weekly-recap reliability, advisory owner cost notices, guarded Lenovo recovery, owner model trials and December 9 cross-app security fixes. App publication and production readiness remain separate.
 
 Machine-readable source: [docs/release-facts.json](docs/release-facts.json).
 

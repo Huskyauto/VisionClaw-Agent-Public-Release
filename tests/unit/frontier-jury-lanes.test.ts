@@ -160,10 +160,17 @@ test("restate-gate clones preserve every frontier provider pin", () => {
 });
 
 test("a pinned provider lane rejects a model served only by another lane", async () => {
-  await assert.rejects(
-    () => getClientForModel("openference/deepseek-v4-pro", 1, { providerLane: "profundo" }),
-    /pinned provider lane "profundo" cannot serve/i,
-  );
+  const previous = process.env.PROFUNDO_ENABLED;
+  process.env.PROFUNDO_ENABLED = "1";
+  try {
+    await assert.rejects(
+      () => getClientForModel("openference/deepseek-v4-pro", 1, { providerLane: "profundo" }),
+      /pinned provider lane "profundo" cannot serve/i,
+    );
+  } finally {
+    if (previous === undefined) delete process.env.PROFUNDO_ENABLED;
+    else process.env.PROFUNDO_ENABLED = previous;
+  }
 });
 
 test("the owner Anthropic API jury lane resolves Sonnet 5 through the configured key", async () => {
@@ -202,7 +209,7 @@ test("metered jury recovery uses distinct owner-funded lanes after all flat lane
     occupiedLanes: attempted,
     allowMetered: true,
   });
-  assert.deepEqual(first, { modelId: "z-ai/glm-5.3", providerLane: "zai" });
+  assert.deepEqual(first, { modelId: "z-ai/glm-5.4", providerLane: "zai" });
 
   attempted.add("zai");
   const second = _selectJuryLaneReplacement({
@@ -230,7 +237,7 @@ test("metered jury lanes are owner-only and retain normal cost accounting", asyn
 
   try {
     for (const providerLane of ["zai", "openrouter"] as const) {
-      const modelId = providerLane === "zai" ? "z-ai/glm-5.3" : "z-ai/glm-5.2";
+      const modelId = providerLane === "zai" ? "z-ai/glm-5.4" : "z-ai/glm-5.2";
       await assert.rejects(
         () => getClientForModel(modelId, 2, { providerLane, meteredOverride: true }),
         /owner-only metered jury lane/i,
@@ -246,7 +253,7 @@ test("metered jury lanes are owner-only and retain normal cost accounting", asyn
       );
       process.env.OWNER_JURY_METERED = "true";
       const resolved = await getClientForModel(modelId, 1, { providerLane, meteredOverride: true });
-      assert.equal(resolved.actualModelId, providerLane === "zai" ? "glm-5.3" : "z-ai/glm-5.2");
+      assert.equal(resolved.actualModelId, providerLane === "zai" ? "glm-5.4" : "z-ai/glm-5.2");
       assert.equal(juryLaneMarginalCostUsd(providerLane), undefined);
       assert.equal(isJuryCostExempt(providerLane), false);
       assert.equal(shouldUseJuryProviderMarker(providerLane), false);
@@ -411,6 +418,8 @@ test("the real Claude Runner bridge client waits on its own start gate", async (
 
 test("ordinary routing remains available when no provider lane is pinned", async () => {
   const priorOpenferenceKey = process.env.OPENFERENCE_API_KEY;
+  const priorEnabled = process.env.OPENFERENCE_ENABLED;
+  process.env.OPENFERENCE_ENABLED = "1";
   process.env.OPENFERENCE_API_KEY = "sk-of-test-key-for-generic-routing";
   clearClientCache();
   resetProviderHealth("openference");
@@ -421,6 +430,8 @@ test("ordinary routing remains available when no provider lane is pinned", async
   } finally {
     if (priorOpenferenceKey === undefined) delete process.env.OPENFERENCE_API_KEY;
     else process.env.OPENFERENCE_API_KEY = priorOpenferenceKey;
+    if (priorEnabled === undefined) delete process.env.OPENFERENCE_ENABLED;
+    else process.env.OPENFERENCE_ENABLED = priorEnabled;
     clearClientCache();
   }
 });

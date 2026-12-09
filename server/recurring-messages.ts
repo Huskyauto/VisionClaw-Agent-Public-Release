@@ -17,6 +17,7 @@ import { computeNextRecurringRun } from "./lib/recurring-next-run";
 import { runClaimedRecurringOccurrence } from "./lib/recurring-claim";
 import { isOwnerCommsSchedule } from "./lib/owner-comms-batch";
 import { ownerTenantId } from "./agentic/autonomous-budget";
+import { assertApprovedStorefrontSchedule, withStorefrontScheduledQuota } from "./lib/storefront-scheduled-quota";
 
 interface ScheduledDeliveryState {
   outcome: "pending" | "accepted" | "failed" | "uncertain";
@@ -286,6 +287,7 @@ async function _runDueInner(): Promise<{ fired: number; errors: number }> {
     if (due > now) continue;
 
     try {
+      const protectedStorefront = assertApprovedStorefrontSchedule(r, p);
       const next = await computeNextRun(p.cron, now);
       // Advance this occurrence atomically BEFORE generation or egress. A
       // stale worker, process crash, or failed receipt write must not resend.
@@ -303,7 +305,7 @@ async function _runDueInner(): Promise<{ fired: number; errors: number }> {
           RETURNING id
         `);
         return claim.rows?.length === 1;
-      }, async () => {
+      }, () => withStorefrontScheduledQuota(r, p, async () => {
       let messageText = p.prompt;
       let target = p.target;
       // This existing owner batch uses source-of-record evidence, never the
@@ -323,16 +325,25 @@ async function _runDueInner(): Promise<{ fired: number; errors: number }> {
           const { db: ddb } = await import("./db");
           // Use a hidden conversation per scheduled job.
           const convTitle = `__scheduled_${r.id}`;
-          const conv: any = await ddb.execute(sql`SELECT id FROM conversations WHERE title = ${convTitle} AND tenant_id = ${r.tenant_id} LIMIT 1`);
+          const conv: any = await ddb.execute(sql`SELECT id FROM conversations WHERE title = ${convTitle} AND tenant_id = ${r.tenant_id} AND persona_id = ${p.expandViaPersona} LIMIT 1`);
           let convId = conv.rows?.[0]?.id;
           if (!convId) {
             const ins: any = await ddb.execute(sql`INSERT INTO conversations (title, tenant_id, persona_id) VALUES (${convTitle}, ${r.tenant_id}, ${p.expandViaPersona}) RETURNING id`);
             convId = ins.rows[0].id;
           }
           const result: any = await processMessage(convId, p.prompt, { tenantId: r.tenant_id, source: "scheduler" });
-          messageText = String(result?.response || result?.message || p.prompt);
+          if (protectedStorefront) {
+            if (typeof result?.response !== "string" || !result.response.trim()
+              || result.response.trim() === p.prompt.trim()) {
+              throw new Error("Storefront generation returned no valid result; no delivery was attempted");
+            }
+            messageText = result.response;
+          } else {
+            messageText = String(result?.response || result?.message || p.prompt);
+          }
         } catch (e) {
           console.error(`[recurring] persona expand failed for #${r.id}:`, e);
+          if (protectedStorefront) throw e; // Never deliver instructions as a completed storefront result.
         }
       }
 
@@ -355,7 +366,7 @@ async function _runDueInner(): Promise<{ fired: number; errors: number }> {
         throw new Error("Scheduled delivery state changed; provider acceptance requires reconciliation");
       }
       return delivery;
-      });
+      }));
       if (!occurrence.claimed) continue;
       const delivery = occurrence.result;
 

@@ -9,6 +9,7 @@ import { buildGraph } from "./build-codebase-graph";
 import { captureVerifierSource } from "../server/lib/workspace-verifier-source";
 import { encodeVerifierSourceArtifact, VERIFIER_SOURCE_ARTIFACT } from "../server/lib/workspace-verifier-source-artifact";
 import { stageCapabilities } from "../server/daily-ai-insights/capabilities";
+import { runBwbReleaseGate, verifyPackagedBwbWorker } from "./lib/bwb-release-gate";
 
 // server deps to bundle to reduce openat(2) syscalls
 // which helps cold start times
@@ -40,6 +41,9 @@ const allowlist = [
 ];
 
 async function buildAll() {
+  // Native publishing uses --release-check. Never rely on an agent remembering
+  // a separate command, an environment opt-out, or a prior-source receipt.
+  if (process.argv.includes("--release-check")) await runBwbReleaseGate();
   // Ship a current, disposable source index. Never build it on a chat/request
   // path or silently publish an old graph when source indexing fails.
   await buildGraph();
@@ -180,7 +184,10 @@ async function buildAll() {
   console.log("building BWB weekly-recap chain (node-runnable prod bundles)...");
   const bwbChainEntries = [
     "scripts/bwb-weekly-orchestrator.ts",
+    "scripts/bwb-weekly-render-github.ts",
+    "scripts/bwb-weekly-render-local.ts",
     "scripts/build-bwb-weekly.ts",
+    "scripts/bwb-runtime-check.ts",
     "scripts/bwb-render-github.ts",
     "scripts/bwb-recovery-watch.ts",
     "scripts/bwb-recovery-restore.ts",
@@ -227,6 +234,7 @@ async function buildAll() {
       logLevel: "info",
     });
   }
+  if (process.argv.includes("--release-check")) await verifyPackagedBwbWorker();
   if (captureVerifierSource().hash !== verifierSource.hash) {
     throw new Error("[build] source changed during bundling; refusing mismatched verifier provenance");
   }

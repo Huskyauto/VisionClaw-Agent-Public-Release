@@ -102,8 +102,12 @@ export default function HomePage() {
   });
 
   useEffect(() => {
-    const seen = localStorage.getItem("vc_onboarding_seen");
-    if (!seen) setShowOnboarding(true);
+    try {
+      const seen = localStorage.getItem("vc_onboarding_seen");
+      if (!seen) setShowOnboarding(true);
+    } catch {
+      // Storage unavailable (e.g. strict privacy mode); leave onboarding hidden.
+    }
 
     const params = new URLSearchParams(window.location.search);
     if (params.get("subscription") === "success") {
@@ -190,7 +194,7 @@ export default function HomePage() {
       });
       queryClient.invalidateQueries({ queryKey: ["/api/plans?status=awaiting_approval&limit=10"] });
       queryClient.invalidateQueries({ queryKey: ["/api/plans?activity=true&limit=5"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/events/log?limit=20"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/events/log?status=active&limit=20"] });
       toast({
         title: args.decision === "approve" ? "Plan approved" : "Decision recorded",
         description: args.decision === "approve" ? "Work is starting now." : "Plan status updated.",
@@ -519,7 +523,7 @@ export default function HomePage() {
 
                 <BriefingSpeakButton text={
                   aiBriefing?.content ||
-                  `${briefing.greeting}. ${briefing.weather ? `It's ${briefing.weather.temp} degrees and ${(briefing.weather as any).description} in ${briefing.weather.location || 'your area'}.` : ''} You have ${briefing.today.tasksCompleted} tasks completed today, ${briefing.today.conversations} conversations, and ${briefing.activeAgents.length} agents active.${briefing.today.topTasks.length > 0 ? ` Top tasks: ${briefing.today.topTasks.map(t => t.name).join(', ')}.` : ''}`
+                  `${briefing.greeting}. ${briefing.weather ? `It's ${briefing.weather.temp} degrees and ${briefing.weather.condition || (briefing.weather as any).description || 'clear'} in ${briefing.weather.location || 'your area'}.` : ''} You have ${briefing.today.tasksCompleted} tasks completed today, ${briefing.today.conversations} conversations, and ${briefing.activeAgents.length} agents active.${briefing.today.topTasks.length > 0 ? ` Top tasks: ${briefing.today.topTasks.map(t => t.name).join(', ')}.` : ''}`
                 } />
 
                 <Dialog open={widgetDialogOpen} onOpenChange={setWidgetDialogOpen}>

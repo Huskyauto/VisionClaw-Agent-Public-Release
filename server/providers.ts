@@ -29,6 +29,7 @@ import { cheaperAutomaticAllowed, getCheaperCatalog, catalogUsageCost,
 
 export const COST_LEDGER_RECORDED = Symbol.for("visionclaw.cost-ledger-recorded");
 import { normalizeRetiredModelId, wrapClientWithParamAdaptation } from "./lib/param-adaptation";
+import { assertModelNotRetiring } from "../shared/model-retirement-policy";
 import { wrapProfundoTransientRetry } from "./lib/profundo-transient-retry";
 import { MAMMOUTH_BASE_URL, mammouthModel } from "./lib/mammouth-catalog";
 import { mammouthReady, assertMammouthAccess, mammouthRequest, mammouthUsageCost, runMammouthBudgeted } from "./lib/mammouth";
@@ -37,6 +38,7 @@ import { createMetaClient } from "./lib/meta-client";
 import { FABLE_52_MODEL, createFable52Completion, fable52Timeout } from "./lib/fable-5-2";
 import { CARBON_MODEL, CARBON_TIMEOUT_MS, carbonReady, createCarbonCompletion } from "./lib/gemini-carbon";
 import { GPT_62_TIMEOUT_MS, createGpt62Completion, gpt62Ready, isGpt62Model } from "./lib/gpt-6-2";
+import { createGlm54Completion, Glm54PreDispatchDenied } from "./lib/glm-5-4";
 // R94 SECURITY — static import (tsx/ESM does NOT define `require`; the previous
 // dynamic require() silently threw and made every cost lookup fall back to ADMIN).
 import { currentTenantId } from "./lib/tenant-context";
@@ -133,6 +135,8 @@ export function buildPatchedCreate(
   providerLabel: string,
   recordCostOverride?: (entry: any) => Promise<boolean>,
   billingFieldsOverride?: (label: string, usage: any) => { costUsd?: number },
+  admissionOverride?: typeof import("./lib/shared-completion-budget").runSharedCompletionBudget,
+  budgetProviderLabel?: string,
 ) {
   return async function patchedCreate(params: any, options?: any) {
     params = { ...(params || {}) };
@@ -243,7 +247,16 @@ export function buildPatchedCreate(
     const requestOptions = mandatoryFableAccounting
       ? { ...(options || {}), timeout: modelResolver(params) === FABLE_52_MODEL ? fable52Timeout(options?.timeout) : 60_000, maxRetries: 0 }
       : options;
-    const result: any = await origCreate(params, requestOptions);
+    const result: any = (budgetProviderLabel ?? providerLabel).startsWith("llm.") &&
+      !["llm.cheaperinference", "llm.meta-direct", "llm.mammouth"].includes(providerLabel) &&
+      !(providerLabel === "llm.anthropic" && modelResolver(params) === FABLE_52_MODEL)
+      ? await (admissionOverride ?? (await import("./lib/shared-completion-budget")).runSharedCompletionBudget)({
+        tenantId: tenantResolver(), model: modelResolver(params),
+        provider: budgetProviderLabel ?? (providerLabel === "llm.report-argon" ? "llm.openrouter" : providerLabel),
+        operation: "chat", params, options: requestOptions,
+        invoke: (bounded, opts) => origCreate(bounded, opts),
+      })
+      : await origCreate(params, requestOptions);
 
     // Non-streaming path: usage is on the result object itself.
     if (!isStream) {
@@ -399,6 +412,7 @@ export function buildPatchedResponsesCreate(
   tenantId: number,
   providerLabel: string,
   recordCostOverride?: (entry: any) => Promise<boolean | void>,
+  admissionOverride?: typeof import("./lib/shared-completion-budget").runSharedCompletionBudget,
 ) {
   return async function patchedResponsesCreate(params: any, options?: any) {
     params = { ...(params || {}) };
@@ -417,7 +431,12 @@ export function buildPatchedResponsesCreate(
       providerLabel.startsWith("llm.standard-compute") ||
       providerLabel.startsWith("llm.openference") ||
       providerLabel.startsWith("llm.claude-runner");
-    const result: any = await origCreate(params, requestOptions);
+    const result: any = providerLabel.startsWith("llm.")
+      ? await (admissionOverride ?? (await import("./lib/shared-completion-budget")).runSharedCompletionBudget)({
+        tenantId, model: normalizedModel, provider: providerLabel, operation: "responses",
+        params, options: requestOptions, invoke: (bounded, opts) => origCreate(bounded, opts),
+      })
+      : await origCreate(params, requestOptions);
     const accountingModel =
       modelId === "gpt-6-astra" && params?.service_tier === "flex"
         ? "gpt-6-astra:flex"
@@ -607,18 +626,21 @@ export const PROVIDER_CONFIG: Record<string, { name: string; baseUrl: string; de
   perplexity: { name: "Perplexity", baseUrl: "https://api.perplexity.ai", description: "Web research - Sonar, Sonar Pro, Deep Research" },
   openrouter: { name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", description: "MiMo V2, Grok 4.1 Fast, DeepSeek V3.2, Qwen 3.6, Gemma 4, GLM 5.2, Llama 4 & more — one key, frontier models" },
   profundo: { name: "Profundo AI", baseUrl: "https://api.profundoai.com/v1", description: "Flat-rate lane — GPT-5.6 Sol/Luna, Kimi K3, Claude Sonnet 5, Opus 4.8/5, and Fable 5; no token meter" },
-  zai: { name: "Z.AI (direct)", baseUrl: "https://api.z.ai/api/paas/v4", description: "Direct Z.AI lane — GLM-5.3 (743B agentic/cyber flagship) via Bob's funded Z.AI account; pay-per-token, deliberately funded 2026-08-14" },
-  openference: { name: "Openference", baseUrl: "https://api.openference.com/v1", description: "Auto Agent flat-rate lane — DeepSeek V4, Kimi K3, MiniMax M3, Qwen 3.8, GLM 5.3 & more" },
+  zai: { name: "Z.AI (direct)", baseUrl: "https://api.z.ai/api/paas/v4", description: "Direct Z.AI lane — GLM-5.4 replaces full GLM-5.3 in the existing owner-funded, budget-capped metered lane" },
+  openference: { name: "Openference", baseUrl: "https://api.openference.com/v1", description: "Auto Agent flat-rate lane — DeepSeek V4, Kimi K3, MiniMax M3, Qwen 3.8, GLM 5.4 & more" },
 };
 
 // A provider lane is a concrete account/transport identity, not merely the
 // registry provider named by a model. MoA uses this to keep simultaneous jury
 // seats independently paced and health-scoped instead of letting the generic
 // fallback ladder collapse every vote onto one endpoint.
-export type ProviderLane = "replit" | "openference" | "profundo" | "standard-compute" | "claude-runner" | "anthropic-api" | "openai-api" | "zai" | "openrouter" | "xai" | "mammouth" | "meta-direct";
+export type ProviderLane = "replit" | "openference" | "profundo" | "standard-compute" | "claude-runner" | "anthropic-api" | "openai-api" | "zai" | "openrouter" | "xai" | "mammouth" | "meta-direct" | "cheaperinference";
 
 export function providerLaneCanServeModel(lane: ProviderLane, modelId: string): boolean {
+  modelId = normalizeModelId(modelId);
   switch (lane) {
+    case "cheaperinference":
+      return modelId === "cheaperinference/gpt-5.6-luna" || modelId === "cheaperinference/gpt-6-luna";
     case "meta-direct": return !!metaModel(modelId);
     case "mammouth": return !!mammouthModel(modelId);
     case "replit":
@@ -681,6 +703,7 @@ function getProfundoKey(): string | null {
 export function providerLaneLocallyReady(lane: ProviderLane): boolean {
   if (!isProviderHealthy(lane)) return false;
   switch (lane) {
+    case "cheaperinference": return cheaperInferenceReady();
     case "meta-direct": return metaReady();
     case "mammouth": return mammouthReady();
     case "claude-runner": return isClaudeRunnerAvailable();
@@ -812,7 +835,7 @@ const OPENFERENCE_MODEL_MAP: Record<string, string> = {
   "openference/kimi-k3": "Kimi K3",
   "openference/minimax-m3": "MiniMax M3",
   "openference/qwen3.8-27b": "Qwen3.8 27b",
-  "openference/glm-5.3": "GLM-5.3",
+  "openference/glm-5.4": "GLM-5.4",
   "openference/glm-5.2": "GLM-5.2",
   "openference/ox-alpha": "Ox Alpha",
 };
@@ -1053,18 +1076,11 @@ function tryOpenferenceLane(
 }
 
 // ── Z.AI direct lane (Bob 2026-08-14) ───────────────────────────────────────
-// Bob deliberately funded a Z.AI account (ZAI_GLM5_API_KEY) to reach GLM-5.3
-// (743B agentic/cyber flagship, launched 2026-08-14) BEFORE it lands on the
-// flat-rate lanes. This is a METERED lane by design — owner-blessed exception
-// to the $0 policy, scoped to ONLY the ids in ZAI_MODEL_MAP. Everything else
-// Models outside the exact ZAI_MODEL_MAP must NOT be added here merely because
-// another provider retired them; every direct Z.AI addition needs its own proof.
-// If Z.AI is down/unauthorized, the failure marker sidelines the lane and the
-// request falls through to the normal ladder ($0 substitution — never fails).
-// NOTE: glm-5.3 is permission-gated on Z.AI's side as of 2026-08-14 (error
-// 1220); wiring is ready so it lights up the moment Bob's account is granted.
+// Owner-requested GLM-5.4 replacement of the existing funded full GLM-5.3 lane.
+// Standard API, never Coding Plan. The pinned jury's owner/metered gates remain;
+// generic routing does not gain access to this account. No automatic paid retry.
 const ZAI_MODEL_MAP: Record<string, string> = {
-  "z-ai/glm-5.3": "glm-5.3",
+  "z-ai/glm-5.4": "glm-5.4",
 };
 
 function getZaiKey(): string | null {
@@ -1079,7 +1095,8 @@ function getZaiClient(): OpenAI | null {
   if (!key) return null;
   const cacheKey = "zai-direct";
   if (!clientCache.has(cacheKey)) {
-    clientCache.set(cacheKey, new OpenAI({ apiKey: key, baseURL: PROVIDER_CONFIG.zai.baseUrl }));
+    clientCache.set(cacheKey, new OpenAI({ apiKey: key, baseURL: PROVIDER_CONFIG.zai.baseUrl,
+      maxRetries: 0, timeout: 60_000 }));
   }
   return wrapClientWithParamAdaptation(clientCache.get(cacheKey)!);
 }
@@ -1088,13 +1105,49 @@ function getZaiClient(): OpenAI | null {
 // in-place patch of the cached client). Marks the "zai" health identity on
 // auth/permission/rate-limit/outage errors so the router stops paying the
 // round-trip while the lane is dead; the caller falls to the normal ladder.
-function wrapZaiFailureMarking(client: OpenAI): OpenAI {
+export function wrapZaiFailureMarking(client: OpenAI, checkAccess: () => Promise<void>): OpenAI {
   const wrapped = Object.create(client);
   const completions = Object.create(client.chat.completions);
   const origCreate = client.chat.completions.create.bind(client.chat.completions);
   completions.create = (async (...args: Parameters<typeof origCreate>) => {
     try {
-      return await origCreate(...args);
+      // This wrapper is INSIDE accounting: admission may have awaited a DB lock.
+      // Recheck revocation immediately before the physical SDK invocation.
+      try {
+        await checkAccess();
+        (args[1] as any)?.signal?.throwIfAborted();
+      } catch (error) {
+        throw new Glm54PreDispatchDenied(error);
+      }
+      const response = await origCreate(...args);
+      const expected = (args[0] as any)?.model;
+      if (expected === "glm-5.4") {
+        const validUsage = (usage: any) => Number.isSafeInteger(usage?.prompt_tokens) &&
+          usage.prompt_tokens >= 0 && Number.isSafeInteger(usage?.completion_tokens) &&
+          usage.completion_tokens >= 0 && usage.prompt_tokens + usage.completion_tokens > 0;
+        if ((args[0] as any)?.stream) {
+          return (async function* () {
+            let modelSeen = false, usage: any;
+            for await (const chunk of response as any) {
+              if (chunk.model && chunk.model !== expected) throw new Error("Z.AI served model identity mismatch");
+              if (chunk.model === expected) modelSeen = true;
+              if (chunk.usage) usage = chunk.usage;
+              yield chunk;
+            }
+            if (!modelSeen) throw new Error("Z.AI stream omitted served model identity; reservation retained");
+            if (!validUsage(usage)) {
+              console.warn("[zai] Missing streamed usage receipt; reservation retained, no cost invented");
+              throw new Error("Z.AI stream omitted valid usage; reservation retained");
+            }
+          })();
+        }
+        if ((response as any)?.model !== expected) throw new Error("Z.AI served model identity mismatch");
+        if (!validUsage((response as any)?.usage)) {
+          console.warn("[zai] Missing usage receipt; reservation retained, no cost invented");
+          throw new Error("Z.AI omitted valid usage; reservation retained");
+        }
+      }
+      return response;
     } catch (err: any) {
       const status = err?.status ?? err?.response?.status;
       if (status === 401 || status === 403 || status === 429 || (status >= 500 && status <= 599)) {
@@ -1113,7 +1166,7 @@ function tryZaiLane(
   modelId: string,
   tenantId: number | undefined,
 ): { client: OpenAI; actualModelId: string } | null {
-  if (tenantId !== ADMIN_TENANT_ID_FALLBACK) return null;
+  if (tenantId !== ADMIN_TENANT_ID_FALLBACK || process.env.ZAI_GLM54_DISABLED === "1") return null;
   const zaiId = ZAI_MODEL_MAP[modelId];
   if (!zaiId || !isProviderHealthy("zai")) return null;
   const zaiClient = getZaiClient();
@@ -1124,10 +1177,17 @@ function tryZaiLane(
     return ADMIN_TENANT_ID_FALLBACK;
   })();
   console.log(`[providers] Routing ${modelId} → Z.AI direct lane as ${zaiId} (metered — owner-funded Z.AI account, Bob 2026-08-14)`);
-  return {
-    client: wrapClientWithCostTracking(wrapZaiFailureMarking(zaiClient), zaiId, zaiTenant, "llm.zai"),
-    actualModelId: zaiId,
+  const checkAccess = async () => {
+    const { ownerJuryMeteredEnabled } = await import("./agentic/cost-ledger");
+    if (tenantId !== ADMIN_TENANT_ID_FALLBACK || currentTenantId() !== tenantId ||
+        process.env.ZAI_GLM54_DISABLED === "1" || !isProviderHealthy("zai") ||
+        !ownerJuryMeteredEnabled()) {
+      throw new Error("Direct GLM 5.4 owner context or provider permission unavailable");
+    }
   };
+  const tracked = wrapClientWithCostTracking(wrapZaiFailureMarking(zaiClient, checkAccess), zaiId, zaiTenant, "llm.zai");
+  const create = createGlm54Completion(tracked.chat.completions.create.bind(tracked.chat.completions), checkAccess);
+  return { client: { chat: { completions: { create } } } as unknown as OpenAI, actualModelId: zaiId };
 }
 
 const INTEGRATION_ENV: Record<string, { apiKeyEnv: string; baseUrlEnv: string }> = {
@@ -1216,12 +1276,12 @@ configureProviderRecovery({
 export const LEGACY_MODEL_ALIASES: Record<string, string> = {
   "gpt-4o-mini": "gpt-5.4",
   "gpt-4o": "gpt-5.4",
-  "gpt-4": "gpt-5",
-  "gpt-4-turbo": "gpt-5",
-  "gpt-4.1": "gpt-5", // Task 72 — app upgraded off gpt-4.1; any straggler (stored defaultModel etc.) lands on gpt-5
-  "claude-3-opus": "claude-opus-4-5",
-  "claude-3-sonnet": "claude-sonnet-4-5",
-  "claude-3-haiku": "gpt-5.4",
+  "gpt-4": "gpt-5.4",
+  "gpt-4-turbo": "gpt-5.4",
+  "gpt-4.1": "gpt-5.4",
+  "claude-3-opus": "claude-opus-4-8",
+  "claude-3-sonnet": "claude-sonnet-5",
+  "claude-3-haiku": "claude-haiku-4-5",
   "gemini-pro": "gemini-3-flash-preview",
   "gemini-1.5-pro": "gemini-3-flash-preview",
   "gemini-3.5-flash": "google/gemini-3.7-flash",
@@ -1229,8 +1289,8 @@ export const LEGACY_MODEL_ALIASES: Record<string, string> = {
 
 /**
  * Normalize a (possibly legacy/persisted) model id to its current canonical
- * registry id. Task 72: conversations/settings persisted before the gpt-4.1 →
- * gpt-5 upgrade still carry "gpt-4.1"; request paths that hard-validate against
+ * registry id. Conversations/settings persisted before the gpt-5.4 upgrade
+ * can carry retired IDs; request paths that hard-validate against
  * MODEL_REGISTRY must run this BEFORE the registry lookup or those rows fail
  * with "Unknown model" even though getClientForModel would have aliased them.
  */
@@ -1573,6 +1633,8 @@ async function getPinnedProviderLane(
     }
     case "mammouth":
       throw new Error("Mammouth must use the explicit verified owner-selection factory");
+    case "cheaperinference":
+      throw new Error("CheaperInference must use the owner-scoped budgeted client factory");
     case "meta-direct":
       throw new Error("Meta must use the owner-scoped budgeted client factory");
     case "xai": {
@@ -1772,6 +1834,37 @@ export async function getClientForModel(
     });
     return { client: { chat: { completions: { create } } } as unknown as OpenAI, actualModelId: FABLE_52_MODEL };
   }
+  if (modelId === "minimax/minimax-m4") {
+    // Deliberately before generic Meta/cheap/included substitution. Selecting M4
+    // never grants another tenant our key or silently promotes a routine task.
+    const { assertMiniMaxM4Access, createMiniMaxM4Completion, guardMiniMaxM4Physical } =
+      await import("./lib/minimax-m4");
+    const { paidRequestsPaused } = await import("./lib/project-recovery-control");
+    const { db } = await import("./db");
+    const selection = { ...options };
+    const checkAccess = async () => {
+      const scope = () => ({
+        ...selection, tenantId, trustedTenantId: currentTenantId(),
+        ownerTenantId: ADMIN_TENANT_ID_FALLBACK,
+        healthy: isProviderHealthy("openrouter"),
+      });
+      assertMiniMaxM4Access({ ...scope(), paidStopped: false });
+      const paidStopped = await paidRequestsPaused(db);
+      assertMiniMaxM4Access({ ...scope(), paidStopped });
+      selection.beforeRestrictedDispatch?.();
+    };
+    await checkAccess();
+    const key = process.env.OPENROUTER_API_KEY?.trim();
+    if (!key) throw new Error("MiniMax M4 OpenRouter credential unavailable; no fallback");
+    const sdk = new OpenAI({ apiKey: key, baseURL: PROVIDER_CONFIG.openrouter.baseUrl,
+      maxRetries: 0, timeout: 60_000 });
+    const physical = guardMiniMaxM4Physical(sdk.chat.completions.create.bind(sdk.chat.completions), checkAccess);
+    const tracked = buildPatchedCreate(physical, () => modelId, () => tenantId!, "llm.openrouter");
+    const client = { chat: { completions: {
+      create: createMiniMaxM4Completion(tracked, checkAccess),
+    } } } as unknown as OpenAI;
+    return { client, actualModelId: modelId };
+  }
   const ownerScope = tenantId ?? currentTenantId() ?? undefined;
   const useMetaPrimary = metaPrimaryAllowed(ownerScope, currentTenantId(), options) &&
     isProviderHealthy("meta-direct") && !isSyntheticEvaluationModel(modelId) &&
@@ -1873,7 +1966,8 @@ export async function getClientForModel(
   if (modelId.startsWith("cheaperinference/")) {
     if (currentTenantId() !== null && currentTenantId() !== tenantId) throw new Error("CheaperInference tenant scope mismatch");
     assertCheaperInferenceAccess(tenantId, options ?? {});
-    if (options?.providerLane || options?.forbidMeteredFallback || options?.allowMeteredFallback === false ||
+    if ((options?.providerLane !== undefined && options.providerLane !== "cheaperinference") ||
+        options?.forbidMeteredFallback || options?.allowMeteredFallback === false ||
         !isProviderHealthy("cheaperinference")) {
       throw new Error("CheaperInference cannot override a pinned/free-only lane or an unhealthy provider");
     }
@@ -2126,14 +2220,14 @@ export async function getClientForModel(
     // intact while routing unknown ids to the loud UNKNOWN-model warn path below.
     const anthropicIntegration = getIntegrationClient("anthropic");
     if (mapped && anthropicIntegration) {
-      console.log(`[providers] Replit model ${modelId} → Anthropic integration fallback (claude-sonnet-4-5)`);
-      return { client: wrapClientWithCostTracking(anthropicIntegration, "claude-sonnet-4-5", costTenant, "llm.anthropic"), actualModelId: "claude-sonnet-4-5" };
+      console.log(`[providers] Replit model ${modelId} → Anthropic integration fallback (claude-sonnet-5)`);
+      return { client: wrapClientWithCostTracking(anthropicIntegration, "claude-sonnet-5", costTenant, "llm.anthropic"), actualModelId: "claude-sonnet-5" };
     }
 
     const anthropicKey = process.env.ANTHROPIC_API_KEY;
     if (mapped && anthropicKey && anthropicKey.length > 5) {
-      console.log(`[providers] Replit model ${modelId} → Anthropic env key fallback (claude-sonnet-4-5)`);
-      return { client: wrapClientWithCostTracking(getUserClient("anthropic", anthropicKey), "claude-sonnet-4-5", costTenant, "llm.anthropic"), actualModelId: "claude-sonnet-4-5" };
+      console.log(`[providers] Replit model ${modelId} → Anthropic env key fallback (claude-sonnet-5)`);
+      return { client: wrapClientWithCostTracking(getUserClient("anthropic", anthropicKey), "claude-sonnet-5", costTenant, "llm.anthropic"), actualModelId: "claude-sonnet-5" };
     }
 
     const mappedFinal = mapReplitToOpenAI(modelId);
@@ -2338,7 +2432,7 @@ function mapReplitToOpenAI(modelId: string): string | null {
     "gpt-5.3-codex-spark": "gpt-5.3-codex-spark",
     "gpt-5.5": "gpt-5.5",
     "gpt-5.4": "gpt-5.4",
-    "gpt-5": "gpt-5", // Task 72 — modelfarm serves gpt-5 (verified live 2026-07-27, resolves to gpt-5-2025-08-07)
+    "gpt-5": "gpt-5.4", // Compatibility input only; never dispatch the retired base.
     "o4-mini": "gpt-5.4",
   };
   return map[modelId] || null;
@@ -2481,21 +2575,21 @@ export async function getModelForTierAsync(
       { provider: "openrouter", model: "inclusionai/ling-2.6-1t:free" },    // 22/25 hard, 171 tok — FREE
       { provider: "google", model: "gemini-2.5-flash" },                    // 23/25 hard, 202 tok
       { provider: "google", model: "gemini-3-flash-preview" },
-      { provider: "anthropic", model: "claude-sonnet-4-5" },
+      { provider: "anthropic", model: "claude-sonnet-5" },
       { provider: "openrouter", model: "z-ai/glm-4.7-flash" },
       { provider: "openrouter", model: "xiaomi/mimo-v2-flash" },
       { provider: "openrouter", model: "google/gemma-4-31b-it" },
     ],
     balanced: [
       { provider: "replit", model: "gpt-5.4" },
-      { provider: "replit", model: "gpt-5" },
+      { provider: "replit", model: "gpt-5.4" },
       { provider: "openai", model: "gpt-6-luna" },
       { provider: "openrouter", model: "meta-llama/llama-4-maverick" },     // 25/25 hard, 145 tok
       { provider: "openrouter", model: "inclusionai/ling-2.6-1t:free" },    // 22/25 hard, 171 tok — FREE
       { provider: "openrouter", model: "inclusionai/ling-2.6-flash" },      // 21/25 hard, 173 tok
       { provider: "google", model: "gemini-2.5-flash" },                    // 23/25 hard, 202 tok
       { provider: "google", model: "gemini-3-flash-preview" },
-      { provider: "anthropic", model: "claude-sonnet-4-5" },
+      { provider: "anthropic", model: "claude-sonnet-5" },
       { provider: "openrouter", model: "xiaomi/mimo-v2-flash" },
       { provider: "openrouter", model: "google/gemma-4-31b-it" },
       { provider: "openrouter", model: "z-ai/glm-4.5-air:free" },
@@ -2509,17 +2603,17 @@ export async function getModelForTierAsync(
     powerful: [
       { provider: "openference", model: "openference/deepseek-v4-pro" },
       { provider: "openference", model: "openference/kimi-k3" },
-      { provider: "openference", model: "openference/glm-5.3" },
+      { provider: "openference", model: "openference/glm-5.4" },
       { provider: "openference", model: "openference/qwen3.8-27b" },
       { provider: "replit", model: "gpt-5.4" },
-      { provider: "replit", model: "gpt-5" },
+      { provider: "replit", model: "gpt-5.4" },
       { provider: "openai", model: "gpt-6-luna" },
       // Preferred paid OpenRouter fallback: strong agent/tool model at
       // $0.085/M input + $0.40/M output (live rate verified 2026-09-03).
       { provider: "openrouter", model: "nvidia/nemotron-3-super-120b-a12b" },
       { provider: "openrouter", model: "google/gemini-3.7-flash" },
       { provider: "google", model: "gemini-3.1-pro-preview" },
-      { provider: "google", model: "gemini-3-pro-preview" },
+      { provider: "google", model: "gemini-3.1-pro-preview" },
       { provider: "openrouter", model: "z-ai/glm-5.2" },  // OpenRouter default GLM (Bob 2026-06-23) — top-tier flagship
       { provider: "openrouter", model: "x-ai/grok-4.20-multi-agent" },  // R81 — top-tier multi-agent orchestration workhorse
       { provider: "openrouter", model: "moonshotai/kimi-k2.6" },
@@ -2531,7 +2625,7 @@ export async function getModelForTierAsync(
     ],
     reasoning: [
       { provider: "openference", model: "openference/deepseek-v4-pro" },
-      { provider: "openference", model: "openference/glm-5.3" },
+      { provider: "openference", model: "openference/glm-5.4" },
       { provider: "openference", model: "openference/kimi-k3" },
       { provider: "replit", model: "gpt-5.4" },
       { provider: "replit", model: "gpt-5.4" },
@@ -2626,7 +2720,7 @@ export async function getModelForTierAsync(
       const candidate = chooseCheaperAutomaticLuna(await getCheaperCatalog(), tier, cheaperMinimumDiscount());
       if (candidate) {
         const selected = `cheaperinference/${candidate.id}`;
-        logAutoRoute(tier, selected, "CheaperInference owner wallet (shared UTC-day cap)");
+        logAutoRoute(tier, selected, "CheaperInference owner wallet (bounded paid reservation; existing daily exceptions)");
         return selected;
       }
     } catch (error) {
@@ -2679,7 +2773,7 @@ export function getModelForTier(tier: "fast" | "balanced" | "powerful" | "reason
     fast: "gemini-2.5-flash",
     balanced: "gemini-2.5-flash",
     powerful: hasOpenferenceKey() ? "openference/deepseek-v4-pro" : "google/gemini-3.7-flash",
-    reasoning: hasOpenferenceKey() ? "openference/glm-5.3" : "google/gemini-3.7-flash",
+    reasoning: hasOpenferenceKey() ? "openference/glm-5.4" : "google/gemini-3.7-flash",
   };
   return tierMap[tier] || "gemini-2.5-flash";
 }
@@ -2803,7 +2897,7 @@ export function createMeteredOpenAIClient(opts: {
     apiKey: opts.apiKey,
     ...(opts.baseURL ? { baseURL: opts.baseURL } : {}),
   });
-  // R94 SECURITY — tenant resolution priority:
+  // R94 SECURITY — tenant resolution priority for retrospective usage only:
   //   1) explicit opts.tenantId (caller passed it deliberately)
   //   2) AsyncLocalStorage context (set by auth middleware / job worker)
   //   3) ADMIN_TENANT_ID_FALLBACK (warn-once; truly contextless system call)
@@ -2826,6 +2920,18 @@ export function createMeteredOpenAIClient(opts: {
     }
     return ADMIN_TENANT_ID_FALLBACK;
   };
+  const admitTenant = (): number => {
+    const endpoint = new URL(client.baseURL);
+    if (endpoint.origin !== "https://api.openai.com" ||
+        endpoint.pathname.replace(/\/+$/, "") !== "/v1" ||
+        endpoint.search || endpoint.hash || endpoint.username || endpoint.password) {
+      throw new Error("Metered OpenAI admission requires its verified native endpoint");
+    }
+    const active = currentTenantId();
+    if (!Number.isSafeInteger(active) || active! <= 0 || explicitTenantId != null && explicitTenantId !== active)
+      throw new Error("Metered request requires matching trusted tenant context");
+    return active!;
+  };
 
   // chat.completions.create — reuse the existing patcher (handles
   // streaming + non-streaming + auto-injects stream_options.include_usage)
@@ -2833,15 +2939,25 @@ export function createMeteredOpenAIClient(opts: {
   (client.chat.completions as any).create = buildPatchedCreate(
     origChatCreate,
     (params: any) => params?.model || "unknown",
-    resolveTenant,
+    admitTenant,
     label,
+    undefined, undefined, undefined, "llm.openai",
   );
 
   // embeddings.create — record prompt_tokens via recordCost
   if (client.embeddings && typeof client.embeddings.create === "function") {
     const origEmbeddings = client.embeddings.create.bind(client.embeddings);
     (client.embeddings as any).create = async function patchedEmbeddings(params: any, options?: any) {
-      const result: any = await origEmbeddings(params, options);
+      const { runSharedCompletionBudget } = await import("./lib/shared-completion-budget");
+      const admitted: any = await runSharedCompletionBudget({
+        tenantId: admitTenant(), model: params.model, provider: "llm.openai.embeddings", operation: "chat",
+        params: { ...params, max_completion_tokens: 1 }, options,
+        invoke: async (_bounded, requestOptions) => {
+          const value: any = await origEmbeddings(params, requestOptions);
+          return { value, usage: value?.usage ? { ...value.usage, completion_tokens: 0 } : undefined };
+        },
+      });
+      const result: any = admitted.value;
       try {
         const tokensIn = result?.usage?.prompt_tokens || result?.usage?.total_tokens || 0;
         if (tokensIn) {
@@ -2866,6 +2982,7 @@ export function createMeteredOpenAIClient(opts: {
   if (client.audio?.speech && typeof client.audio.speech.create === "function") {
     const origSpeech = client.audio.speech.create.bind(client.audio.speech);
     (client.audio.speech as any).create = async function patchedSpeech(params: any, options?: any) {
+      assertModelNotRetiring(params?.model || "gpt-4o-mini-tts");
       const result = await origSpeech(params, options);
       try {
         const chars = (params?.input || "").length;
@@ -2892,13 +3009,14 @@ export function createMeteredOpenAIClient(opts: {
   if (client.audio?.transcriptions && typeof client.audio.transcriptions.create === "function") {
     const origStt = client.audio.transcriptions.create.bind(client.audio.transcriptions);
     (client.audio.transcriptions as any).create = async function patchedStt(params: any, options?: any) {
+      assertModelNotRetiring(params?.model || "whisper-1");
       const result = await origStt(params, options);
       try {
         const { recordCost } = await import("./agentic/cost-ledger");
         await recordCost({
           tenantId: resolveTenant(),
           toolName: label,
-          model: params?.model || "whisper-1",
+          model: params?.model || "gpt-transcribe",
           tokensIn: 0,
           tokensOut: 0,
           operation: "audio.transcriptions.create",

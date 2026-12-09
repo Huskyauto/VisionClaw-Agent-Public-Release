@@ -5,6 +5,34 @@ import path from "node:path";
 
 export const MAX_TENANT_DRIVE_SOURCE_BYTES = 100 * 1024 * 1024;
 
+/** Remote metadata is fetched after authorization, never supplied by a tool caller. */
+export function assertCurrentDriveSourceBytes(
+  bytes: Buffer, metadata: { size?: unknown; md5Checksum?: unknown; sha256Checksum?: unknown },
+  requireChecksum = false,
+): void {
+  if (!bytes.length || bytes.length > MAX_TENANT_DRIVE_SOURCE_BYTES) throw new Error("Drive source body is empty or exceeds the size limit");
+  if (metadata.size != null) {
+    const sizeText = String(metadata.size);
+    const size = Number(sizeText);
+    if (!/^\d+$/.test(sizeText) || !Number.isSafeInteger(size) || size !== bytes.length) {
+      throw new Error("Drive source body does not match current source size");
+    }
+  }
+  let checked = false;
+  for (const [field, algorithm, length] of [
+    ["sha256Checksum", "sha256", 64], ["md5Checksum", "md5", 32],
+  ] as const) {
+    const expected = metadata[field];
+    if (expected == null) continue;
+    if (typeof expected !== "string" || expected.length !== length || !/^[a-f0-9]+$/i.test(expected) ||
+        createHash(algorithm).update(bytes).digest("hex") !== expected.toLowerCase()) {
+      throw new Error("Drive source checksum does not match current source; cache is stale or body is invalid");
+    }
+    checked = true;
+  }
+  if (requireChecksum && !checked) throw new Error("Drive cache cannot be verified against the current source checksum; choose a new download filename");
+}
+
 export interface TenantDriveUploadOwnerRow {
   tenantId: number;
   filename: string;

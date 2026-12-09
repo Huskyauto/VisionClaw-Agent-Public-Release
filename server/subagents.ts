@@ -311,11 +311,11 @@ async function _spawnSubagentImpl(params: {
   const MODEL_ALIASES: Record<string, string> = {
     "gpt-4o-mini": "gpt-5.4",
     "gpt-4o": "gpt-5.4",
-    "gpt-4": "gpt-5",
-    "gpt-4-turbo": "gpt-5",
-    "claude-3-opus": "claude-opus-4-5",
-    "claude-3-sonnet": "claude-sonnet-4-5",
-    "claude-3-haiku": "gpt-5.4",
+    "gpt-4": "gpt-5.4",
+    "gpt-4-turbo": "gpt-5.4",
+    "claude-3-opus": "claude-opus-4-8",
+    "claude-3-sonnet": "claude-sonnet-5",
+    "claude-3-haiku": "claude-haiku-4-5",
     "gemini-pro": "gemini-3-flash-preview",
     "gemini-1.5-pro": "gemini-3-flash-preview",
   };

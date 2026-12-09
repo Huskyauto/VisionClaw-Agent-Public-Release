@@ -155,7 +155,9 @@ test("the processing window closes for child spend too, and resume must issue a 
 
 test("deferring the parent atomically preserves concurrent child paid claims", () => {
   const source = readFileSync("server/lib/company-report-package.ts", "utf8");
-  const deferral = source.slice(source.indexOf("// A child may reserve spend"), source.indexOf("return { deferred: true }"));
+  const start = source.indexOf("// A child may reserve spend");
+  assert.ok(start >= 0);
+  const deferral = source.slice(start, source.indexOf("return { deferred: true }", start));
   assert.match(deferral, /payload=jsonb_set\(payload,'\{state\}'/);
   assert.match(deferral, /lease_until>NOW\(\)/);
   assert.doesNotMatch(source, /deferJob\(|SELECT payload FROM[\s\S]{0,280}deferJob/);
