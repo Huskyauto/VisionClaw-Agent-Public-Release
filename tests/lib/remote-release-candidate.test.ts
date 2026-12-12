@@ -238,7 +238,7 @@ test("unchanged token-looking remote fixture is not rescanned or uploaded as a b
   await uploadCandidate(fake.request, candidate([{ path, bytes, mode: "100644" }]), true);
   assert.equal(fake.calls.filter(call => call.route.endsWith("/git/blobs")).length, 0);
   const treeWrite = fake.calls.find(call => call.method === "POST" && call.route.endsWith("/git/trees"));
-  assert.deepEqual(treeWrite?.body.tree, []);
+  assert.equal(treeWrite, undefined);
 });
 
 test("changed credential markers are rejected before any POST", async () => {

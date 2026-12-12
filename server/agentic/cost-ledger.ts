@@ -11,6 +11,8 @@ const MODEL_COST_PER_1K: Record<string, { in: number; out: number }> = {
   // Exact OpenRouter catalog 2026-12-04, USD/1K. No volume/promo assumption.
   "minimax/minimax-m4": { in: 0.0008, out: 0.0031 },
   ...GPT_62_STANDARD_RATES,
+  // Gemini 4 Hydrogen — free developer tier via dedicated GEMINI_HYDROGEN_API_KEY ($0 in/out).
+  "gemini-4-hydrogen": { in: 0, out: 0 },
   // OpenRouter live catalog, 2026-10-15. Report reservations use the higher
   // post-intro $4/$20/M ceiling, NOT this $2/$10/M usage estimate.
   "google/gemini-4-argon": { in: 0.002, out: 0.010 },

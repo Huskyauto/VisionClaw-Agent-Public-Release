@@ -61,7 +61,7 @@ function operationSignature(params: any): string {
 
 /** Server-owned labels only; never consult a request's claimed price/approval. */
 export function completionBudgetLane(provider: string, model: string): "included" | "dedicated" | "shared" {
-  if (["llm.profundo", "llm.standard-compute", "llm.openference", "llm.claude-runner",
+  if (["llm.profundo", "llm.standard-compute", "llm.openference", "llm.opencode-go", "llm.gemini-hydrogen", "llm.claude-runner",
     "llm.replit"].some(label => provider === label || provider.startsWith(`${label}.`))) return "included";
   // These exact adapters already reserve aggregate_ai_spend_reservations around
   // their physical request. Preserve their stricter pricing, owner and pin gates.

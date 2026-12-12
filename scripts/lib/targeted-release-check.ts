@@ -605,6 +605,8 @@ const PATH_AREAS: Record<string, string | string[]> = {
   "project-assets/customer-revenue-launchpad/offers/06-hvac-invoice-processing-pilot.md": "invoice-pilot",
   "server/lib/cheaper-inference-automatic.ts": "provider-routing",
   "server/lib/opencode-go.ts": "provider-routing",
+  "server/lib/gemini-hydrogen.ts": "provider-routing",
+  "tests/gemini-hydrogen.test.ts": "provider-routing",
   "server/lib/free-model-rotation.ts": "provider-routing",
   "tests/free-model-rotation.test.ts": "provider-routing",
   "data/free-model-rotation.json": "provider-routing",

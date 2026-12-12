@@ -57,6 +57,7 @@ const CHARS_PER_TOKEN = 3.5;
 const PRICING_PER_M_TOKENS: Array<[string, { in: number; out: number }]> = [
   ["claude-haiku-5-5", { in: 0.10, out: 0.50 }],
   ["claude-opus", { in: 0, out: 0 }],            // free via Anthropic integration
+  ["gemini-4-hydrogen", { in: 0, out: 0 }],
   ["gemini-3.1-pro", { in: 0, out: 0 }],
   ["gemini-3-pro", { in: 0, out: 0 }],
   ["gemini-3-flash", { in: 0, out: 0 }],

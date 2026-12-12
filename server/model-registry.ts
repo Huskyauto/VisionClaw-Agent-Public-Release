@@ -129,6 +129,7 @@ export const MODEL_REGISTRY: ModelInfo[] = [
 
   // Grok 4.7 uses xAI direct; older Grok variants below retain their OpenRouter routes.
 
+  { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen (Free Developer Tier)", provider: "google", tier: "powerful", description: "Google Gemini 4 Hydrogen on the free developer tier ($0 in/out via dedicated GEMINI_HYDROGEN_API_KEY; 1M context, 65K output, thinking-budget adapted). Free tier is rate-limited and Google may use free-tier prompts to improve products — avoid sensitive tenant data. GEMINI_HYDROGEN_DISABLED=1 pauses this lane.", capabilities: ["vision", "code", "tools"], costClass: "free", trainingRegime: "unknown" },
   { id: "gemini-4-carbon", label: "Gemini 4 Carbon (high-end direct API)", provider: "google", tier: "powerful", description: "Explicit owner-only high-end reasoning via a dedicated Google API key; not an automatic default. 1M context, account-verified 32K output. $2/$10 per million input/output through November 2026, then $4/$20. Shared paid-AI cap; no automatic paid retry.", capabilities: ["vision", "code", "tools"], costClass: "paid", trainingRegime: "unknown" },
   { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash", provider: "google", tier: "powerful", description: "FLAGSHIP Google model (Google I/O 2026-05-19) — frontier intelligence + action, excels at long-horizon agentic tasks and coding; promoted to high-end tier in R125+3.7 pending Gemini 3.5 Pro release. METERED — NOT on the free Replit modelfarm lane; bills the Google API key (~$0.12/call). Reserve for complex work / the jury; cheap autonomous work uses gemini-2.5-flash.", capabilities: ["vision", "audio", "video", "code", "tools"], costClass: "paid", trainingRegime: "rlvr" },
   { id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro", provider: "google", tier: "powerful", description: "Agentic multimodal reasoning model — retired from the flat-rate catalog; direct Google route is metered", capabilities: ["vision", "audio", "video", "code", "tools"], costClass: "paid", trainingRegime: "rlvr" },
@@ -310,6 +311,7 @@ export function getMultimodalModelsForTier(tier: "fast" | "balanced" | "powerful
 }
 
 export const MODEL_MAX_OUTPUT: Record<string, number> = {
+  "gemini-4-hydrogen": 65536,
   "gemini-4-carbon": 32768,
   "mammouth/glm-5.3-flash": 8192,
   "mammouth/mistral-large-4": 8192,

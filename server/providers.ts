@@ -51,6 +51,15 @@ import { META_BASE_URL, META_MODEL_ID, metaReady, metaPrimaryAllowed, metaUsageC
 import { createMetaClient } from "./lib/meta-client";
 import { FABLE_52_MODEL, createFable52Completion, fable52Timeout } from "./lib/fable-5-2";
 import { CARBON_MODEL, CARBON_TIMEOUT_MS, carbonReady, createCarbonCompletion } from "./lib/gemini-carbon";
+import {
+  HYDROGEN_BASE_URL,
+  HYDROGEN_MODEL,
+  HYDROGEN_TIMEOUT_MS,
+  adaptHydrogenParams,
+  getGeminiHydrogenKey,
+  hasGeminiHydrogenKey,
+  isHydrogenRateLimitOrTransient,
+} from "./lib/gemini-hydrogen";
 import { GPT_62_TIMEOUT_MS, createGpt62Completion, gpt62Ready, isGpt62Model } from "./lib/gpt-6-2";
 import { createGlm54Completion, Glm54PreDispatchDenied } from "./lib/glm-5-4";
 // R94 SECURITY — static import (tsx/ESM does NOT define `require`; the previous
@@ -187,6 +196,7 @@ export function buildPatchedCreate(
       providerLabel.startsWith("llm.standard-compute") ||
       providerLabel.startsWith("llm.openference") ||
       providerLabel.startsWith("llm.opencode-go") ||
+      providerLabel.startsWith("llm.gemini-hydrogen") ||
       providerLabel.startsWith("llm.claude-runner");
     const isAnthropic =
       !isFlatRate &&
@@ -446,6 +456,7 @@ export function buildPatchedResponsesCreate(
       providerLabel.startsWith("llm.standard-compute") ||
       providerLabel.startsWith("llm.openference") ||
       providerLabel.startsWith("llm.opencode-go") ||
+      providerLabel.startsWith("llm.gemini-hydrogen") ||
       providerLabel.startsWith("llm.claude-runner");
     const result: any = providerLabel.startsWith("llm.")
       ? await (admissionOverride ?? (await import("./lib/shared-completion-budget")).runSharedCompletionBudget)({
@@ -1124,7 +1135,6 @@ function wrapOpenCodeGoAdapter(client: OpenAI, upstreamModelId: string): OpenAI 
     const adaptedParams = adaptOpenCodeGoParams(upstreamModelId, args[0] as any);
     try {
       const result = await origCreate(adaptedParams, args[1]);
-      markProviderHealthy("opencode-go");
       return result;
     } catch (err: any) {
       const status = err?.status ?? err?.statusCode;
@@ -1900,6 +1910,50 @@ export async function getClientForModel(
     });
     return { client: { chat: { completions: { create } } } as unknown as OpenAI, actualModelId: modelId };
   }
+  if (modelId === HYDROGEN_MODEL) {
+    const hydrogenKey = getGeminiHydrogenKey();
+    if (!hydrogenKey) {
+      throw new Error("Gemini 4 Hydrogen requires GEMINI_HYDROGEN_API_KEY (and GEMINI_HYDROGEN_DISABLED != 1)");
+    }
+    const cacheKey = `gemini-hydrogen-${crypto.createHash("sha256").update(hydrogenKey).digest("hex").slice(0, 16)}`;
+    if (!clientCache.has(cacheKey)) {
+      const sdk = new OpenAI({
+        apiKey: hydrogenKey,
+        baseURL: HYDROGEN_BASE_URL,
+        maxRetries: 0,
+        timeout: HYDROGEN_TIMEOUT_MS,
+      });
+      clientCache.set(cacheKey, sdk);
+    }
+    const baseClient = clientCache.get(cacheKey)!;
+    const adaptedClient = Object.create(baseClient);
+    const adaptedChat = Object.create(baseClient.chat);
+    const adaptedCompletions = Object.create(baseClient.chat.completions);
+    const origCreate = baseClient.chat.completions.create.bind(baseClient.chat.completions);
+    adaptedCompletions.create = (async (...args: Parameters<typeof origCreate>) => {
+      const nextParams = adaptHydrogenParams(args[0] as Record<string, any>) as Parameters<typeof origCreate>[0];
+      try {
+        return await origCreate(nextParams, args[1]);
+      } catch (err: any) {
+        if (isHydrogenRateLimitOrTransient(err)) {
+          markProviderUnhealthy("gemini-hydrogen", err);
+        }
+        throw err;
+      }
+    }) as typeof origCreate;
+    adaptedChat.completions = adaptedCompletions;
+    adaptedClient.chat = adaptedChat;
+    const costTenant = typeof tenantId === "number" && tenantId > 0 ? tenantId : ADMIN_TENANT_ID_FALLBACK;
+    return {
+      client: wrapClientWithCostTracking(
+        wrapClientWithParamAdaptation(adaptedClient as OpenAI),
+        HYDROGEN_MODEL,
+        costTenant,
+        "llm.gemini-hydrogen",
+      ),
+      actualModelId: HYDROGEN_MODEL,
+    };
+  }
   if (modelId === CARBON_MODEL) {
     const admin = (await import("./auth")).ADMIN_TENANT_ID;
     if (tenantId !== admin || options?.explicitOwnerSelection !== true
@@ -2657,6 +2711,13 @@ export async function getModelForTierAsync(
     return selected;
   }
   const freeTierOnly = options?.freeTierOnly ?? (process.env.BACKGROUND_FREE_TIER_ONLY === "true");
+  // Owner-enabled Google AI Studio free developer tier (Gemini 4 Hydrogen, $0 in/out).
+  // Automatically fails over to Profundo / OpenCode Go / Replit on free-tier 429 or
+  // when GEMINI_HYDROGEN_DISABLED=1 is set.
+  if (hasGeminiHydrogenKey() && isProviderHealthy("gemini-hydrogen")) {
+    logAutoRoute(tier, HYDROGEN_MODEL, "Gemini 4 Hydrogen free developer tier ($0 marginal)");
+    return HYDROGEN_MODEL;
+  }
   const replitReady = isProviderHealthy("replit") &&
     (!cheaperAutomaticAllowed(tenantId) || !(await replitCooldownActive()));
   // Flat subscription lanes count as free for routing purposes, matching the
@@ -2948,7 +3009,7 @@ export async function getAvailableModels(): Promise<ModelInfo[]> {
   }
   return MODEL_REGISTRY.filter(
     (m) =>
-      enabledProviders.has(m.provider) &&
+      (m.id === HYDROGEN_MODEL ? hasGeminiHydrogenKey() : enabledProviders.has(m.provider)) &&
       !RETIRED_MODEL_IDS.has(m.id) &&
       !isSyntheticEvaluationModel(m.id) &&
       !isOwnerOnlyFinalDecisionModel(m.id),
@@ -2993,7 +3054,8 @@ export async function getAvailableModelsForTenant(tenantId: number, isAdmin: boo
       !!(await storage.getTenantProviderKey(tenantId, "anthropic"))?.api_key);
   const models = MODEL_REGISTRY.filter(
     (m) =>
-      (isGpt62Model(m.id) ? tenantId === 1 && isAdmin && gpt62Ready() :
+      (m.id === HYDROGEN_MODEL ? hasGeminiHydrogenKey() :
+        isGpt62Model(m.id) ? tenantId === 1 && isAdmin && gpt62Ready() :
         m.id === FABLE_52_MODEL ? fable52Ready : enabledProviders.has(m.provider)) &&
       (!["cheaperinference", "mammouth", "meta-direct"].includes(m.provider) || (tenantId === 1 && isAdmin)) &&
       !RETIRED_MODEL_IDS.has(m.id) &&
