@@ -1,13 +1,13 @@
 # Tenant-Isolation Audit Report
 
-_Generated 2026-12-12T06:27:35.214Z by `scripts/tenant-isolation-audit.ts` using `claude-sonnet-5` pinned to `profundo`._
+_Generated 2026-12-12T15:43:03.469Z by `scripts/tenant-isolation-audit.ts` using `claude-sonnet-5` pinned to `profundo`._
 
 **READ-ONLY audit** — findings below are surfaced for human review. No code was changed.
 
-> ⚠️ **DEGRADED RUN — INCOMPLETE COVERAGE.** 410 file(s) were NOT audited this run (chunk cap in effect). Findings below are PARTIAL — do not read "few findings" as "all clear."
+> ⚠️ **DEGRADED RUN — INCOMPLETE COVERAGE.** 390 file(s) were NOT audited this run (chunk cap in effect). Findings below are PARTIAL — do not read "few findings" as "all clear."
 
-- Coverage: **532/942** file(s) audited · chunks 183/386 OK (0 failed, 203 pending)
-- Findings: **127** (CRITICAL 0 · HIGH 56 · MEDIUM 62 · LOW 9)
+- Coverage: **552/942** file(s) audited · chunks 200/386 OK (0 failed, 186 pending)
+- Findings: **129** (CRITICAL 0 · HIGH 56 · MEDIUM 63 · LOW 10)
 - Severe dispositions: **56 kept** · 0 precision false-positive · 0 allowlist false-positive · 0 deferred real risk
 
 ### HIGH (56)
@@ -125,7 +125,7 @@ _Generated 2026-12-12T06:27:35.214Z by `scripts/tenant-isolation-audit.ts` using
 - **server/lib/system-probes.ts:163** — Direct SELECT count on messagesTable lacks a tenant_id or owner-scoping WHERE clause, resulting in a cross-tenant query. The batch lacks caller context to verify if checkSystemStatus is strictly gated to global admins. If exposed to regular tenants, this leaks global platform metrics.
   - _Fix:_ If this is an admin-only control-plane tool, ensure the caller is strictly gated. If accessible to regular tenants, scope the count to the caller's tenant_id (e.g., by joining the parent conversation or filtering by tenant_id directly).
 
-### MEDIUM (62)
+### MEDIUM (63)
 
 - **server/agent-activity.ts:60** — Persona data is read from the tenant-bearing personas table by personaId only, without verifying the persona belongs to the caller's tenant. If an attacker can influence personaId passed into trackActivity/getPersonality, this can disclose another tenant's emoji/catchphrase and contaminate live status with cross-tenant metadata.
   - _Fix:_ Pass tenantId into getPersonality and constrain the lookup with both persona id and tenant id (or verify ownership before calling), e.g. where(and(eq(personas.id, personaId), eq(personas.tenantId, tenantId))). Also key the cache by tenantId+personaId to avoid cross-tenant reuse.
@@ -251,8 +251,10 @@ _Generated 2026-12-12T06:27:35.214Z by `scripts/tenant-isolation-audit.ts` using
   - _Fix:_ Add eq(tenantVoiceProfiles.tenantId, opts.tenantId) to the WHERE clause using and().
 - **server/memory-graph.ts:130** — UPDATE against tenant-scoped table memory_categories lacks a tenant_id constraint in its WHERE clause.
   - _Fix:_ Add `AND tenant_id = ${tenantId}` to the WHERE clause.
+- **server/memory/forgetting-store.ts:1103** — SELECT against tenant-scoped table `memory_erasure_requests` lacks a tenant_id constraint. While this appears to be a cross-tenant background operation, the caller's authorization gate cannot be verified in this batch.
+  - _Fix:_ Verify that the caller of this method is strictly limited to global admin or internal background workers, and cannot be triggered by ordinary customer access.
 
-### LOW (9)
+### LOW (10)
 
 - **server/agentic/resume-worker.ts:111** — The candidate SELECT scans tenant-scoped agent_runs rows across all tenants without an explicit tenant_id predicate in its WHERE clause. Although subsequent mutations carry tenant_id checks and the worker may be intentionally global, this broad read is not application-level tenant enforcement and could expose or process other tenants' run metadata if this path is invoked outside its trusted worker context.
   - _Fix:_ Constrain the candidate query to an explicitly authorized tenant scope, or document and enforce that this function is a trusted system-only control-plane job. If it must process all tenants, isolate each tenant's work under an explicit authorized tenant iteration and retain tenant predicates on every read and write.
@@ -272,3 +274,5 @@ _Generated 2026-12-12T06:27:35.214Z by `scripts/tenant-isolation-audit.ts` using
   - _Fix:_ Add tenantId to the WHERE clause, such as and(eq(proposedSkills.id, row.id), eq(proposedSkills.tenantId, tid)), and verify the update count.
 - **server/lib/proposed-skill-tool.ts:98** — The tenant-scoped proposedSkills UPDATE filters only by id and omits tenantId when marking a proposal rejected.
   - _Fix:_ Add tenantId to the WHERE clause and verify that exactly one tenant-owned row was updated.
+- **server/memory-graph.ts:721** — UPDATE against tenant-scoped table `memory_entries` lacks a `tenant_id` constraint in its WHERE clause. Although `mem.id` is fetched securely in the preceding SELECT, omitting the tenant boundary in the mutation violates defense-in-depth and strict tenant isolation invariants.
+  - _Fix:_ Add `AND tenant_id = ${tenantId}` to the WHERE clause of the UPDATE statement.

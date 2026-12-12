@@ -153,7 +153,7 @@ export default function AboutPage() {
             <Card>
               <CardContent className="p-5">
                 <h3 className="font-semibold mb-2">Model Flexibility</h3>
-                <p className="text-sm text-muted-foreground">79 curated AI models from OpenAI, Anthropic, Google, xAI, and DeepSeek, plus 1000+ additional models discovered daily via OpenRouter probe. Subscription-first routing can use eligible connected subscriptions before metered providers, while cost-aware routing prefers free and lower-cost paths when they satisfy the task.</p>
+                <p className="text-sm text-muted-foreground">104 curated AI models from OpenAI, Anthropic, Google, xAI, and DeepSeek, plus 1000+ additional models discovered daily via OpenRouter probe. Subscription-first routing can use eligible connected subscriptions before metered providers, while cost-aware routing prefers free and lower-cost paths when they satisfy the task.</p>
               </CardContent>
             </Card>
             <Card>

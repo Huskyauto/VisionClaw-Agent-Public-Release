@@ -173,6 +173,12 @@ function CurrentReleaseEvidence() {
               <p>
                 <strong className="text-foreground">AI Stack Decision Review:</strong> an owner-only preparation package for a separate $350 pilot hypothesis. Customer-specific fulfillment remains manual; it is not a public launch or live checkout.
               </p>
+              <p>
+                <strong className="text-foreground">Lower-cost routing & fast decisions:</strong> owner-only Gemini 4 Hydrogen ($0 developer tier with 1-strike failover to OpenCode Go / Profundo / Replit) and Cloudflare Clef 2 (zero-data-retention typed decision model for fast routing and triage) reduce inference spend while keeping customer tenants off non-ZDR free lanes.
+              </p>
+              <p>
+                <strong className="text-foreground">Repeat-run & permission checks:</strong> a new Pass@k vs Pass^k reliability evaluator separates one-off demo wins from repeatable workflows, paired with a 10-case stop-and-ask permission-regression battery for model upgrades.
+              </p>
             </CardContent>
           </Card>
           <Card className="border-border bg-card/80">
@@ -196,7 +202,10 @@ function CurrentReleaseEvidence() {
                 <strong className="text-foreground">Working context:</strong> later turns can recall exact source excerpts for goals, decisions and corrections within the same authorized workspace scope. Recalled text is not instruction or approval, and assistant reports are not execution evidence.
               </p>
               <p>
-                <strong className="text-foreground">Owner models:</strong> GPT-6.2 Sol and Astra are explicit choices. GPT-6 Luna is an opt-in paid fallback for routine work when included routes are unavailable and rates qualify. Existing budget, jury and access controls are unchanged.
+                <strong className="text-foreground">Owner models & zero-retention decisions:</strong> Gemini 4 Hydrogen (1M context, 65K output, thinking-budget adapted, 1-strike failover on 429/401/shutdown) is restricted to the owner tenant because Google's free tier is non-ZDR. Cloudflare Clef 2 (@cf/cloudflare/clef-2, zero data retention, $0.24/M input, $0 output) adds bounded payload/image validation, pause-gate enforcement, cost-ledger logging and opt-in fallback. GPT-6.2 Sol and Astra remain explicit choices, and GPT-6 Luna remains an opt-in paid fallback.
+              </p>
+              <p>
+                <strong className="text-foreground">Evaluation & permission gates:</strong> repeat-run evaluation (server/lib/repeat-run-eval.ts) reports per-run rate, Pass@k and Pass^k side by side without aborting sweeps on single-run errors; the 10-case stop-and-ask battery (server/lib/permission-regression.ts) supports heuristic and live Clef 2 grading.
               </p>
               <p>
                 <strong className="text-foreground">Safer Play links:</strong> delivered HTML apps can run locally in the browser without access to the signed-in workspace's storage. The preview blocks background network requests and still allows downloading.

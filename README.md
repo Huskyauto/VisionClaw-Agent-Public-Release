@@ -28,6 +28,17 @@
   context wins; preserved Drive upload `knownFileId` and pre-dispatch uncertainty;
   normalized empty `tool_name` in owner spend-notice SQL; guarded `localStorage`
   in Home/Landing; and fixed polite-question `?` matching in BWB chat intent.
+- **December 12 routing, zero-retention decisions & reliability gates:**
+  added owner-only Gemini 4 Hydrogen (`server/lib/gemini-hydrogen.ts`, 1M ctx,
+  65K out, thinking-budget floor, instant 1-strike failover on 429/401/shutdown
+  to OpenCode Go / Profundo / Replit, `GEMINI_HYDROGEN_DISABLED=1` kill switch),
+  OpenCode Go flat-rate + dual-catalog free rotation (`server/lib/opencode-go.ts`,
+  `server/lib/free-model-rotation.ts`), Cloudflare Clef 2 zero-data-retention
+  decision engine (`server/lib/cloudflare-clef.ts`, `@cf/cloudflare/clef-2`,
+  $0.24/M input / $0 output, bounded request/response/image validation, pause
+  gate, cost-ledger logging and explicit opt-in non-ZDR fallback), Pass@k vs
+  Pass^k repeat-run evaluator (`server/lib/repeat-run-eval.ts`), and a 10-case
+  stop-and-ask permission-regression battery (`server/lib/permission-regression.ts`).
 - **Current documentation:** landing views, dashboard updates, navigation,
   SEO/PWA metadata and `ROADMAP.md` share the `R139+sec` summary. See
   [remeasured development totals](docs/CURRENT_PLATFORM_TOTALS.md) and

@@ -14,6 +14,7 @@
         "tests/auth-monitor-provider-key.test.ts",
         "tests/auto-project-concurrency.test.ts",
         "tests/bounded-response.test.ts",
+        "tests/cloudflare-clef.test.ts",
         "tests/cmmc-checkpoint-monotonic.test.ts",
         "tests/cmmc-prospecting.test.ts",
         "tests/commercial-research-frontier-page.test.ts",

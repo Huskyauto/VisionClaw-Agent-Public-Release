@@ -58,7 +58,9 @@ import {
   adaptHydrogenParams,
   getGeminiHydrogenKey,
   hasGeminiHydrogenKey,
+  isHydrogenAvailableSync,
   isHydrogenRateLimitOrTransient,
+  markHydrogenUnavailable,
 } from "./lib/gemini-hydrogen";
 import { GPT_62_TIMEOUT_MS, createGpt62Completion, gpt62Ready, isGpt62Model } from "./lib/gpt-6-2";
 import { createGlm54Completion, Glm54PreDispatchDenied } from "./lib/glm-5-4";
@@ -1911,6 +1913,9 @@ export async function getClientForModel(
     return { client: { chat: { completions: { create } } } as unknown as OpenAI, actualModelId: modelId };
   }
   if (modelId === HYDROGEN_MODEL) {
+    if (options?.providerLane && options.providerLane !== "google" && options.providerLane !== "gemini-hydrogen") {
+      throw new Error(`Gemini 4 Hydrogen cannot be forced onto providerLane=${options.providerLane}`);
+    }
     const hydrogenKey = getGeminiHydrogenKey();
     if (!hydrogenKey) {
       throw new Error("Gemini 4 Hydrogen requires GEMINI_HYDROGEN_API_KEY (and GEMINI_HYDROGEN_DISABLED != 1)");
@@ -1936,7 +1941,8 @@ export async function getClientForModel(
         return await origCreate(nextParams, args[1]);
       } catch (err: any) {
         if (isHydrogenRateLimitOrTransient(err)) {
-          markProviderUnhealthy("gemini-hydrogen", err);
+          markHydrogenUnavailable(err);
+          markProviderUnhealthy("gemini-hydrogen", String(err?.message || err || "rate_limit_or_transient"));
         }
         throw err;
       }
@@ -2712,9 +2718,13 @@ export async function getModelForTierAsync(
   }
   const freeTierOnly = options?.freeTierOnly ?? (process.env.BACKGROUND_FREE_TIER_ONLY === "true");
   // Owner-enabled Google AI Studio free developer tier (Gemini 4 Hydrogen, $0 in/out).
-  // Automatically fails over to Profundo / OpenCode Go / Replit on free-tier 429 or
-  // when GEMINI_HYDROGEN_DISABLED=1 is set.
-  if (hasGeminiHydrogenKey() && isProviderHealthy("gemini-hydrogen")) {
+  // Restricted to the owner/admin tenant (Google's free tier is not ZDR — never auto-route
+  // other customer tenants' prompts to it). Automatically fails over to Profundo / OpenCode Go /
+  // Replit on free-tier 429, auth error, or when GEMINI_HYDROGEN_DISABLED=1 is set.
+  const effectiveTenantForHydrogen = tenantId ?? currentTenantId() ?? undefined;
+  const isOwnerHydrogenTenant =
+    effectiveTenantForHydrogen === undefined || effectiveTenantForHydrogen === ADMIN_TENANT_ID_FALLBACK;
+  if (isOwnerHydrogenTenant && isHydrogenAvailableSync() && isProviderHealthy("gemini-hydrogen")) {
     logAutoRoute(tier, HYDROGEN_MODEL, "Gemini 4 Hydrogen free developer tier ($0 marginal)");
     return HYDROGEN_MODEL;
   }
@@ -3054,7 +3064,7 @@ export async function getAvailableModelsForTenant(tenantId: number, isAdmin: boo
       !!(await storage.getTenantProviderKey(tenantId, "anthropic"))?.api_key);
   const models = MODEL_REGISTRY.filter(
     (m) =>
-      (m.id === HYDROGEN_MODEL ? hasGeminiHydrogenKey() :
+      (m.id === HYDROGEN_MODEL ? tenantId === ADMIN_TENANT_ID_FALLBACK && isAdmin && hasGeminiHydrogenKey() :
         isGpt62Model(m.id) ? tenantId === 1 && isAdmin && gpt62Ready() :
         m.id === FABLE_52_MODEL ? fable52Ready : enabledProviders.has(m.provider)) &&
       (!["cheaperinference", "mammouth", "meta-direct"].includes(m.provider) || (tenantId === 1 && isAdmin)) &&

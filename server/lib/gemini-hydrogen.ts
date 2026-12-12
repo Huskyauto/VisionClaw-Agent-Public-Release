@@ -11,13 +11,43 @@
  *   - Thinking shares max_tokens: lifting small max_tokens (< 512) to 512 and
  *     defaulting reasoning_effort to "low" prevents empty content responses.
  *   - Privacy note: Google may use free-tier prompts to improve products;
- *     pause immediately with GEMINI_HYDROGEN_DISABLED=1.
+ *     auto-routing is restricted to owner/admin tenant only, and
+ *     GEMINI_HYDROGEN_DISABLED=1 pauses this lane immediately.
  */
 
 export const HYDROGEN_MODEL = "gemini-4-hydrogen";
 export const HYDROGEN_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/";
 export const HYDROGEN_TIMEOUT_MS = 90_000;
 export const HYDROGEN_MIN_MAX_TOKENS = 512;
+
+const RATE_LIMIT_COOLDOWN_MS = 2 * 60 * 1000;
+const SHUTDOWN_COOLDOWN_MS = 10 * 60 * 1000;
+let hydrogenCooldownUntil = 0;
+
+export function markHydrogenUnavailable(err: any, now = Date.now()): void {
+  const status = err?.status ?? err?.response?.status;
+  const msg = String(err?.message || err?.error?.message || "").toLowerCase();
+  const isShutdown =
+    status === 401 ||
+    status === 402 ||
+    status === 403 ||
+    status === 404 ||
+    status === 410 ||
+    msg.includes("api_key_invalid") ||
+    msg.includes("api key not valid") ||
+    msg.includes("billing");
+  const ttl = isShutdown ? SHUTDOWN_COOLDOWN_MS : RATE_LIMIT_COOLDOWN_MS;
+  hydrogenCooldownUntil = Math.max(hydrogenCooldownUntil, now + ttl);
+}
+
+export function isHydrogenAvailableSync(now = Date.now()): boolean {
+  if (!hasGeminiHydrogenKey()) return false;
+  return now >= hydrogenCooldownUntil;
+}
+
+export function resetHydrogenCooldownForTest(): void {
+  hydrogenCooldownUntil = 0;
+}
 
 export function getGeminiHydrogenKey(): string | null {
   if (process.env.GEMINI_HYDROGEN_DISABLED === "1") return null;
@@ -52,6 +82,7 @@ export function adaptHydrogenParams<T extends Record<string, any>>(params: T): T
 export function isHydrogenRateLimitOrTransient(err: any): boolean {
   const status = err?.status ?? err?.response?.status;
   if (
+    status === 401 ||
     status === 402 ||
     status === 403 ||
     status === 404 ||
@@ -70,7 +101,9 @@ export function isHydrogenRateLimitOrTransient(err: any): boolean {
     msg.includes("billing") ||
     msg.includes("not found") ||
     msg.includes("retired") ||
-    msg.includes("deprecated")
+    msg.includes("deprecated") ||
+    msg.includes("api_key_invalid") ||
+    msg.includes("api key not valid")
   ) {
     return true;
   }
