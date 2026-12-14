@@ -22,6 +22,8 @@ function requirePdfTenant(tenantId: number | undefined | null, caller: string): 
 const BROWSERLESS_PDF_TIMEOUT_MS = 90_000;
 
 import { logSilentCatch } from "./lib/silent-catch";
+import { scrubPersonalPhoneFromText } from "./lib/readiness-build-verifier";
+import { getBrowserlessPoolSize, renderPdfViaBrowserlessPool } from "./lib/browserless-pool";
 const WORKSPACE_ROOT = process.cwd();
 const OUTPUT_DIR = UPLOADS_DIR;
 
@@ -655,8 +657,7 @@ export async function htmlToPdfAndUpload(html: string, title: string, folderLabe
     return { success: false, error: "Generated PDF requires a trusted tenant ID for durable storage" };
   }
   const trustedTenantId = tenantId as number;
-  const browserlessKey = process.env.BROWSERLESS_API_KEY;
-  if (!browserlessKey) {
+  if (getBrowserlessPoolSize() === 0) {
     return { error: "BROWSERLESS_API_KEY not configured — cannot convert HTML to PDF" };
   }
 
@@ -670,15 +671,10 @@ export async function htmlToPdfAndUpload(html: string, title: string, folderLabe
 </style>
 </head><body>${html}</body></html>`;
 
-  console.log(`[pdf] Converting HTML to PDF via Browserless (${html.length} chars)...`);
+  console.log(`[pdf] Converting HTML to PDF via Browserless pool (${getBrowserlessPoolSize()} key(s), ${html.length} chars)...`);
 
-  const _bl1Ctrl = new AbortController();
-  const _bl1Timer = setTimeout(() => _bl1Ctrl.abort(), BROWSERLESS_PDF_TIMEOUT_MS);
-  const resp = await fetch(`https://production-sfo.browserless.io/pdf?token=${browserlessKey}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    signal: _bl1Ctrl.signal as any,
-    body: JSON.stringify({
+  const renderRes = await renderPdfViaBrowserlessPool(
+    {
       html: fullHtml,
       options: {
         format: "Letter",
@@ -686,17 +682,17 @@ export async function htmlToPdfAndUpload(html: string, title: string, folderLabe
         printBackground: true,
         margin: { top: "0.5in", bottom: "0.5in", left: "0.5in", right: "0.5in" },
       },
-    }),
-  }).finally(() => clearTimeout(_bl1Timer));
+    },
+    BROWSERLESS_PDF_TIMEOUT_MS,
+  );
 
-  if (!resp.ok) {
-    const errText = await resp.text();
-    console.error(`[pdf] Browserless PDF failed: ${resp.status} ${errText.slice(0, 200)}`);
-    return { error: `Browserless PDF conversion failed: ${resp.status}` };
+  if (!renderRes.ok || !renderRes.buffer) {
+    console.error(`[pdf] Browserless PDF failed: ${renderRes.status} ${renderRes.error || ""}`);
+    return { error: `Browserless PDF conversion failed: ${renderRes.status}` };
   }
 
-  const pdfBuffer = Buffer.from(await resp.arrayBuffer());
-  console.log(`[pdf] Browserless PDF generated: ${pdfBuffer.length} bytes`);
+  const pdfBuffer = renderRes.buffer;
+  console.log(`[pdf] Browserless PDF generated via ${renderRes.slotLabel}: ${pdfBuffer.length} bytes`);
 
   const slug = title.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
   const filename = uniquePdfOutputName(`${slug}.pdf`, trustedTenantId);
@@ -853,7 +849,7 @@ export function buildStyledHtml(opts: StyledPdfOptions): string {
     } catch (_silentErr) { logSilentCatch("server/pdf-create.ts", _silentErr); }
   }
 
-  const companyHtml = (opts.companyLines || []).map(l => `<div class="company">${escHtml(l)}</div>`).join("");
+  const companyHtml = (opts.companyLines || []).map(l => `<div class="company">${escHtml(scrubPersonalPhoneFromText(l))}</div>`).join("");
 
   const statsHtml = opts.coverStats && opts.coverStats.length > 0
     ? `<div class="stats-grid">${opts.coverStats.map(s => `<div class="stat"><div class="num">${escHtml(s.value)}</div><div class="label">${escHtml(s.label)}</div></div>`).join("")}</div>`
@@ -864,7 +860,7 @@ export function buildStyledHtml(opts: StyledPdfOptions): string {
   }).join("");
 
   const footerHtml = opts.footerLines && opts.footerLines.length > 0
-    ? `<div class="footer">${opts.footerLines.map(l => `<p>${escHtml(l)}</p>`).join("")}</div>`
+    ? `<div class="footer">${opts.footerLines.map(l => `<p>${escHtml(scrubPersonalPhoneFromText(l))}</p>`).join("")}</div>`
     : "";
 
   return `<!DOCTYPE html>
@@ -919,7 +915,6 @@ export function buildStyledHtml(opts: StyledPdfOptions): string {
   <h1>${escHtml(opts.title)}</h1>
   ${opts.subtitle ? `<div class="subtitle">${escHtml(opts.subtitle)}</div>` : ""}
   ${companyHtml}
-  ${includePlatformBranding && process.env.SITE_OWNER_PHONE ? `<div class="company">Ph. ${process.env.SITE_OWNER_PHONE}</div>` : ""}
   ${statsHtml}
 </div>
 ${sectionsHtml}
@@ -930,7 +925,7 @@ ${includePlatformBranding ? `<div class="platform-url" style="page-break-before:
     ${logoDataUri ? `<img src="${logoDataUri}" alt="${process.env.SITE_PLATFORM_NAME || "Platform"}" style="max-width:240px;height:auto;margin:0 auto 20px;display:block;" />` : ""}
     ${qrDataUri ? `<img src="${qrDataUri}" alt="QR Code" style="width:220px;height:220px;margin:0 auto 24px;display:block;border-radius:8px;border:3px solid #00d4ff;" />` : ""}
     ${process.env.SITE_WEBSITE_URL ? `<a href="${process.env.SITE_WEBSITE_URL}" style="color:#fff;font-size:20px;font-weight:800;text-decoration:none;letter-spacing:0.5px;">${process.env.SITE_WEBSITE_URL.replace(/^https?:\/\//, "")}</a>` : ""}
-    <p style="color:#8899aa;font-size:12px;margin-top:16px;">${[process.env.SITE_COMPANY_LEGAL || process.env.SITE_COMPANY_NAME, process.env.SITE_LOCATION, process.env.SITE_OWNER_PHONE ? "Ph. " + process.env.SITE_OWNER_PHONE : ""].filter(Boolean).join(" | ")}</p>
+    <p style="color:#8899aa;font-size:12px;margin-top:16px;">${[process.env.SITE_COMPANY_LEGAL || process.env.SITE_COMPANY_NAME || "[Your Company]", process.env.SITE_LOCATION || "[Your City, State]", (process.env.SITE_WEBSITE_URL || "agenticcorporation.net").replace(/^https?:\/\//, ""), process.env.SITE_CONTACT_EMAIL || process.env.SITE_OWNER_EMAIL || "huskyauto@gmail.com"].filter(Boolean).join(" | ")}</p>
   </div>
 </div>
 </div>` : ""}
@@ -950,22 +945,16 @@ export async function generateStyledPdf(opts: StyledPdfOptions): Promise<{
   if (!Number.isSafeInteger(opts.tenantId) || (opts.tenantId as number) <= 0) {
     return { success: false, error: "generateStyledPdf: tenantId is required (positive safe integer)" };
   }
-  const browserlessKey = process.env.BROWSERLESS_API_KEY;
-  if (!browserlessKey) {
+  if (getBrowserlessPoolSize() === 0) {
     return { success: false, error: "BROWSERLESS_API_KEY not configured" };
   }
 
   const html = buildStyledHtml(opts);
-  console.log(`[pdf] Generating styled PDF: "${opts.title}" (${html.length} chars HTML)...`);
+  console.log(`[pdf] Generating styled PDF: "${opts.title}" (${getBrowserlessPoolSize()} Browserless key(s), ${html.length} chars HTML)...`);
 
-  const _bl2Ctrl = new AbortController();
-  const _bl2Timer = setTimeout(() => _bl2Ctrl.abort(), BROWSERLESS_PDF_TIMEOUT_MS);
   try {
-    const resp = await fetch(`https://production-sfo.browserless.io/pdf?token=${browserlessKey}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: _bl2Ctrl.signal as any,
-      body: JSON.stringify({
+    const renderRes = await renderPdfViaBrowserlessPool(
+      {
         html,
         options: {
           format: "Letter",
@@ -973,17 +962,17 @@ export async function generateStyledPdf(opts: StyledPdfOptions): Promise<{
           printBackground: true,
           margin: { top: "0.4in", bottom: "0.4in", left: "0.5in", right: "0.5in" },
         },
-      }),
-    });
+      },
+      BROWSERLESS_PDF_TIMEOUT_MS,
+    );
 
-    if (!resp.ok) {
-      const errText = await resp.text();
-      console.error(`[pdf] Browserless failed: ${resp.status} ${errText.slice(0, 200)}`);
-      return { success: false, error: `PDF render failed: ${resp.status}` };
+    if (!renderRes.ok || !renderRes.buffer) {
+      console.error(`[pdf] Browserless failed: ${renderRes.status} ${renderRes.error || ""}`);
+      return { success: false, error: `PDF render failed: ${renderRes.status}` };
     }
 
-    const pdfBuffer = Buffer.from(await resp.arrayBuffer());
-    console.log(`[pdf] Browserless rendered: ${pdfBuffer.length} bytes`);
+    const pdfBuffer = renderRes.buffer;
+    console.log(`[pdf] Browserless rendered via ${renderRes.slotLabel}: ${pdfBuffer.length} bytes`);
 
     // Fail-closed render-integrity gate (architect, post-72h review): an HTTP-200
     // body is NOT proof of a valid PDF — a proxy/upstream error page would
@@ -1050,7 +1039,5 @@ export async function generateStyledPdf(opts: StyledPdfOptions): Promise<{
   } catch (err: any) {
     console.error(`[pdf] generateStyledPdf error: ${err.message}`);
     return { success: false, error: err.message };
-  } finally {
-    clearTimeout(_bl2Timer);
   }
 }

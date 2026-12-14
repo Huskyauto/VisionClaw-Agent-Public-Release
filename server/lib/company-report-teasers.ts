@@ -122,10 +122,9 @@ export async function createPackageTeaser(input: {
   page.drawRectangle({ x: 40, y: 40, width: 532, height: 110, color: rgb(.94, .96, .99) });
   const footer = [
     "Want all three complete reports? $497 total. Reply to request the full package.",
-    "Make checks payable to Robert Washburn.",
-    "Robert Washburn | VisionClaw | [Your Company] | agenticcorporation.net",
-    "huskyauto@gmail.com | [YOUR-PHONE]",
-    "16675 W Orchard Valley Dr., [Your City, ST] 60031",
+    "Make checks payable to [Your Company].",
+    "[Your Company] | [Your City, State] | agenticcorporation.net",
+    "huskyauto@gmail.com",
     "Independent public-source advisory preview. No forecast or guaranteed outcome.",
   ];
   footer.forEach((line, i) => page.drawText(line, { x: 50, y: 132 - i * 16,

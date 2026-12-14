@@ -1913,7 +1913,7 @@ export async function getClientForModel(
     return { client: { chat: { completions: { create } } } as unknown as OpenAI, actualModelId: modelId };
   }
   if (modelId === HYDROGEN_MODEL) {
-    if (options?.providerLane && options.providerLane !== "google" && options.providerLane !== "gemini-hydrogen") {
+    if (options?.providerLane) {
       throw new Error(`Gemini 4 Hydrogen cannot be forced onto providerLane=${options.providerLane}`);
     }
     const hydrogenKey = getGeminiHydrogenKey();

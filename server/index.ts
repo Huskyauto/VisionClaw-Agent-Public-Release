@@ -451,6 +451,22 @@ async function initializeStripeAtStartup() {
   let appReady = false;
   app.use((req, res, next) => {
     if (appReady) return next();
+    // Return 503 Service Unavailable (not 404) on /api/* while early-bind is
+    // listening and registerRoutes() + seedDatabase() are still completing.
+    // External pollers (Spark Felix line, Legion relay) treat 503 + Retry-After
+    // as a normal restart instead of alarming on missing routes.
+    if (req.path === "/api" || req.path.startsWith("/api/")) {
+      return res.status(503).set({
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Retry-After": "5",
+      }).json({
+        status: "starting",
+        ready: false,
+        error: "VisionClaw is starting up; retry shortly.",
+        retryAfterSeconds: 5,
+      });
+    }
     if (req.method !== "GET") return next();
     if (req.path !== "/" && req.path !== "/index.html") return next();
     res.status(200).set({

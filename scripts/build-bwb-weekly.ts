@@ -280,6 +280,12 @@ async function planScript(
   cancel?: BwbCancellationController,
 ): Promise<VideoScript> {
   const targetScenes = Math.max(12, Math.round(cfg.targetMinutes * 4), transcripts.length * 2 + 1);
+  // Soft floor for 4–5 minute recaps with rich daily descriptions & highlights:
+  // on attempts 1..(MAX_PLAN_ATTEMPTS-1), a compressed draft (e.g. 12 scenes / 3 min)
+  // triggers an expansion retry; on the final attempt a weight-honest draft still ships
+  // rather than failing the build.
+  const minScenes = Math.max(12, targetScenes - 2);
+  const minWords = Math.max(480, Math.round(cfg.targetMinutes * 125)); // ~560 words for 4.5 min @ 2.5 wps
   // Label each clip with its date + time-of-day slot (the transcripts arrive
   // already sorted oldest→newest, morning before evening) so the model narrates
   // the week chronologically and clearly hears BOTH daily talks per day.
@@ -323,11 +329,13 @@ Below are transcripts of ALL Bob's selected daily clips from one week (${cfg.wee
 Synthesize them into ONE cohesive weekly recap video — find the throughline / the story of
 Bob's week, the lessons, the wins and struggles, and what it means for the viewer.
 
-Produce a SINGLE narrated video script. About ${cfg.targetMinutes} minutes and ${targetScenes}
-scenes are starting estimates, NOT limits. Review EVERY supplied clip in full and represent
-the meaningful updates from each in chronological order. Add scenes and let the recap run
-longer whenever needed; never omit a day, update, or clip to meet a time or scene target.
-Avoid repetitive filler. Group scenes naturally into chapters but output ONE flat scenes array.
+Produce a SINGLE narrated video script aiming for 4 to 5 minutes (about ${cfg.targetMinutes} minutes,
+~600–750 spoken words) and ${targetScenes} scenes (~6 chapters) — these are starting estimates, NOT limits.
+Review EVERY supplied clip in full and give rich, specific descriptions of what Bob actually did each
+day (the walks, bike rides, projects, meals, wins, struggles, and daily highlights) in chronological
+order. Do NOT compress or over-summarize a full week into 12 short scenes. Add scenes and let the recap run
+longer whenever needed, and never omit a day, update, or clip. Avoid repetitive filler. Group scenes
+naturally into chapters but output ONE flat scenes array.
 
 Scene 1 is Bob's on-camera intro over his real photo and its narration is FIXED — the
 pipeline overrides it with Bob's locked opener, so just emit a short placeholder for scene 1
@@ -402,12 +410,22 @@ Return STRICT JSON only (no markdown):
   // weakens: this only grants more legitimate attempts; if EVERY model still
   // fabricates, we still fail closed and refuse to ship a wrong number.
   //
-  // WEEKLY_MODEL still forces the PRIMARY model (deliberate override hatch); the
-  // fallbacks are free cross-vendor modelfarm lanes (OpenAI, then Google),
-  // deduped, primary first. Opus 5 is the default primary (flagship swap 2026-07-24; Bob 2026-06-12 rule carries forward):
-  // faithful multi-transcript synthesis + strict factual-number discipline.
-  const primaryModel = process.env.WEEKLY_MODEL || "claude-opus-5";
-  const modelSequence = [primaryModel, "gpt-5.6-sol", "gemini-3.1-pro-preview"].filter(
+  // WEEKLY_MODEL still forces the PRIMARY model (deliberate override hatch).
+  // Otherwise prefer Gemini 4 Hydrogen (owner's $0 Google AI Studio free tier,
+  // 1M context, 65k output) when GEMINI_HYDROGEN_API_KEY is configured, with
+  // healthy cross-vendor fallbacks (Anthropic Opus 5 / Sonnet 5, OpenAI GPT-5.4
+  // with verified tariff, and Gemini 3.1 Pro) if Hydrogen hits a free-tier rate
+  // limit or weight-guard retry.
+  const { hasGeminiHydrogenKey, HYDROGEN_MODEL } = await import("../server/lib/gemini-hydrogen");
+  const primaryModel = process.env.WEEKLY_MODEL || (hasGeminiHydrogenKey() ? HYDROGEN_MODEL : "claude-opus-5");
+  const modelSequence = [
+    primaryModel,
+    ...(hasGeminiHydrogenKey() ? [HYDROGEN_MODEL] : []),
+    "claude-opus-5",
+    "claude-sonnet-5",
+    "gpt-5.4",
+    "gemini-3.1-pro-preview",
+  ].filter(
     (m, i, a) => !!m && a.indexOf(m) === i,
   );
 
@@ -539,7 +557,33 @@ Return STRICT JSON only (no markdown):
         );
       }
 
+      const spokenWords = scenes
+        .map((s) => s.narration)
+        .join(" ")
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean).length;
+      const isFullWeek = transcripts.length >= 5;
+      const underLength = isFullWeek && (scenes.length < minScenes || spokenWords < minWords);
+
       if (!weightViolations.length) {
+        if (underLength && attempt < MAX_PLAN_ATTEMPTS) {
+          corrective =
+            `LENGTH & DETAIL: your draft was too compressed (${scenes.length} scenes, ${spokenWords} words — under the 4–5 minute target). ` +
+            `Expand it to at least ${minScenes} scenes (target ${targetScenes} scenes) and ${minWords}–750 spoken words (~4–5 minutes) ` +
+            `by giving richer, more specific descriptions of what Bob did each day and his daily highlights across every clip. ` +
+            `Keep the exact same factual weight rules (no invented numbers).`;
+          console.warn(
+            `[build-bwb-weekly] draft compressed on "${model}" attempt ${attempt}/${MAX_PLAN_ATTEMPTS} ` +
+              `(${scenes.length}/${minScenes} scenes, ${spokenWords}/${minWords} words) — requesting richer 4–5 min expansion.`,
+          );
+          continue;
+        }
+        if (underLength) {
+          console.warn(
+            `[build-bwb-weekly] (non-blocking) shipping weight-honest draft at ${scenes.length} scenes / ${spokenWords} words on final attempt.`,
+          );
+        }
         planned = true;
         // Make the self-recovery UNMISTAKABLE in prod logs. A clean plan on the
         // primary (mi===0) is the silent happy path; a clean plan AFTER rotating

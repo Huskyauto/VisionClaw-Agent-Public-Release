@@ -374,6 +374,16 @@ async function tick() {
       } catch (e) {
         console.error("[heartbeat] A/B optimizer tick failed:", errorMessage(e));
       }
+      try {
+        const { runStorefrontSlotWatchdog } = await import("./lib/storefront-slot-watchdog");
+        const sw = await runStorefrontSlotWatchdog();
+        const filed = sw.outcomes.filter((o) => o.status === "placeholder_filed");
+        if (filed.length > 0) {
+          console.warn(`[heartbeat] Storefront slot watchdog filed ${filed.length} placeholder(s): ${filed.map((f) => `${f.slotId}:${f.placeholderFileName}`).join(", ")}`);
+        }
+      } catch (e) {
+        console.error("[heartbeat] Storefront slot watchdog failed (non-fatal):", errorMessage(e));
+      }
     }
 
     // R125+14 — Autonomous OKR cadence (EXEC-06). Fire-and-forget; internally throttled

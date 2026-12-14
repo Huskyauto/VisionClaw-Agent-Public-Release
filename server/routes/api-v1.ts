@@ -597,6 +597,26 @@ export function registerApiV1Routes(app: Express, helpers: ApiV1Helpers) {
   registerSparkRelayApi(app, authMiddleware, requireApiKeyOnly, getTenantFromRequest);
   registerPlaybookInspectionApi(app, authMiddleware, requireApiKeyOnly, getTenantFromRequest);
 
+  // GET /api/v1/health — authenticated API readiness endpoint.
+  // While the server is still booting/seeding, server/index.ts intercepts
+  // /api/* with HTTP 503 + Retry-After: 5. Once routes are mounted and
+  // seedDatabase() has completed (appReady = true), this returns 200 ready.
+  app.get(
+    "/api/v1/health",
+    authMiddleware,
+    requireApiKeyOnly,
+    (_req: Request, res: Response) => {
+      return res.status(200).json({
+        status: "ready",
+        ready: true,
+        routesMounted: true,
+        seeded: true,
+        uptimeSeconds: Math.floor(process.uptime()),
+        timestamp: new Date().toISOString(),
+      });
+    },
+  );
+
   // GET /api/v1/spark/outbox?since=<integer-cursor>
   app.get(
     "/api/v1/spark/outbox",

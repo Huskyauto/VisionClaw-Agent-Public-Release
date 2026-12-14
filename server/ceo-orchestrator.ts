@@ -835,7 +835,7 @@ async function _executePlanImpl(
         if (pid) mod.updateLiveStatus?.(pid, step.assignedPersona, "active", step.description.slice(0, 80));
       }).catch(() => {});
 
-      step.leanMode = classifyStepMode(step.description, step.requiredSkillType);
+      step.leanMode = classifyStepMode(step.description, step.requiredSkillType, step.toolChain);
 
       // R64.B — PROMPT-INJECTION DEFENSE: prior-step output is produced by
       // another LLM and may include attacker-influenced content (web pages,
@@ -978,7 +978,7 @@ MANDATORY TOOL USAGE — do NOT write content that a tool should create:
       try {
         let resultText: string = "";
         // Reading/testing/file delivery is not a text-only consultation.
-        if (packetReview) step.leanMode = false;
+        if (packetReview || (Array.isArray(step.toolChain) && step.toolChain.length > 0)) step.leanMode = false;
 
         const { reportDelegationAttempt } = await import("./delegation-supervisor");
         await reportDelegationAttempt({
@@ -1020,8 +1020,9 @@ Return your output as JSON: {"content": "your full output text here", "keyFindin
           if (leanResult.success && leanResult.json) {
             const j = leanResult.json;
             const rawContent = typeof j.content === "string" ? j.content : JSON.stringify(j.content || j);
-            if (rawContent.length < 50) {
-              console.log(`[ceo] Step ${step.taskId} lean output too short (${rawContent.length} chars), falling back to full mode`);
+            const citedMissingTools = /missing\s+(?:external\s+)?tools?|lack(?:s|ing)?\s+(?:external\s+)?tools?|no\s+(?:access|ability)\s+to\s+(?:external\s+)?(?:drive|web|browse|tools?)|role[- ]routing\s+constraint/i.test(rawContent);
+            if (rawContent.length < 50 || citedMissingTools) {
+              console.log(`[ceo] Step ${step.taskId} lean output insufficient (${citedMissingTools ? "cited missing tools/routing" : `${rawContent.length} chars`}), falling back to full tool-enabled mode`);
               step.leanMode = false;
             } else {
               resultText = rawContent;
@@ -1490,6 +1491,19 @@ Return your output as JSON: {"content": "your full output text here", "keyFindin
       for (const step of runnableSteps) {
         await runOne(step);
       }
+    }
+  }
+
+  for (const step of plan.steps) {
+    if (
+      step.status === "complete" &&
+      Array.isArray(step.toolChain) &&
+      step.toolChain.length > 0 &&
+      (!step.toolsUsed || step.toolsUsed.length === 0) &&
+      /missing\s+(?:external\s+)?tools?|lack(?:s|ing)?\s+(?:external\s+)?tools?|no\s+(?:access|ability)\s+to\s+(?:external\s+)?(?:drive|web|browse|tools?)|role[- ]routing\s+constraint/i.test(step.result || "")
+    ) {
+      step.status = "failed";
+      step.error = `MISSING_CAPABILITY: step required [${step.toolChain.join(", ")}] but executed 0 tools (worker reported missing external tools or role-routing constraint)`;
     }
   }
 

@@ -313,11 +313,11 @@ export async function askCloudflareClef2(
     if (!options?.skipLedger && Number.isInteger(tenantId) && tenantId > 0) {
       void recordCost({
         tenantId,
-        provider: "cloudflare-clef-2",
+        toolName: "cloudflare-clef-2",
         model: CLOUDFLARE_CLEF_MODEL_ID,
         operation: "decision",
-        inputTokens,
-        outputTokens,
+        tokensIn: inputTokens,
+        tokensOut: outputTokens,
         costUsd: estimatedCostUsd,
       }).catch(() => undefined);
     }

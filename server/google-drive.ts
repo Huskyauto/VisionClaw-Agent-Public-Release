@@ -853,7 +853,7 @@ async function ensurePrivateCustomerDeliveryRoot(): Promise<string> {
   return created.id;
 }
 
-async function relocateDriveFileToPrivateDeliveryRoot(fileId: string): Promise<string> {
+async function relocateDriveFileToPrivateDeliveryRoot(fileId: string, folderLabel?: string): Promise<string> {
   const metadata = await driveJsonStrict(`/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,parents&supportsAllDrives=true`);
   const parents = Array.isArray(metadata?.parents) ? metadata.parents.filter((parent: unknown): parent is string => typeof parent === "string" && parent.length > 0) : [];
   const privateRootId = await ensurePrivateCustomerDeliveryRoot();
@@ -861,9 +861,17 @@ async function relocateDriveFileToPrivateDeliveryRoot(fileId: string): Promise<s
   if (!privateRootAccess.suitable) {
     throw new Error(`Private customer-delivery root permissions are unsuitable (${privateRootAccess.reason})`);
   }
-  if (parents.includes(privateRootId)) return privateRootId;
+  let targetFolderId = privateRootId;
+  if (folderLabel && folderLabel.trim() && folderLabel.trim() !== "deliverables") {
+    const sub = await findOrCreateFolder(privateRootId, folderLabel.trim());
+    const subAccess = await verifyCustomerDeliveryParentPermissions(sub.id);
+    if (subAccess.suitable) {
+      targetFolderId = sub.id;
+    }
+  }
+  if (parents.includes(targetFolderId)) return targetFolderId;
   const query = new URLSearchParams({
-    addParents: privateRootId,
+    addParents: targetFolderId,
     removeParents: parents.join(","),
     supportsAllDrives: "true",
     fields: "id,parents",
@@ -873,15 +881,15 @@ async function relocateDriveFileToPrivateDeliveryRoot(fileId: string): Promise<s
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({}),
   });
-  if (moved?.id !== fileId || !Array.isArray(moved.parents) || !moved.parents.includes(privateRootId)) {
-    throw new Error("Drive file could not be moved to the private customer-delivery root");
+  if (moved?.id !== fileId || !Array.isArray(moved.parents) || !moved.parents.includes(targetFolderId)) {
+    throw new Error("Drive file could not be moved to the private customer-delivery folder");
   }
-  const finalParentAccess = await verifyCustomerDeliveryParentPermissions(privateRootId);
+  const finalParentAccess = await verifyCustomerDeliveryParentPermissions(targetFolderId);
   if (!finalParentAccess.suitable) {
     throw new Error(`Relocated file parent permissions are unsuitable (${finalParentAccess.reason})`);
   }
-  log(`Relocated customer delivery file ${fileId} to private root ${privateRootId}`);
-  return privateRootId;
+  log(`Relocated customer delivery file ${fileId} to private folder ${targetFolderId}`);
+  return targetFolderId;
 }
 
 async function findOrCreateNestedFolder(rootFolderId: string, pathParts: string[]): Promise<{ id: string; webViewLink: string }> {
@@ -1116,6 +1124,14 @@ export async function uploadToDrive(params: {
       if (label.includes("/")) {
         const pathParts = label.split("/").filter(Boolean);
         subfolder = await findOrCreateNestedFolder(rootFolderId, pathParts);
+      } else if (/^\d{4}-\d{2}-\d{2}_/.test(label)) {
+        // Already a dated run-folder label (e.g. "2026-12-13_Company-Name"):
+        // reuse the same folder across all artifacts of the run instead of creating
+        // a second timestamped folder or leaving empty siblings.
+        const targetRoot = params.customerDelivery || params.share !== false
+          ? await ensurePrivateCustomerDeliveryRoot().catch(() => rootFolderId)
+          : rootFolderId;
+        subfolder = await findOrCreateFolder(targetRoot, label);
       } else {
         const now = new Date();
         const dateStr = now.toISOString().split("T")[0];
@@ -1384,7 +1400,11 @@ export async function getTenantDriveRoots(tenantId: number, projectId?: number):
     LIMIT 257
   `);
   const roots = (result.rows || result).map((row: any) => row.drive_folder_id).filter(Boolean);
-  if (roots.length > 256) throw new Error("Specify a project for this Drive operation");
+  if (roots.length > 256) {
+    throw new Error(
+      `Drive scoping blocked (missing scope: projectId or exact folderId): tenant ${tenantId} has >256 registered Drive root folders (query cap 256). Pass an explicit projectId or an authorized folderId.`,
+    );
+  }
   return roots;
 }
 
@@ -2008,7 +2028,7 @@ export async function searchDriveFiles(params: {
   limit?: number;
   folderId?: string;
   pageToken?: string;
-}): Promise<{ success: boolean; matches?: any[]; source?: string; error?: string; partial?: boolean; reviewReady?: false; nextPageToken?: string; complete?: boolean; authorizedReadFolderIds?: readonly string[] }> {
+}): Promise<{ success: boolean; matches?: any[]; source?: string; error?: string; missingScope?: string; scopeDetail?: string; partial?: boolean; reviewReady?: false; nextPageToken?: string; complete?: boolean; authorizedReadFolderIds?: readonly string[] }> {
   try {
     if (!params.tenantId || typeof params.tenantId !== "number") {
       return { success: false, error: "searchDriveFiles: tenantId is required (cross-tenant searches blocked)" };
@@ -2016,6 +2036,7 @@ export async function searchDriveFiles(params: {
     const limit = Number.isSafeInteger(params.limit) ? Math.max(1, Math.min(50, params.limit!)) : 10;
     const matches: any[] = [];
     let discoveryFailed = false;
+    let discoveryErrorDetail: string | undefined;
     let nextPageToken: string | undefined;
     let providerSearched = false;
     if (params.pageToken != null && (typeof params.pageToken !== "string" || params.pageToken.length > 4096)) throw new Error("Invalid Drive page token");
@@ -2119,11 +2140,18 @@ export async function searchDriveFiles(params: {
         }
       } catch (e: any) {
         warn(`[searchDriveFiles] Drive API pass failed: ${e?.message}`);
+        discoveryErrorDetail = e?.message || String(e);
         discoveryFailed = true;
       }
     } else if (matches.length < limit) {
       discoveryFailed = true;
     }
+
+    const missingScope = !params.projectId && !params.folderId
+      ? "projectId_or_exact_folderId"
+      : params.folderId
+        ? "folder_not_in_authorized_tenant_roots"
+        : "drive_api_permission_or_scope";
 
     return {
       success: !discoveryFailed,
@@ -2133,7 +2161,9 @@ export async function searchDriveFiles(params: {
       // Registry hits filling the limit have not exhausted the provider search.
       complete: !discoveryFailed && providerSearched && !nextPageToken,
       ...(discoveryFailed ? {
-        error: "Source discovery is incomplete. Use an authorized projectId or exact source folderId; do not infer that packets are missing or reviewable.",
+        error: `Source discovery is incomplete (${missingScope}${discoveryErrorDetail ? `: ${discoveryErrorDetail}` : ""}). Use an authorized projectId or exact source folderId; do not infer that packets are missing or reviewable.`,
+        missingScope,
+        ...(discoveryErrorDetail ? { scopeDetail: discoveryErrorDetail } : {}),
         partial: matches.length > 0,
         reviewReady: false as const,
         ...(params.projectId == null ? { authorizedReadFolderIds: ownerSharedDriveReadRoots(params.tenantId) } : {}),

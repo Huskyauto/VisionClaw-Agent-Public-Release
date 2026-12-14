@@ -59,7 +59,7 @@ export const typesafeJevDefinition: ToolDefinition = {
   type: "function",
   function: {
     name: "typesafe_jev_advisory",
-    description: "Classify bounded state with Jev; advisory only, never authorization or action approval.",
+    description: "Classify bounded state with Cloudflare Clef 2 (ZDR) or Jev System One decisions; advisory only, never authorization or action approval.",
     parameters: {
       type: "object",
       properties: {

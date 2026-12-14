@@ -49,7 +49,6 @@ export function getCoverLines(): string[] {
     const parts: string[] = [];
     if (siteConfig.ownerName) parts.push(`Owner: ${siteConfig.ownerName}`);
     if (siteConfig.location) parts.push(siteConfig.location);
-    if (siteConfig.ownerPhone) parts.push(siteConfig.ownerPhone);
     lines.push(parts.join(" | "));
   }
   if (siteConfig.websiteUrl) lines.push(siteConfig.websiteUrl);

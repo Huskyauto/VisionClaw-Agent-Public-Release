@@ -128,8 +128,8 @@ export const TOOL_POLICIES: Record<string, ToolPolicy> = {
   // PRE-REGISTERED — tool not yet in TOOL_DEFINITIONS.
   coinbase_create_charge:      { name: "coinbase_create_charge",      risk: "sensitive",   riskClass: "MEDIUM",   requiresStructuredArgs: true },
 
-  // Mass communication
-  send_email:                  { name: "send_email",                  risk: "sensitive",   riskClass: "MEDIUM",   requiresStructuredArgs: true, longTextArgs: ["text", "body", "html"] },
+  // Mass communication (and single-recipient email gated by explicit approval)
+  send_email:                  { name: "send_email",                  risk: "sensitive",   riskClass: "MEDIUM",   requiresStructuredArgs: true, requiresApproval: true, longTextArgs: ["text", "body", "html"] },
   // PRE-REGISTERED — tool not yet in TOOL_DEFINITIONS.
   send_bulk_email:             { name: "send_bulk_email",             risk: "destructive", riskClass: "HIGH",     requiresStructuredArgs: true, requiresApproval: true, trustedPersonasOnly: true },
   // PRE-REGISTERED — tool not yet in TOOL_DEFINITIONS.

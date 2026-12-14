@@ -16,7 +16,9 @@ const TOOL_REQUIRING_SKILLS = new Set([
   "Calendar", "Scheduling", "File", "Upload", "Database", "API",
 ]);
 
-export function classifyStepMode(description: string, skillType: string): boolean {
+export function classifyStepMode(description: string, skillType: string, toolChain?: string[]): boolean {
+  // Never run a step in zero-tool leanMode if the planner assigned external tools.
+  if (Array.isArray(toolChain) && toolChain.length > 0) return false;
   const desc = (description || "").toLowerCase();
   const skill = (skillType || "").toLowerCase();
   const toolKeywords = [
@@ -27,12 +29,14 @@ export function classifyStepMode(description: string, skillType: string): boolea
     "upload", "deploy", "browse", "scrape", "crawl", "firecrawl",
     "create a document", "create document", "create a spreadsheet",
     "generate slides", "make a deck", "create slides",
-    "search the web", "web search", "run a search", "deep research",
+    "search the web", "web search", "web_search", "web_fetch", "run a search", "deep research",
     "take a screenshot", "screenshot", "fetch url",
     "create google", "open browser", "virtual browser",
     "send to", "email to", "deliver", "enrich lead", "score lead",
     "create sequence", "outreach sequence", "competitor snapshot",
-    "save to drive", "upload to drive",
+    "save to drive", "upload to drive", "in drive", "drive folder", "run-folder", "run folder",
+    "live site", "ai readiness", "readiness package", "full package", "teaser",
+    "build order", "resume order",
   ];
   const needsTools = toolKeywords.some(kw => desc.includes(kw));
   if (needsTools) return false;
