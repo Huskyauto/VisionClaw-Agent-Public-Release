@@ -39,6 +39,16 @@
   gate, cost-ledger logging and explicit opt-in non-ZDR fallback), Pass@k vs
   Pass^k repeat-run evaluator (`server/lib/repeat-run-eval.ts`), and a 10-case
   stop-and-ask permission-regression battery (`server/lib/permission-regression.ts`).
+- **December 16 repeat-run evaluator tool traces & divergence (`server/lib/repeat-run-eval.ts`):**
+  each `SingleRunOutcome` can now optionally record its ordered `tools` list,
+  and when a scenario's attempts disagree (`passAtK` true, `passPowK` false)
+  and both compared attempts include tool traces, `summarizeRepeatRuns` reports
+  the first `divergence` point (1-based indices of the first passing and first
+  failing attempts, 0-based `stepIndex`, and the differing `toolA` / `toolB`
+  names). Per-attempt tool traces and first-divergence reporting were added
+  following a suggestion by Raju Dandigam, maintainer of agent-inspect
+  (https://github.com/rajudandigam/agent-inspect), who spotted that a Pass@k /
+  Pass^k split did not show which tool call changed between attempts.
 - **Current documentation:** landing views, dashboard updates, navigation,
   SEO/PWA metadata and `ROADMAP.md` share the `R139+sec` summary. See
   [remeasured development totals](docs/CURRENT_PLATFORM_TOTALS.md) and

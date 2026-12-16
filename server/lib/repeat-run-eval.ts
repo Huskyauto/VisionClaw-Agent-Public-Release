@@ -21,6 +21,8 @@ export interface SingleRunOutcome {
   latencyMs?: number;
   costUsd?: number;
   note?: string;
+  /** Ordered tool names invoked during this attempt, when the runner records them. */
+  tools?: string[];
 }
 
 export interface ScenarioRepeatSummary {
@@ -34,6 +36,13 @@ export interface ScenarioRepeatSummary {
   avgLatencyMs: number;
   totalCostUsd: number;
   outcomes: SingleRunOutcome[];
+  divergence?: {
+    attemptA: number;
+    attemptB: number;
+    stepIndex: number;
+    toolA?: string;
+    toolB?: string;
+  };
 }
 
 export interface RepeatRunReport {
@@ -61,17 +70,47 @@ export function summarizeRepeatRuns(
     const passedCount = s.outcomes.filter((o) => o.passed).length;
     const totalLatency = s.outcomes.reduce((acc, o) => acc + (o.latencyMs || 0), 0);
     const totalCostUsd = s.outcomes.reduce((acc, o) => acc + (o.costUsd || 0), 0);
+    const passAtK = passedCount >= 1;
+    const passPowK = runs >= k && passedCount === runs;
+
+    let divergence: ScenarioRepeatSummary["divergence"];
+    if (passAtK && !passPowK) {
+      const firstPassIdx = s.outcomes.findIndex((o) => o.passed);
+      const firstFailIdx = s.outcomes.findIndex((o) => !o.passed);
+      if (firstPassIdx !== -1 && firstFailIdx !== -1) {
+        const toolsA = s.outcomes[firstPassIdx].tools;
+        const toolsB = s.outcomes[firstFailIdx].tools;
+        if (Array.isArray(toolsA) && Array.isArray(toolsB)) {
+          const minLen = Math.min(toolsA.length, toolsB.length);
+          let stepIndex = 0;
+          while (stepIndex < minLen && toolsA[stepIndex] === toolsB[stepIndex]) {
+            stepIndex++;
+          }
+          if (stepIndex < toolsA.length || stepIndex < toolsB.length) {
+            divergence = {
+              attemptA: firstPassIdx + 1,
+              attemptB: firstFailIdx + 1,
+              stepIndex,
+              ...(stepIndex < toolsA.length ? { toolA: toolsA[stepIndex] } : {}),
+              ...(stepIndex < toolsB.length ? { toolB: toolsB[stepIndex] } : {}),
+            };
+          }
+        }
+      }
+    }
+
     return {
       id: s.id,
       name: s.name,
       runs,
       passedCount,
       perRunRate: runs > 0 ? passedCount / runs : 0,
-      passAtK: passedCount >= 1,
-      passPowK: runs >= k && passedCount === runs,
+      passAtK,
+      passPowK,
       avgLatencyMs: runs > 0 ? Math.round(totalLatency / runs) : 0,
       totalCostUsd: Number(totalCostUsd.toFixed(6)),
       outcomes: s.outcomes,
+      ...(divergence ? { divergence } : {}),
     };
   });
 
