@@ -1029,6 +1029,8 @@ export async function uploadToDrive(params: {
   confidentialBackup?: boolean;
   /** Server-issued artifact identity used to recover a provider-success/local-crash gap. */
   durableArtifactKey?: string;
+  /** Research-digest-only per-tenant America/Chicago calendar-night key for update-in-place uploads. */
+  researchDigestUpdateKey?: string;
   signal?: AbortSignal;
   timeoutMs?: number;
   _retryCount?: number;
@@ -1039,9 +1041,15 @@ export async function uploadToDrive(params: {
   try {
     return await runDriveOperation("Drive upload", params, 120_000, async () => {
     if (params.confidentialBackup) {
-      if (params.share !== false || params.durableArtifactKey || params.customerDelivery || params.parentFolderId) {
+      if (params.share !== false || params.durableArtifactKey || params.researchDigestUpdateKey || params.customerDelivery || params.parentFolderId) {
         throw new Error("Confidential backups cannot use public sharing, recovery or external parent folders");
       }
+    }
+    const validatedDigestKey = params.researchDigestUpdateKey
+      ? validateResearchDigestUpdateKey(params.researchDigestUpdateKey)
+      : undefined;
+    if (validatedDigestKey && params.customerDelivery) {
+      throw new Error("Research digest update-in-place cannot be combined with customer delivery");
     }
     if (params.durableArtifactKey) {
       recoveryUncertain = true;
@@ -1106,9 +1114,17 @@ export async function uploadToDrive(params: {
       return { success: false, error: "Either filePath or fileData is required" };
     }
 
+    const existingDigestFile = validatedDigestKey
+      ? await driveAwait(findDriveFileByResearchDigestKey(validatedDigestKey))
+      : null;
+
     let subfolder: { id: string; webViewLink: string };
 
-    if (params.confidentialBackup) {
+    if (existingDigestFile) {
+      subfolder = existingDigestFile.folderId
+        ? { id: existingDigestFile.folderId, webViewLink: `https://drive.google.com/drive/folders/${existingDigestFile.folderId}` }
+        : { id: "", webViewLink: "" };
+    } else if (params.confidentialBackup) {
       subfolder = { id: rootFolderId, webViewLink: `https://drive.google.com/drive/folders/${rootFolderId}` };
     } else if (params.skipSubfolder && useRequestedParent) {
       // Bundle mode: drop the file directly into the supplied parent folder
@@ -1155,11 +1171,18 @@ export async function uploadToDrive(params: {
       }
     }
 
+    const appProperties: Record<string, string> = {};
+    if (params.durableArtifactKey) {
+      appProperties.visionclawArtifactKey = driveArtifactPropertyValue(params.durableArtifactKey);
+    }
+    if (validatedDigestKey) {
+      appProperties.visionclawDigestKey = validatedDigestKey;
+    }
     const metadata = {
       name: params.fileName,
-      parents: [subfolder.id],
+      ...(existingDigestFile ? {} : { parents: [subfolder.id] }),
       description: params.description || `Uploaded by ${VISIONCLAW_FOLDER_NAME} on ${new Date().toISOString().split("T")[0]}`,
-      ...(params.durableArtifactKey ? { appProperties: { visionclawArtifactKey: driveArtifactPropertyValue(params.durableArtifactKey) } } : {}),
+      ...(Object.keys(appProperties).length > 0 ? { appProperties } : {}),
     };
 
     if (params.confidentialBackup) await verifyConfidentialBackupAccess(subfolder.id);
@@ -1174,11 +1197,15 @@ export async function uploadToDrive(params: {
 
     let token = await driveAwait(getAccessToken());
     let response: Response;
+    const uploadUrl = existingDigestFile
+      ? `${DRIVE_API}/upload/drive/v3/files/${encodeURIComponent(existingDigestFile.fileId)}?uploadType=multipart&fields=id,name,webViewLink,webContentLink`
+      : `${DRIVE_API}/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink,webContentLink${params.confidentialBackup ? "&ignoreDefaultVisibility=true" : ""}`;
+    const uploadMethod = existingDigestFile ? "PATCH" : "POST";
     const dispatchUpload = async () => {
       driveCheckpoint();
       dispatched = true;
-      return driveFetch(`${DRIVE_API}/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink,webContentLink${params.confidentialBackup ? "&ignoreDefaultVisibility=true" : ""}`, {
-        method: "POST",
+      return driveFetch(uploadUrl, {
+        method: uploadMethod,
         headers: {
           Authorization: `Bearer ${token}`,
           "Content-Type": `multipart/related; boundary=${boundary}`,
@@ -1345,6 +1372,51 @@ async function findDriveFileByDurableArtifactKey(key: string): Promise<{ fileId:
   if (payload.files.length === 0) return null;
   if (payload.files.length !== 1 || !payload.files[0]?.id) throw new Error("Drive artifact recovery found an ambiguous receipt");
   const file = payload.files[0];
+  return {
+    fileId: file.id,
+    viewUrl: file.webViewLink || `https://drive.google.com/file/d/${file.id}/view`,
+    downloadUrl: file.webContentLink || `https://drive.google.com/uc?export=download&id=${file.id}`,
+    folderId: Array.isArray(file.parents) ? file.parents[0] : undefined,
+  };
+}
+
+const RESEARCH_DIGEST_UPDATE_KEY_RE = /^research-digest:[1-9]\d*:\d{4}-\d{2}-\d{2}$/;
+
+function validateResearchDigestUpdateKey(key: string): string {
+  if (typeof key !== "string" || !RESEARCH_DIGEST_UPDATE_KEY_RE.test(key)) {
+    throw new Error("Invalid research digest update key");
+  }
+  return key;
+}
+
+async function findDriveFileByResearchDigestKey(
+  key: string,
+): Promise<{ fileId: string; viewUrl?: string; downloadUrl?: string; folderId?: string } | null> {
+  const validatedKey = validateResearchDigestUpdateKey(key);
+  const token = await driveAwait(getAccessToken());
+  const query = `appProperties has { key='visionclawDigestKey' and value='${validatedKey}' } and trashed = false`;
+  const url = `${DRIVE_API}/drive/v3/files?${new URLSearchParams({
+    q: query,
+    orderBy: "modifiedTime desc",
+    pageSize: "1",
+    fields: "files(id,webViewLink,webContentLink,parents),incompleteSearch",
+  }).toString()}`;
+  const response = await driveFetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+    timeoutMs: 30_000,
+  });
+  const payload = await response.json() as any;
+  if (!response.ok) {
+    throw new Error(payload?.error?.message || `Drive research digest lookup failed with HTTP ${response.status}`);
+  }
+  if (!Array.isArray(payload?.files) || (payload.incompleteSearch !== undefined && payload.incompleteSearch !== false)) {
+    throw new Error("Drive research digest lookup was malformed or incomplete");
+  }
+  if (payload.files.length === 0) return null;
+  const file = payload.files[0];
+  if (!file?.id || typeof file.id !== "string") {
+    throw new Error("Drive research digest lookup returned an invalid file record");
+  }
   return {
     fileId: file.id,
     viewUrl: file.webViewLink || `https://drive.google.com/file/d/${file.id}/view`,
@@ -1667,6 +1739,8 @@ export async function uploadAndShare(params: {
   tenantId?: number;
   /** Internal callers with a stronger conflict-safe registration boundary may opt out. */
   registerProjectFile?: boolean;
+  /** Research-digest-only per-tenant America/Chicago calendar-night key for update-in-place uploads. */
+  researchDigestUpdateKey?: string;
   /**
    * Opt in only for system-generated outputs. Ordinary user/project uploads
    * deliberately omit this so inputs do not masquerade as agent work.
@@ -1682,6 +1756,20 @@ export async function uploadAndShare(params: {
 }): Promise<ShareableLinkResult> {
   if (params.confidentialBackup && (params.tenantId !== 1 || params.share !== false || params.projectId || params.generatedArtifact || params.parentFolderId)) {
     return { success: false, error: "Confidential backups require unshared, non-project, non-delivery uploads" };
+  }
+  let validatedResearchDigestUpdateKey: string | undefined;
+  if (params.researchDigestUpdateKey !== undefined) {
+    if (params.generatedArtifact?.artifactKind !== "research_digest") {
+      return { success: false, error: "researchDigestUpdateKey is restricted to research_digest artifacts" };
+    }
+    try {
+      validatedResearchDigestUpdateKey = validateResearchDigestUpdateKey(params.researchDigestUpdateKey);
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : "Invalid research digest update key" };
+    }
+    if (!Number.isSafeInteger(params.tenantId) || !validatedResearchDigestUpdateKey.startsWith(`research-digest:${params.tenantId}:`)) {
+      return { success: false, error: "researchDigestUpdateKey tenant scope mismatch" };
+    }
   }
   if (!isDriveConfigured()) {
     return { success: false, error: "Google Drive is not configured. Set GOOGLE_DRIVE_ROOT_FOLDER_ID environment variable." };
@@ -1864,6 +1952,7 @@ export async function uploadAndShare(params: {
     parentFolderId: resolvedParentFolderId,
     skipSubfolder: resolvedSkipSubfolder,
     durableArtifactKey: artifactRecoveryKey,
+    researchDigestUpdateKey: validatedResearchDigestUpdateKey,
     confidentialBackup: params.confidentialBackup,
   });
 

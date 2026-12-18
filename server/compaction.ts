@@ -505,8 +505,13 @@ export async function extractAndSaveMemories(
       .map(m => extractText(m.content).slice(0, 500))
       .join("\n");
 
-    const resp = await replitOpenai.chat.completions.create({
-      model: "gpt-5.4",
+    const { getWorkingJobModelId } = await import("./chat-model-default");
+    const targetModel = getWorkingJobModelId("gpt-5.4");
+    const resolved = targetModel === "gpt-5.4"
+      ? { client: replitOpenai, actualModelId: "gpt-5.4" }
+      : await (await import("./providers")).getClientForModel(targetModel, tenantId);
+    const resp = await resolved.client.chat.completions.create({
+      model: resolved.actualModelId,
       messages: [
         {
           role: "system",
@@ -683,8 +688,13 @@ export async function compactMessages(
           },
         ] as { role: "system" | "user"; content: string }[];
       const originalCloud = async () => {
-        const resp = await replitOpenai.chat.completions.create({
-          model: "gpt-5.4", messages: summaryMessages, max_completion_tokens: SUMMARY_MAX_TOKENS,
+        const { getWorkingJobModelId } = await import("./chat-model-default");
+        const targetModel = getWorkingJobModelId("gpt-5.4");
+        const resolved = targetModel === "gpt-5.4"
+          ? { client: replitOpenai, actualModelId: "gpt-5.4" }
+          : await (await import("./providers")).getClientForModel(targetModel, tenantId);
+        const resp = await resolved.client.chat.completions.create({
+          model: resolved.actualModelId, messages: summaryMessages, max_completion_tokens: SUMMARY_MAX_TOKENS,
         });
         return resp.choices[0]?.message?.content?.trim() || "";
       };

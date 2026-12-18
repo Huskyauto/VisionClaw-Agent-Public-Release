@@ -53,9 +53,22 @@ export async function extractOpenLoops(
   assistantResponse: string,
   client?: { chat: { completions: { create: (args: any) => Promise<any> } } },
 ): Promise<MinedCommitment[]> {
-  const llm = client ?? (await import("./providers")).replitOpenai;
+  const { getWorkingJobModelId } = await import("./chat-model-default");
+  const targetModel = getWorkingJobModelId("gpt-5.4");
+  let llm = client;
+  let actualModelId = targetModel;
+  if (!llm) {
+    const providers = await import("./providers");
+    if (targetModel === "gpt-5.4") {
+      llm = providers.replitOpenai;
+    } else {
+      const resolved = await providers.getClientForModel(targetModel);
+      llm = resolved.client;
+      actualModelId = resolved.actualModelId;
+    }
+  }
   const resp = await llm.chat.completions.create({
-    model: "gpt-5.4",
+    model: actualModelId,
     messages: [
       {
         role: "system",

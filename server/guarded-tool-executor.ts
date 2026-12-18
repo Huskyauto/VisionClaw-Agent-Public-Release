@@ -9,6 +9,7 @@ import type { CmmcAuthoritativeSourceLock } from "./lib/tool-routing-context";
 import { isToolAllowedInModelRound, snapshotAllowedToolNames, trustedConversationScope } from "./lib/model-tool-authorization";
 import { authorizePilotInvocation } from "./lib/business-pilot-invocation";
 import { resolveToolPersonaId } from "./tools/invocation-authority";
+import type { DecisionCheckpointDeps } from "./lib/felix-gpt-6-3-checkpoint";
 export type InvokedVia =
   | "main_chat"
   | "public_chat"
@@ -64,6 +65,8 @@ export interface GuardedExecContext {
    * passes and immediately before the underlying tool dispatch begins.
    */
   onDispatch?: () => void;
+  /** Optional test/caller-injected decision-checkpoint dependencies (dispatcher + audit sink). */
+  decisionCheckpointDeps?: DecisionCheckpointDeps;
 }
 
 const CMMC_SAM_LOCKED_TOOLS = new Set([
@@ -297,6 +300,75 @@ export async function executeGuardedTool(
       // miss one legitimate run than to silently bypass approval.
       return { error: `Approval gate failure: ${gateErr?.message || "unknown"}` };
     }
+  }
+
+  // Generalized fail-closed decision checkpoint (`gpt-6.2-astra` + owner-visible
+  // audit log) for the four consequential action classes: publish/republish,
+  // over-budget spend, currently ungated outbound sends (leaving Felix
+  // `send_email` approval gate intact), and destructive file/database actions.
+  try {
+    const { classifyConsequentialAction, evaluateConsequentialActionCheckpoint } = await import(
+      "./lib/felix-gpt-6-3-checkpoint"
+    );
+    let spentTodayUsd: number | undefined;
+    let dailyCapUsd: number | undefined;
+    const hasSpendArg =
+      scopedArgs &&
+      typeof scopedArgs === "object" &&
+      (scopedArgs.estimatedUsd !== undefined ||
+        scopedArgs.amountUsd !== undefined ||
+        scopedArgs.budgetUsd !== undefined);
+    if (hasSpendArg) {
+      try {
+        const { checkAutonomousBudget } = await import("./agentic/autonomous-budget");
+        const budgetStatus = await checkAutonomousBudget({ tenantId, label: `checkpoint:${toolName}` });
+        if (Number.isFinite(budgetStatus.spentUsd)) spentTodayUsd = budgetStatus.spentUsd;
+        if (Number.isFinite(budgetStatus.capUsd) && budgetStatus.capUsd > 0) dailyCapUsd = budgetStatus.capUsd;
+      } catch (_budgetErr) {
+        logSilentCatch("server/guarded-tool-executor.ts", _budgetErr);
+      }
+    }
+    const consequential = classifyConsequentialAction(toolName, scopedArgs, {
+      tenantId,
+      spentTodayUsd,
+      dailyCapUsd,
+    });
+    if (consequential) {
+      const gateResult = await evaluateConsequentialActionCheckpoint(
+        {
+          actionClass: consequential.actionClass,
+          action: toolName,
+          evidence: {
+            toolName,
+            reason: consequential.reason,
+            invokedVia: ctx.invokedVia,
+            personaName: ctx.personaName ?? ctx.personaRole ?? null,
+            args: scopedArgs,
+          },
+          proposedBudget: consequential.proposedBudget,
+          tenantId,
+          personaId: resolvedPersonaId ?? null,
+          callerIdentity: `${ctx.invokedVia}:${ctx.personaName ?? ctx.personaRole ?? "agent"}`,
+        },
+        ctx.decisionCheckpointDeps,
+      );
+      if (!gateResult.allowed) {
+        return {
+          blocked: true,
+          halted: true,
+          actionClass: gateResult.actionClass,
+          checkpointVerdict: gateResult.verdict?.verdict ?? "stop",
+          error: gateResult.haltedReason || `Halted by decision checkpoint for '${toolName}'.`,
+        };
+      }
+    }
+  } catch (checkpointErr: any) {
+    console.error(`[guarded-exec] decision checkpoint errored for ${toolName}: ${checkpointErr?.message || checkpointErr} — failing closed`);
+    return {
+      blocked: true,
+      halted: true,
+      error: `Decision checkpoint failed for '${toolName}' (fail-closed). Action not executed.`,
+    };
   }
 
   const startedAt = Date.now();

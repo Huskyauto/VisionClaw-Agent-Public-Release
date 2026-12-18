@@ -25,10 +25,10 @@ jobs:
     name: Verify platform counts (docs vs SoT)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: "22.22.0"
           cache: "npm"

@@ -1,5 +1,12 @@
 import { SharedBudgetUnavailable } from "./shared-completion-budget";
 import { currentTenantId } from "./tenant-context";
+import {
+  DEFAULT_SCHEDULED_LUNA_DAILY_CAP_USD,
+  runCappedScheduledLunaFallback,
+  SCHEDULED_LUNA_FALLBACK_MODEL,
+  type ScheduledLunaFallbackJobState,
+  type ScheduledLunaFallbackRecord,
+} from "./scheduled-luna-fallback";
 
 /** Pure server policy shared by fallback consumers. It never treats an exception
  * message, a model's proposed plan or a missing receipt as proof of no work.
@@ -105,4 +112,54 @@ export async function recoverBackgroundCompletion(
     Object.defineProperty(lastError, "projectRetryAfterMs", { value: largestDelay, configurable: true });
   }
   throw lastError ?? new Error("No eligible model recovery route");
+}
+
+/**
+ * Multi-lane background completion recovery with the Daily AI Insights Review
+ * post-exhaustion capped GPT-6 Luna fallback pattern:
+ * tries all free/flat lanes first, then performs at most one capped `gpt-6-luna`
+ * attempt ($0.25/day default cap) and records the outcome in `jobState`.
+ */
+export async function recoverBackgroundCompletionWithLunaFallback(
+  params: any,
+  tenantId: number | undefined,
+  resolve: RecoveryResolver,
+  allowCheap: boolean,
+  opts: {
+    jobId: string;
+    day: string;
+    jobState: ScheduledLunaFallbackJobState;
+    dailyCapUsd?: number;
+    estimatedCostUsd: number;
+    recordState?: (record: ScheduledLunaFallbackRecord) => void | Promise<void>;
+    invokeLuna?: () => Promise<{ value: any; costUsd: number }>;
+    env?: Record<string, string | undefined>;
+    now?: () => Date;
+  },
+): Promise<any> {
+  try {
+    return await recoverBackgroundCompletion(params, tenantId, resolve, allowCheap);
+  } catch (freeErr) {
+    if (!isSafeModelRejection(freeErr)) throw freeErr;
+    const fallback = await runCappedScheduledLunaFallback({
+      jobId: opts.jobId,
+      day: opts.day,
+      dailyCapUsd: opts.dailyCapUsd ?? DEFAULT_SCHEDULED_LUNA_DAILY_CAP_USD,
+      estimatedCostUsd: opts.estimatedCostUsd,
+      state: opts.jobState,
+      recordState: opts.recordState,
+      env: opts.env,
+      now: opts.now,
+      invokeLuna: opts.invokeLuna ?? (async () => {
+        const resolved = await resolve(SCHEDULED_LUNA_FALLBACK_MODEL, tenantId, { meteredOverride: true });
+        const result = await resolved.client.chat.completions.create(
+          { ...params, model: resolved.actualModelId },
+          { maxRetries: 0, timeout: 120_000 },
+        );
+        return { value: result, costUsd: opts.estimatedCostUsd };
+      }),
+    });
+    if (fallback.ok) return fallback.value;
+    throw fallback.error ?? freeErr;
+  }
 }

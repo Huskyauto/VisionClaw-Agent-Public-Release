@@ -14,6 +14,7 @@ import * as path from "path";
 import { MAMMOUTH_MODELS } from "./lib/mammouth-catalog";
 import { META_MODELS, META_MAX_OUTPUT, metaModel } from "./lib/meta";
 import { isGpt62Model } from "./lib/gpt-6-2";
+import { isGpt63Model } from "./lib/gpt-6-3";
 import { modelRetirement } from "../shared/model-retirement-policy";
 
 export interface ModelInfo {
@@ -110,13 +111,13 @@ export const MODEL_REGISTRY: ModelInfo[] = [
 
   { id: "gpt-5", label: "GPT-5", provider: "replit", tier: "powerful", description: "Coding & instruction following (upgraded from GPT-4.1, Task 72)", capabilities: ["vision", "code", "tools"], costClass: "free", trainingRegime: "rlvr" },
   { id: "gpt-4.1-mini", label: "GPT-4.1 Mini", provider: "openai", tier: "balanced", description: "Balanced speed and intelligence", capabilities: ["vision", "code", "tools"], costClass: "free", trainingRegime: "rlvr" },
-  { id: "gpt-6-luna", label: "GPT-6 Luna", provider: "openai", tier: "balanced", description: "OpenAI GPT-6 low-cost workhorse — first metered fallback only after healthy zero-marginal lanes are unavailable; requires the existing metered-spend authorization", capabilities: ["vision", "code", "tools"], costClass: "cheap", trainingRegime: "unknown" },
+  { id: "gpt-6-luna", label: "GPT-6 Luna", provider: "openai", tier: "balanced", description: "OpenAI GPT-6 Luna — general metered workhorse (not owner-only). Direct OpenAI Standard: $0.10/M input, $0.01/M cached input, $0.125/M cache write, $0.50/M output; 2x input / 1.5x output above 272K input; shared $30/day paid-AI cap applies.", capabilities: ["vision", "code", "tools"], costClass: "cheap", trainingRegime: "unknown" },
   { id: "gpt-6-sol", label: "GPT-6 Sol", provider: "openai", tier: "powerful", description: "OpenAI GPT-6 premium reasoning model — deliberate high-risk or failed-verification escalation only; never the routine automatic workhorse", capabilities: ["vision", "code", "tools"], costClass: "paid", trainingRegime: "unknown" },
   { id: "gpt-6-astra", label: "GPT-6 Astra", provider: "openai", tier: "powerful", description: "OpenAI GPT-6 Astra — best-reasoning owner-only finishing lane; Flex by default at official Batch rates, never automatic customer routing", capabilities: ["code", "tools"], costClass: "paid", trainingRegime: "unknown" },
   { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", provider: "openai", tier: "powerful", description: "Explicit owner selection for coding and professional work. Direct OpenAI Standard: $2/M input, $10/M output; long-context rates and shared paid-AI cap apply.", capabilities: ["vision", "code", "tools"], costClass: "paid", trainingRegime: "unknown" },
   { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", provider: "openai", tier: "powerful", description: "Explicit owner selection for difficult reasoning and final review. Direct OpenAI Standard: $8/M input, $40/M output; long-context rates and shared paid-AI cap apply.", capabilities: ["vision", "code", "tools"], costClass: "paid", trainingRegime: "unknown" },
+  { id: "gpt-6.3-astra", label: "GPT-6.3 Astra", provider: "openai", tier: "powerful", description: "Explicit owner selection for difficult reasoning and final review. Direct OpenAI Standard: $8/M input, $40/M output (assumed GPT-6.2 Astra rates); long-context rates and shared paid-AI cap apply.", capabilities: ["vision", "code", "tools"], costClass: "paid", trainingRegime: "unknown" },
 
-  { id: "claude-sonnet-4-5", label: "Claude Sonnet 4 (Latest)", provider: "anthropic", tier: "powerful", description: "Latest Sonnet - best balanced model", capabilities: ["vision", "code", "tools"], costClass: "free", trainingRegime: "rlvr" },
   { id: "claude-opus-4-5", label: "Claude Opus 4 (Latest)", provider: "anthropic", tier: "powerful", description: "Latest Opus - most capable reasoning and coding", capabilities: ["vision", "code", "tools"], costClass: "free", trainingRegime: "rlvr" },
   { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", provider: "anthropic", tier: "powerful", description: "Extended thinking, hybrid reasoning", capabilities: ["vision", "code", "tools"], costClass: "free", trainingRegime: "rlvr" },
   { id: "claude-opus-4-6", label: "Claude Opus 4.6", provider: "anthropic", tier: "powerful", description: "Deep complex reasoning and coding", capabilities: ["vision", "code", "tools"], costClass: "free", trainingRegime: "rlvr" },
@@ -315,7 +316,6 @@ export const MODEL_MAX_OUTPUT: Record<string, number> = {
   "gemini-4-carbon": 32768,
   "mammouth/glm-5.3-flash": 8192,
   "mammouth/mistral-large-4": 8192,
-  "claude-sonnet-4-5": 16384,
   "claude-opus-4-5": 16384,
   "claude-sonnet-4-6": 65536,
   "claude-opus-4-6": 65536,
@@ -407,6 +407,7 @@ export const MODEL_MAX_OUTPUT: Record<string, number> = {
   "gpt-6-astra": 128000,
   "gpt-6.2-sol": 128000,
   "gpt-6.2-astra": 128000,
+  "gpt-6.3-astra": 128000,
   "sonar": 16384,
   "sonar-pro": 16384,
   "sonar-reasoning-pro": 16384,
@@ -420,6 +421,7 @@ export function isOwnerOnlyFinalDecisionModel(modelId: string): boolean {
     modelId.startsWith("cheaperinference/") ||
     modelId === "gpt-6-astra" ||
     isGpt62Model(modelId) ||
+    isGpt63Model(modelId) ||
     modelId === "claude-fable-5-1" ||
     modelId === "claude-fable-5-2" ||
     modelId === "gemini-4-carbon" ||

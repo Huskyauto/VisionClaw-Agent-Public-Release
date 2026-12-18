@@ -124,7 +124,7 @@ curl -X POST https://agenticcorporation.net/api/v1/agents/dispatch \
   "personaId": 9,
   "status": "complete",
   "reply": "Here is the competitor pricing analysis...",
-  "model": "claude-sonnet-4.5",
+  "model": "claude-sonnet-5",
   "toolsUsed": ["web_search", "create_spreadsheet"],
   "citations": [...]
 }
@@ -146,7 +146,7 @@ Returns:
   "status": "complete",
   "title": "API: Research competitor pricing...",
   "personaId": 9,
-  "model": "claude-sonnet-4.5",
+  "model": "claude-sonnet-5",
   "lastUserMessage": { "id": 9001, "content": "...", "createdAt": "..." },
   "lastAssistantMessage": { "id": 9002, "content": "...", "createdAt": "..." },
   "messageCount": 2

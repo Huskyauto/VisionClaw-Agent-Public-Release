@@ -763,6 +763,39 @@ export async function revertProposal(proposalId: number, tenantId: number): Prom
   return { success: true };
 }
 
+const CHICAGO_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Chicago",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/**
+ * Formats an instant into the America/Chicago calendar date (YYYY-MM-DD),
+ * handling CST/CDT transitions via IANA timezone rules.
+ */
+export function formatChicagoDate(now: Date = new Date()): string {
+  const parts = CHICAGO_DATE_FORMATTER.formatToParts(now);
+  const year = parts.find((p) => p.type === "year")?.value;
+  const month = parts.find((p) => p.type === "month")?.value;
+  const day = parts.find((p) => p.type === "day")?.value;
+  if (!year || !month || !day) {
+    throw new Error("Failed to format America/Chicago calendar date");
+  }
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Canonical per-tenant, per-America/Chicago-night idempotency key for nightly
+ * research digest jobs and Drive update-in-place uploads.
+ */
+export function researchDigestNightKey(tenantId: number, now: Date = new Date()): string {
+  if (!Number.isSafeInteger(tenantId) || tenantId <= 0) {
+    throw new Error("researchDigestNightKey requires a positive integer tenantId");
+  }
+  return `research-digest:${tenantId}:${formatChicagoDate(now)}`;
+}
+
 async function generateResearchDigestUncoordinated(tenantId: number = 1): Promise<{
   success: boolean;
   digestPath?: string;
@@ -919,6 +952,7 @@ async function generateResearchDigestUncoordinated(tenantId: number = 1): Promis
 
     let driveUrl: string | undefined;
     try {
+      const nightKey = researchDigestNightKey(tenantId);
       const { uploadAndShare } = await import("./google-drive");
       const driveResult = await uploadAndShare({
         fileData: Buffer.from(digestContent, "utf-8"),
@@ -927,7 +961,8 @@ async function generateResearchDigestUncoordinated(tenantId: number = 1): Promis
         folderLabel: "VisionClaw Research/Digests",
         description: `Weekly research digest — ${findings.length} findings, ${proposals.length} proposals`,
         tenantId,
-        generatedArtifact: { artifactKind: "research_digest", logicalName: `VisionClaw_Research_Digest_${dateStr}.md`, sourceRunKey: `research-digest:${dateStr}` },
+        researchDigestUpdateKey: nightKey,
+        generatedArtifact: { artifactKind: "research_digest", logicalName: `VisionClaw_Research_Digest_${dateStr}.md`, sourceRunKey: nightKey },
       });
       if (driveResult.success && driveResult.viewUrl) {
         driveUrl = driveResult.viewUrl;

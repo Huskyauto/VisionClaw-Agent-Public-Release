@@ -60,10 +60,10 @@ export function createReplitAdmissionFetch(deps: Dependencies): typeof fetch {
     const signal = init?.signal ?? request?.signal;
     signal?.throwIfAborted();
     if (waiting >= 16) return busy();
-    // Foreground gets a bounded opportunity; background work defers promptly.
+    // Foreground gets a bounded opportunity; cron gets enough budget to survive
+    // cold Postgres session checkouts; background-job defers promptly.
     const source = currentTenantContext()?.source;
-    const background = source === "background-job" || source === "cron";
-    const queueMs = deps.queueMs ?? (background ? 100 : 1500);
+    const queueMs = deps.queueMs ?? (source === "background-job" ? 100 : source === "cron" ? 3000 : 1500);
     const deadline = Date.now() + queueMs;
     let release: Release | null = null;
     waiting++;

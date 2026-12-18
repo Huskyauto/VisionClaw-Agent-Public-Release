@@ -6,10 +6,14 @@ const FOLDER = "application/vnd.google-apps.folder";
 const fields = "id,name,mimeType,parents,md5Checksum,size,trashed,appProperties";
 export interface ReviewDrive {
   list(folder: string, token?: string): Promise<{ files: DriveFile[]; nextPageToken?: string }>;
+  findFolder(parent: string, name: string): Promise<string | undefined>;
   read(file: DriveFile, maxBytes: number, budget?: { remaining: number }): Promise<string>;
   dateFolder(day: string): Promise<string>;
   allocate(): Promise<string>;
-  deliver(review: { outputId: string; folderId: string; day: string; markdown: string; digest: string; smoke: boolean }): Promise<void>;
+  deliver(review: {
+    outputId: string; folderId: string; day: string; markdown: string; digest: string; smoke: boolean;
+    kind?: "review" | "feedback" | "failure_marker";
+  }): Promise<void>;
 }
 
 /** Every URL host is server-owned. Report text supplies neither IDs nor paths. */
@@ -82,6 +86,14 @@ export async function createDrive(tenant: number, signal: AbortSignal,
     await inRoot(file.id);
     return text;
   };
+  const findFolder = async (parent: string, name: string) => {
+    await inRoot(parent);
+    if (!/^[\w-]+$/.test(name)) throw new Error("Invalid folder name");
+    const q = new URLSearchParams({ q: `'${validId(parent)}' in parents and trashed=false and mimeType='${FOLDER}' and name='${name}'`, fields: `files(${fields})`, pageSize: "100" });
+    const found = await json(`${API}/files?${q}`);
+    if (found.nextPageToken || found.files?.length > 1) throw new Error("Conflicting date folders");
+    return found.files?.length === 1 ? String(found.files[0].id) : undefined;
+  };
   const ensureFolder = async (parent: string, name: string) => {
     await inRoot(parent);
     const q = new URLSearchParams({ q: `'${validId(parent)}' in parents and trashed=false and mimeType='${FOLDER}' and name='${name}'`, fields: `files(${fields})`, pageSize: "100" });
@@ -94,7 +106,7 @@ export async function createDrive(tenant: number, signal: AbortSignal,
     return validId(created.id);
   };
   return {
-    list, read,
+    list, read, findFolder,
     dateFolder: async day => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error("Invalid review day");
       return ensureFolder(await ensureFolder(ROOT, day.slice(0, 7)), day);
@@ -110,7 +122,8 @@ export async function createDrive(tenant: number, signal: AbortSignal,
       catch (e: any) { if (e.status !== 404) throw e; }
       if (!existing) {
         const boundary = `daily_insights_${r.outputId}`;
-        const name = `${r.day}__visionclaw-review__${r.smoke ? "feedback" : "review"}__daily-ai-insights__${r.outputId}.md`;
+        const kindSegment = r.kind === "failure_marker" ? "FAILURE-MARKER" : r.smoke ? "feedback" : "review";
+        const name = `${r.day}__visionclaw-review__${kindSegment}__daily-ai-insights__${r.outputId}.md`;
         const meta = { id: r.outputId, name, mimeType: "text/markdown", parents: [r.folderId],
           appProperties: { dailyInsightsDigest: r.digest } };
         const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${boundary}\r\nContent-Type: text/markdown; charset=UTF-8\r\n\r\n${r.markdown}\r\n--${boundary}--`;

@@ -11,7 +11,12 @@ import { sql, eq, and, desc } from "drizzle-orm";
 import { z } from "zod";
 import { storage, ALL_TENANTS } from "./storage";
 import { DEFAULT_CHAT_MODEL_ID, DEFAULT_CHAT_MODEL_LABEL, HIGH_END_WORK_MODEL_ID } from "./chat-model-default";
-import { selectOwnerWorkModel } from "./felix-model-policy";
+import {
+  FELIX_DEFAULT_LUNA_MODEL_ID,
+  getFelixDefaultReasoningEffort,
+  isFelixLunaDefaultEnabled,
+  selectOwnerWorkModel,
+} from "./felix-model-policy";
 import { getConversationForPlatformAdmin } from "./platform-admin-conversations";
 import { seedDatabase } from "./seed";
 import { ownerTenantId } from "./agentic/autonomous-budget";
@@ -4490,10 +4495,15 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       try {
         const ownerExplicitPaidOverride =
           isPlatformAdmin(req) && isOwnerOnlyFinalDecisionModel(model);
+        const felixDefaultLunaActive =
+          persona?.id === 2 &&
+          conv.tenantId === ownerTenantId() &&
+          model === FELIX_DEFAULT_LUNA_MODEL_ID &&
+          isFelixLunaDefaultEnabled();
         const result = await runWithPreparationDeadline(
           () => getClientForModel(model, conv.tenantId, {
             requiresTools: true,
-            meteredOverride: ownerExplicitPaidOverride,
+            meteredOverride: ownerExplicitPaidOverride || felixDefaultLunaActive,
             explicitOwnerSelection: ownerExplicitPaidOverride,
             platformAdminVerified: ownerExplicitPaidOverride,
           }),
@@ -4819,6 +4829,14 @@ ${buildFelixProtocol()}`
           stream: true,
           max_completion_tokens: getRoutedMaxOutputTokens(currentRegistryModelId, activeModelId),
         };
+        const felixReasoningEffort = getFelixDefaultReasoningEffort(currentRegistryModelId, {
+          tenantId: conv.tenantId,
+          ownerTenantId: ownerTenantId(),
+          personaId: persona?.id ?? null,
+        });
+        if (felixReasoningEffort && createParams.reasoning_effort === undefined) {
+          createParams.reasoning_effort = felixReasoningEffort;
+        }
         let modelRoundAllowedToolNames: string[] = [];
         if (useTools && round < MAX_TOOL_ROUNDS) {
           const allToolDefs = await getAllToolDefinitions(conv.tenantId);

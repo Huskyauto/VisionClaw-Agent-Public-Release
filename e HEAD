@@ -1,0 +1,94 @@
+* [32mmain            [m 90d4d3a3f [[34morigin/main[m: ahead 11] Add VisionClaw pre-republish regression-gate script and baselines
+  replit-agent    [m 112a91a71 Published your App
+  subrepl-0anrdtdz[m de68343d5 test(security): lock chain-of-command rules with regression tests
+  subrepl-0b28rzih[m 8223eb244 Keep wedge cards current with automated lifecycle signals
+  subrepl-0er7dk0a[m 6ba57e8c6 Confirm flagship model's performance with comprehensive benchmarking tests
+  subrepl-0hqkrp5g[m 4a28c171f Add durable end-to-end Astra Batch report fulfillment
+  subrepl-0jf3ccho[m 95cc822c0 Add Shop link to landing page top nav
+  subrepl-0p89yhfh[m 748f3123a Filter order recovery links to include only valid checkout session IDs
+  subrepl-0s0sr35m[m c6a322dcb auto: 2 file(s) @ 2026-08-28T23:14:13+00:00
+  subrepl-18v6s1d0[m 70e0bdb63 Add recommendations for observed rate costs to memory files
+  subrepl-1dyrhct2[m e0229f1ac Make CMMC questionnaire controls screen-reader accessible
+  subrepl-1sbed55m[m 94be87f99 chore(deps): apply 76 minor/patch dependency updates from Dependabot PR #113 (revert @xmldom/xmldom)
+  subrepl-2uf5opib[m 6e530cf62 Add bookmarkable order page link to delivery emails
+  subrepl-2vv9o8ib[m e562d0e4b Task #10: Customer-facing order history page (/orders/:sessionId)
+  subrepl-3bxyi1q9[m 423420bf6 Track wall-clock seconds saved by speculative prefetch: record tool latency at prefetch time, accrue into savedMs on each hit, surface savedSeconds alongside hitRate in check_system_status
+  subrepl-3s3kbyk0[m d43536e71 Stop anonymous Stripe checkouts from colliding on shared "tenant 0" key
+  subrepl-3sjiedk3[m 2422235fb Task 114: drift gate now covers persona tools_doc for ids 1–16 — recomputes both writers' compositions (seed composeSeedToolsDoc, sync composeSyncToolsDoc) and flags a DB value matching neither; fixture tests pin the new drift class, fail-closed empty candidates, and 17+ exemption
+  subrepl-3va3gb4v[m cd8b63e69 Add tenant-isolation regression test for /api/stripe/checkout
+  subrepl-47whhht0[m a10829d53 Show buyers their order history inline on the store page (Task #15)
+  subrepl-4a3y01s5[m 6475ad599 Task #54: Close the self-repair loop — dispatch detected failures to a remedy + auditable decision ledger
+  subrepl-4rc0seer[m dbbb5b821 Move Productivity Bundle quickstart PDF to committed project-assets/catalog/, add boot-time catalog integrity check, point regen script at the new publish-safe location; fix pre-existing route-census fixture drift (707→708)
+  subrepl-4yldans1[m de5952471 Task #25: lock in storefront double-click safety with an automated test
+  subrepl-5zapjw75[m 744cce771 Auto-backup commit
+  subrepl-62d4abh3[m 89b65f8ea auto: 2 file(s) @ 2026-06-01T15:37:05+00:00
+  subrepl-6uuo895u[m 2690d2374 Restore type-safety budget and validate SQL result contracts
+  subrepl-7kzce590[m c27331cf4 Task #134: prompt-staleness audit — report-only HITL script auditing every always-loaded instruction line (replit.md, MEMORY.md, persona prompts, skill descriptions) against LIVE provider prompting guidance (DELETE requires cited source, **Why:** guards DELETE-exempt, fail-closed toward KEEP), plus $0 heuristics-only mode wired as advisory weekly-maintenance Pass 20 (fail-open).
+  subrepl-7n6nn3x6[m ff9047e11 Bound Felix preparation, attachments, and provider startup latency
+  subrepl-7q5po48h[m 3218f35a9 Add skill optimization run result and update best skill record
+  subrepl-8hvujpr8[m 81c80d353 Task 160: daily dev-side IdeaBrowser sync — ideabrowser_dev_sync heartbeat task (dev-only) runs idempotent ingest+score against the dev DB and mirrors prod Weekly Run cards from the Drive report uploads (email transport proven unreliable)
+  subrepl-956vzmqu[m 931d1f266 Task 116: guard doc-only curated persona tools_doc literals against silent staleness — shared static scan (scripts/lib/curated-doc-staleness.ts), wiring-audit Check 7 (exit bit 16), fail-closed stage 0.3 gate in build-public-mirror.sh, regression tests, dated decision comment
+  subrepl-98cokf3c[m 47a856063 Harden AgentID expiry and add session lifecycle regression coverage
+  subrepl-99ybhfnz[m d7a4d69a3 Triage RED weekly maintenance sweep to YELLOW: fix pricing drift (glm-5.2/kimi-k2.6), clear skill-registry hash drift, add GHSA-id-scoped fail-closed CVE deferral (with expiry + contract tests) to Pass 1, document deliberate girth/any-budget ratchet acceptance
+  subrepl-9hoq1xca[m 0f22d69bd Task #95: plan-vs-diff conformance gate for Repo Surgeon — undeclared file changes roll back fail-closed, missing declared files warn as plan drift, outcome recorded per attempt (Harness Handbook Γ-vs-Δ borrow) + 13 unit tests
+  subrepl-9s5k5tvw[m b427457f6 Add new jury decisions to queue and update threat intel state
+  subrepl-9sk9q4xf[m 25ec4ca2f Task 102: shrink regrown oversized files — extract code-proposal cluster from research-engine.ts (2075→1220), DEFAULT_SKILLS from seed.ts (5079→4136), startup task-seeding from heartbeat.ts (3421→3099), self-repair models from schema.ts (3720→3562), demoted release-banner archive from home.tsx (2985→1180); girth ceilings ratcheted down, _acceptedRegrowth note removed; tsc/build/seamtests/suite 167/167 green
+  subrepl-avgi1440[m 1c2e20970 Refresh stale OpenRouter prices for z-ai/glm-5.2 and moonshotai/kimi-k2.6 in cost-ledger and resource-predictor maps (plus registry description labels); pricing audit now green (drift=0)
+  subrepl-bexathyj[m 3aa2622ce Apply anonymous-visitor fingerprint to public storefront + subscription checkouts
+  subrepl-bqarzoua[m 6e01cea1e Update best skill documentation and save new optimization run results
+  subrepl-bsc3t5hi[m f830ed4f2 auto: 1 file(s) @ 2026-06-01T21:21:58+00:00
+  subrepl-c3ykhdug[m c196c3085 Unlock all Profundo plan models and prefer flat-rate routing
+  subrepl-ciwcfcik[m 2b2d20dcb Activate guarded reasoned-review shadow and internal canary
+  subrepl-cv2gyvxy[m cb1527019 Improve operational documentation for rate limiting and table creation
+  subrepl-d19f3wy5[m d5c46be5c Remember CMMC questionnaire section and scroll position
+  subrepl-dk8jxuz6[m f63046b9f Add CMMC progress navigation and exact unfinished-answer jumps
+  subrepl-dt7j1u2h[m 3a06fef03 Reject corrupt GitHub renders before delivery
+  subrepl-dxqeq991[m 4d19dafb4 Task 104: girth-gate slimming — split five warned files below the 1,500-line warning (release archive → two part files; ceo-orchestrator → ceo-persona-routing + ceo-plan-synthesis; repo-surgeon → repo-surgeon-guards; providers → model-registry; mpeg-engine → mpeg-quarantine) with re-export facades, plus seed.ts trimmed back under its grandfathered ceiling via seed-channels extraction; all gates green, girth gate ratcheted last
+  subrepl-f5fojn4t[m 2a8339c50 Prove HyDE retrieval quality with correlated telemetry and held-out evaluation
+  subrepl-fkq3gx1p[m f05a2386d Document owner-reported AgentID journey and independently verified production identity evidence
+  subrepl-gqpoaq4f[m fe5144fb4 Add pool-free admin PIN lockout regression coverage
+  subrepl-hfzu5t1z[m a6c911bd4 Add fail-closed persona-count guard to public mirror build: scripts/verify-mirror-persona-count.ts compares docs/personas.md against active personas in DB and aborts the mirror build (stage 0.1) on mismatch or unreachable DB
+  subrepl-jgx03vur[m 1accec452 Task 101: clear CI NEEDS-HUMAN backlog — fix docs count drift (225→226 tables), audit+re-baseline silent-failure MEDIUM (295→296), add docs-count-drift auto-fix + silent-failure-regression classification rules to the self-healer, collapse 52 duplicate digest entries
+  subrepl-k5wodd7o[m a455067f2 Task #71: switch default LLM callsites from gpt-4.1-mini to gpt-5-mini
+  subrepl-kq0da7kf[m 1ef5825ed Add a prominent bookmark section for order pages
+  subrepl-kt4wkdu1[m 5bfb738b2 Task #62: Make the self-repair loop actually run in production
+  subrepl-m2ykzrm1[m 2746029ee Complete durable SkillOpt promotion, rejection, expiry, and rollback lifecycle
+  subrepl-mp0g2m30[m e3e50251a Update threat intel state data
+  subrepl-nc1p0jkg[m 312844ccf Task #61: Notify owner on every successful self-repair auto-fix
+  subrepl-o34hsw7c[m efdf0123e Record skill optimization demo run results and update configuration state
+  subrepl-od4nopzc[m 75f6534b3 Task #30: Add regression tests for service-product checkout intake branch
+  subrepl-onf41avb[m a3a7e94b1 Complete module girth extractions and restore chat-engine compatibility
+  subrepl-opzi9vwb[m a7d465783 Task 115: single canonical writer for personas.tools_doc — seed runner delegates to persona-sync; drift gate pins one expected composition
+  subrepl-pfdvp7qq[m 3a74c99ae Update audit allowlist paraphrase rot memory file
+  subrepl-pwsoba8a[m 5bb30a4f8 Document drift gate fail-closed classification criteria
+  subrepl-qf877t07[m 527f41948 Add persona identity drift gate: pure comparison in server/lib/persona-drift.ts with bidirectional DB↔SoT checks (PERSONA_DOCS + DEFAULT_PERSONAS incl. unseeded-source detection), capability-registry agent parity, fixture unit tests + live suite test
+  subrepl-qkw05z3k[m c1fe407a4 Add fail-closed tool-count guard (stage 0.2) to the public mirror build: docs/tools.md name-set is verified against server/tool-registry.ts minus trustedPersonasOnly tools; mismatch, missing doc, header drift, or empty registry aborts the build
+  subrepl-qp20y9o2[m 7260e8ffa Task #87: integration test proving the strict-majority repair rule end-to-end through drain-jury-queue and escalation-resolver (2/3 FIX acts, 2/4 does nothing, majority REJECT terminally closes); added injectable IO seam + exported buildPrecomputedJury to the drainer; wired into tests/run.sh (query-free)
+  subrepl-quwm51d9[m 157e18bfd Move all static sellable product files into committed project-assets/catalog/ and update catalog filePaths so products survive workspace loss/fresh clones
+  subrepl-r5tgdadh[m 397a3d6e9 Triage tenant-isolation audit findings: 20 fixed (seed tenantIds, minerva-planner fail-closed + tenant-scoped decidePlan, internal-resolver event-tenant enforcement, auto-transcript backfill consistency, handler guards, sculptor parent check), 41 verified-FP suppressions + campaign snapshot, 7 dated deferrals, regression tests
+  subrepl-r8bac2ek[m 6b3cc2a99 Saved progress at the end of the loop
+  subrepl-r8wbq23u[m dcc1894f4 Add objective-level CMMC support evidence and reporting
+  subrepl-rrrl56lp[m e2f0ac2b7 Add regression test for anonymous Stripe checkout isolation
+  subrepl-s5pc23p4[m f5b59cf66 Complete Profundo recovery across optimizer background evaluations
+  subrepl-tjp7ua66[m c423cb7a1 Surface speculative-prefetch stats (incl. hit rate) in check_system_status
+  subrepl-tz0a4dig[m 8830edc68 Auto-fill buyer email on /store lookup form when arriving from email
+  subrepl-u8jevrye[m 62b740a59 Improve failed attempt accounting for job outcomes
+  subrepl-ukgtcd27[m 1bedd3cbd Make weekly maintenance coverage complete and truthful
+  subrepl-unjebzf4[m 1b9ec612b Task #27: Extract /api/store/checkout into its own route module
+  subrepl-vcecegqn[m 327f383fd Task 85: pin fail-closed behavior of mirror doc guards — extract pure comparison logic into scripts/lib/mirror-doc-guards.ts (tool + persona guards), add DB-free node:test suite covering missing doc, header/row drift, dropped/rogue tool rows, vacuous-parse shapes, and empty-registry fail-closed branch; wired into tests/run.sh
+  subrepl-ve0mbzn3[m a27f99aaa Add deterministic CMMC questionnaire validation browser coverage
+  subrepl-vft72th1[m b767fe838 Round 13: storefront concurrency stress test
+  subrepl-vh83w8pm[m 1b00f58c5 Task #157: pin mission linkage on queued service orders — SERVICE_REVIEW_QUEUE_FILE test seam + isolated suite test (enqueue→getReviewItem→approve forwarding, absent/invalid metadata unattributed)
+  subrepl-vk3bj3ze[m af5cffcae Make code verification atomic and prevent race conditions
+  subrepl-w95bidbb[m 68eaa4006 Add static CI guard: all three outbound surfaces (email send, email reply, scheduled-post) must file the outbound_quality_gate_degraded incident; wired into tests/run.sh
+  subrepl-wecwnu4v[m 9d5745680 Bring all 46 never-run tests/lib + tests/agentic test files into CI and tests/run.sh; fix 3 stale post-tools-split static-scan tests (sprint-contract, content-repurposer, action-ledger-email-probe)
+  subrepl-wehblfbe[m 00edcc64f Legal pages: cover Coinbase payments, Google/Microsoft integrations, ElevenLabs voice, uploaded files, OpenRouter/BYOK AI processing, and AI-feature acceptable use
+  subrepl-wh81jdrq[m b44fcb762 R125+21 (Task #53) — Resume & reconstitution: repair, don't re-run
+  subrepl-xenka8hx[m b96f8690e Task #65: admin /admin/repair-ledger to review & one-click revert auto-landed self-repair fixes
+  subrepl-xoktdf8r[m 49224b598 Task 124: unify admin derivation across login paths (tenants.is_admin honored on Replit-auth via cached flag), document tenant-admin vs platform-admin tiers, sweep global/cross-tenant routes (templates, code proposals, experiments, demo mode, drive/onedrive health, unscoped conversation/memory access, setup matrix, graph explorer) to platform-admin gates, and pin isAdminRequest/isPlatformAdmin/owner-rebind-guard behavior in tests
+  subrepl-xu1gevbb[m 077f61907 auto: 0 file(s) @ 2026-08-01T01:17:01+00:00
+  subrepl-xzkvha9b[m e4ef2b3b0 Prove and preserve tenant audit completion statuses
+  subrepl-y5fjj45x[m ebcd3f6a6 Task 113: persona drift gate now catches operating_loop drift for personas 1–16 (recomposed via composeOperatingLoop in the subprocess snapshot); snapshot payload moved to a temp file to fix npx→tsx stdout truncation
+  subrepl-yxm7v54a[m 878805db8 Task #9: Surface Bob's storefront (/store) in app navigation
+  subrepl-zeprmrjy[m c9c77946a Wire client-side idempotency tokens into anonymous checkout buttons
+  subrepl-zqgk0d4o[m 90dfccf47 Restore GitHub backup and CI health automation

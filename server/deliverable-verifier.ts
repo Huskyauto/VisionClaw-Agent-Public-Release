@@ -6,7 +6,7 @@ import { deliverableContracts, deliveryVerifications, type DeliverableContract }
 import { logSilentCatch } from "./lib/silent-catch";
 import { scanFailureModes, isTextLike } from "./lib/deliverable-failure-modes";
 import AdmZip from "adm-zip";
-import { DOMParser } from "@xmldom/xmldom";
+import { DOMParser, type Document as XmlDocument } from "@xmldom/xmldom";
 import { backcheckCustomerArtifact, BACKCHECK_LIMITS, type ArtifactBackcheck } from "./lib/customer-artifact-backcheck";
 
 type ZipEntry = {
@@ -180,12 +180,13 @@ const MAX_DOCX_ENTRY_COUNT = 2_048;
 const MAX_DOCX_XML_PART_BYTES = 1 * 1024 * 1024;
 const MAX_DOCX_XML_TOTAL_BYTES = 2 * 1024 * 1024;
 
-function parseXml(xml: string, expectedRoot: string): Document | null {
+function parseXml(xml: string, expectedRoot: string): XmlDocument | null {
   const errors: string[] = [];
   const document = new DOMParser({
-    errorHandler: {
-      error: (message) => errors.push(String(message)),
-      fatalError: (message) => errors.push(String(message)),
+    onError: (level, message) => {
+      if (level === "error" || level === "fatalError") {
+        errors.push(String(message));
+      }
     },
   }).parseFromString(xml, "application/xml");
   return errors.length === 0 && document.documentElement?.localName === expectedRoot ? document : null;
@@ -215,7 +216,7 @@ export function isValidDocxContainer(buf: Buffer): boolean {
     const contentTypes = parseXml(xmlParts[0]!.getData().toString("utf8"), "Types");
     const relationships = parseXml(xmlParts[1]!.getData().toString("utf8"), "Relationships");
     const document = parseXml(xmlParts[2]!.getData().toString("utf8"), "document");
-    if (!contentTypes || !relationships || !document || document.documentElement.namespaceURI !== OOXML_WORDPROCESSING_NAMESPACE) return false;
+    if (!contentTypes || !relationships || !document || document.documentElement?.namespaceURI !== OOXML_WORDPROCESSING_NAMESPACE) return false;
 
     const hasDocumentContentType = Array.from(contentTypes.getElementsByTagName("Override")).some((entry) =>
       entry.getAttribute("PartName") === "/word/document.xml" &&

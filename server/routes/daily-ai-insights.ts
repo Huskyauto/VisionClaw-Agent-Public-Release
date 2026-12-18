@@ -43,7 +43,7 @@ export function registerDailyAiInsightsRoutes(app: Express, h: Helpers) {
           until: state.active.until, day: state.active.day, calls: state.active.calls, reviewId: state.active.reviewId,
         } : null, backlog: { knownFiles: state.cursor.pending.length, listingContinuations: state.cursor.folders.length,
           sweep: state.cursor.sweep }, uncertainInputs: state.uncertainInputs ?? [], errors: state.errors,
-        recovery: state.recovery ?? null,
+        recovery: state.recovery ?? null, lunaFallback: state.lunaFallback ?? null, history: state.history ?? [],
       });
     } catch { res.status(500).json({ error: "Daily review status unavailable" }); }
   });

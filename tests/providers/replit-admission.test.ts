@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { Pool } from "pg";
 import { createReplitAdmissionFetch, replitRetryDelay } from "../../server/lib/replit-admission";
+import { createReplitSessionAcquirer } from "../../server/lib/replit-admission-postgres";
+import { withTenantContext } from "../../server/lib/tenant-context";
 
 test("429 pauses subsequent requests without issuing another inference call", async () => {
   let calls = 0;
@@ -94,4 +97,60 @@ test("streams pass through untouched and admission failures do not dispatch", as
   assert.equal(response.status, 503);
   assert.doesNotMatch(await response.text(), /private DB detail/);
   assert.equal(calls, 1);
+});
+
+test("cron-source admission survives a ~600 ms cold Postgres checkout and still rejects genuine contention", async () => {
+  let connectCount = 0;
+  let locked = false;
+  let upstreamCalls = 0;
+  const coldPool = {
+    connect: async () => {
+      const n = ++connectCount;
+      if (n === 1) await new Promise(r => setTimeout(r, 600));
+      let holds = false;
+      return {
+        release: (destroy?: boolean) => { if (destroy && holds) locked = false; },
+        query: async (config: { text: string }) => {
+          if (config.text.includes("pg_try_advisory_lock")) {
+            if (locked) return { rows: [{ acquired: false }] };
+            locked = holds = true;
+            return { rows: [{ acquired: true }] };
+          }
+          if (config.text.includes("pg_advisory_unlock")) { locked = holds = false; return { rows: [] }; }
+          return { rows: [] };
+        },
+      };
+    },
+  } as unknown as Pick<Pool, "connect">;
+
+  const acquire = createReplitSessionAcquirer(coldPool);
+  const transport = createReplitAdmissionFetch({
+    acquire,
+    schedule: fn => fn(),
+    fetch: async () => { upstreamCalls++; return new Response('{"ok":true}', { status: 200 }); },
+  });
+
+  // Cron source survives the 600 ms cold checkout (first 500 ms race warms the pool, retry acquires lock).
+  const cronRes = await withTenantContext({ tenantId: 1, source: "cron" }, () =>
+    transport("https://example.test/v1/chat/completions", { method: "POST" }),
+  );
+  assert.equal(cronRes.status, 200);
+  assert.equal(upstreamCalls, 1);
+  assert.equal(locked, false, "advisory lock must be released after dispatch");
+
+  // Genuine contention beyond the admission budget still rejects locally with REPLIT_ADMISSION_BUSY.
+  locked = true;
+  const contended = createReplitAdmissionFetch({
+    acquire,
+    queueMs: 250,
+    schedule: fn => fn(),
+    fetch: async () => { upstreamCalls++; return new Response("unexpected", { status: 200 }); },
+  });
+  const busyRes = await withTenantContext({ tenantId: 1, source: "cron" }, () =>
+    contended("https://example.test/v1/chat/completions", { method: "POST" }),
+  );
+  assert.equal(busyRes.status, 429);
+  const busyBody = await busyRes.json() as any;
+  assert.equal(busyBody?.error?.code, "REPLIT_ADMISSION_BUSY");
+  assert.equal(upstreamCalls, 1, "contended request must not dispatch upstream");
 });

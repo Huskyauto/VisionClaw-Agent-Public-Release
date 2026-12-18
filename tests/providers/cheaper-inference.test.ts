@@ -63,7 +63,7 @@ function providerFunction(name: string, globals: Record<string, unknown>) {
     module, exports: module.exports, console,
     process: { env: {} }, CHEAPER_LUNA_6_UPSTREAM,
     FABLE_52_MODEL: "claude-fable-5-2", CARBON_MODEL: "gemini-4-carbon",
-    isGpt62Model: () => false, carbonReady: () => false, metaReady: () => false,
+    isGpt62Model: () => false, isGpt63Model: () => false, carbonReady: () => false, metaReady: () => false,
     mammouthReady: () => false, metaPrimaryAllowed: () => false,
     ...globals,
   });

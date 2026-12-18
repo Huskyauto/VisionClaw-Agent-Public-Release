@@ -1,10 +1,31 @@
 import { AGENTS, LIMITS, ROOT, VERSION, localSlot, parseReport, sha, type Report } from "./core";
 import { discover, emptyCursor } from "./intake";
-import { assertOwner, createStore, type ReviewStore, type SavedReview } from "./store";
+import {
+  assertOwner,
+  canAttemptLunaFallback,
+  createStore,
+  LUNA_FALLBACK_MODEL,
+  wouldExhaustRecovery,
+  type ReviewStore,
+  type SavedReview,
+} from "./store";
 import { createDrive, type ReviewDrive } from "./drive";
-import { collectEvidence, readCapabilities, renderReview, sectionExcerptLimit, sourceUrls, synthesize,
-  type Capability, type Evidence } from "./review";
+import {
+  collectEvidence,
+  estimateLunaFallbackMaxCostUsd,
+  fileFailureMarker,
+  readCapabilities,
+  renderReview,
+  sectionExcerptLimit,
+  sourceUrls,
+  synthesize,
+  synthesizeWithLunaFallback,
+  type Capability,
+  type Evidence,
+  type FailureMarkerInput,
+} from "./review";
 import { isProductionRuntime } from "../lib/runtime-env";
+import { isGpt6LunaDisabled } from "../lib/gpt-6-luna";
 import { SynthesisRejected } from "./recovery";
 
 interface Options { smoke?: boolean; scheduled?: boolean }
@@ -12,6 +33,8 @@ interface Dependencies {
   store?: ReviewStore; drive?: ReviewDrive; now?: () => Date;
   evidence?: (urls: string[]) => Promise<Evidence[]>;
   capabilities?: () => Promise<Capability[]>; synthesize?: typeof synthesize;
+  synthesizeLunaFallback?: typeof synthesizeWithLunaFallback;
+  onExhausted?: (args: FailureMarkerInput & { drive: ReviewDrive }) => Promise<{ outputId?: string } | void>;
 }
 
 export async function runReview(tenant: number, opts: Options = {}, deps: Dependencies = {}) {
@@ -59,27 +82,38 @@ export async function runReview(tenant: number, opts: Options = {}, deps: Depend
     const cursor = state.cursor;
     // A carried sweep can have listed the month before today's folder existed.
     // Probe today afresh, rather than waiting another day to restart that sweep.
-    // Both passes share the original page cap; historical work is never reset.
+    // The probe navigates root → month → day by name lookups, never by listing:
+    // the root holds ~500 children, so listing it alone exhausts any listing
+    // budget before the day folder is reached. Each lookup is one targeted
+    // query, and the day-folder listing spends the probe's own page budget
+    // (LIMITS.probePages), separate from the historical sweep's cap, which
+    // keeps its full LIMITS.pages. Historical work is never reset.
     const fresh = emptyCursor();
-    let freshPages = 0;
-    await discover(fresh, async (...args) => {
-      await check(); freshPages++;
-      return drive.list(...args);
-    }, Math.floor(LIMITS.pages / 2), async () => {
-      const ids = new Set(fresh.pending.map(file => file.id));
-      cursor.pending = [...fresh.pending, ...cursor.pending.filter(file => !ids.has(file.id))];
-      await store.save(token, { cursor });
-    }, slot.day);
+    fresh.folders = [];
+    const monthId = await drive.findFolder(ROOT, slot.day.slice(0, 7));
+    const dayId = monthId === undefined ? undefined : await drive.findFolder(monthId, slot.day);
+    if (monthId !== undefined && dayId !== undefined) {
+      fresh.visited.push(monthId, dayId);
+      fresh.folders = [{ id: dayId }];
+      await discover(fresh, async (...args) => {
+        await check();
+        return drive.list(...args);
+      }, LIMITS.probePages, async () => {
+        const ids = new Set(fresh.pending.map(file => file.id));
+        cursor.pending = [...fresh.pending, ...cursor.pending.filter(file => !ids.has(file.id))];
+        await store.save(token, { cursor });
+      }, slot.day);
+    }
     if (!cursor.folders.length && !cursor.pending.length) {
       const next = emptyCursor(); next.sweep = cursor.sweep + 1;
       Object.assign(cursor, next);
     }
     await discover(cursor, async (...args) => { await check(); return drive.list(...args); },
-      LIMITS.pages - freshPages, async () => store.save(token, { cursor }));
+      LIMITS.pages, async () => store.save(token, { cursor }));
 
     const warnings: string[] = [...(cursor.gaps ?? []), ...(fresh.gaps ?? [])].map(gap =>
       `${gap.id}: listing coverage gap (${gap.reason}); stale continuation retired, no report marked processed`);
-    if (fresh.folders.length) warnings.push("Today's priority listing is incomplete within the shared page budget; missing contributors are not proof of absent uploads");
+    if (fresh.folders.length) warnings.push("Today's priority listing is incomplete within the priority page budget; missing contributors are not proof of absent uploads");
     const reports: Report[] = [];
     let bytes = 0, reads = 0;
     const streamed = { remaining: LIMITS.bytes };
@@ -173,6 +207,7 @@ export async function runReview(tenant: number, opts: Options = {}, deps: Depend
         : "No new valid report was available in this bounded pass. No fresh verified development is asserted."),
       candidates: [], deferred: [],
     };
+    let lunaFallbackSaved: SavedReview["lunaFallback"];
     if (unique.length && !opts.smoke) {
       await check();
       stage = "source_evidence";
@@ -183,8 +218,142 @@ export async function runReview(tenant: number, opts: Options = {}, deps: Depend
       await check();
       await store.reserveModel(token, eligible.map(r => ({ id: r.id, digest: r.digest })));
       stage = "synthesis";
-      synthesis = await (deps.synthesize ?? synthesize)(tenant, unique, evidence, capabilities, controller.signal,
-        work => store.effect(token, async () => { controller.signal.throwIfAborted(); return work(); }));
+      const guardedDispatch = <T>(work: () => Promise<T>) =>
+        store.effect(token, async () => { controller.signal.throwIfAborted(); return work(); });
+      try {
+        synthesis = await (deps.synthesize ?? synthesize)(
+          tenant, unique, evidence, capabilities, controller.signal, guardedDispatch,
+        );
+      } catch (synthErr) {
+        if (
+          !(synthErr instanceof SynthesisRejected) ||
+          controller.signal.aborted ||
+          !wouldExhaustRecovery(state, slot.day, synthErr.attempts)
+        ) {
+          throw synthErr;
+        }
+        const at = (deps.now?.() ?? new Date()).toISOString();
+        const estMaxCost = estimateLunaFallbackMaxCostUsd(unique, evidence, capabilities);
+        const capCheck = canAttemptLunaFallback(state, slot.day, estMaxCost);
+        if (isGpt6LunaDisabled()) {
+          await store.recordLunaFallback?.({
+            day: slot.day,
+            fallback: LUNA_FALLBACK_MODEL,
+            attempted: false,
+            succeeded: false,
+            tokensIn: 0,
+            tokensOut: 0,
+            costUsd: 0,
+            spentTodayUsd: capCheck.spentTodayUsd,
+            outcome: "skipped_disabled",
+            at,
+          });
+          throw new SynthesisRejected([
+            ...synthErr.attempts,
+            { lane: "openai_direct", outcome: "skipped_disabled", model: LUNA_FALLBACK_MODEL, origin: "openai_direct" },
+          ], synthErr.retryAfterMs);
+        }
+        if (!capCheck.allowed) {
+          await store.recordLunaFallback?.({
+            day: slot.day,
+            fallback: LUNA_FALLBACK_MODEL,
+            attempted: state.lunaFallback?.day === slot.day ? state.lunaFallback.attempted : false,
+            succeeded: false,
+            tokensIn: 0,
+            tokensOut: 0,
+            costUsd: 0,
+            spentTodayUsd: capCheck.spentTodayUsd,
+            outcome: "skipped_daily_cap",
+            at,
+          });
+          throw new SynthesisRejected([
+            ...synthErr.attempts,
+            { lane: "openai_direct", outcome: "skipped_daily_cap", model: LUNA_FALLBACK_MODEL, origin: "openai_direct" },
+          ], synthErr.retryAfterMs);
+        }
+        if (deps.synthesize && !deps.synthesizeLunaFallback) {
+          // Offline test injected a mocked free-lane synthesizer without a Luna
+          // fallback double; never reach out to live OpenAI credentials here.
+          throw new SynthesisRejected([
+            ...synthErr.attempts,
+            { lane: "openai_direct", outcome: "unavailable_before_dispatch", model: LUNA_FALLBACK_MODEL, origin: "openai_direct" },
+          ], synthErr.retryAfterMs);
+        }
+        // Mark single daily attempt before dispatch so even an abrupt crash cannot replay.
+        await store.recordLunaFallback?.({
+          day: slot.day,
+          fallback: LUNA_FALLBACK_MODEL,
+          attempted: true,
+          succeeded: false,
+          tokensIn: 0,
+          tokensOut: 0,
+          costUsd: 0,
+          spentTodayUsd: capCheck.spentTodayUsd,
+          outcome: "in_flight",
+          at,
+        });
+        try {
+          const fallback = await (deps.synthesizeLunaFallback ?? synthesizeWithLunaFallback)(
+            tenant, unique, evidence, capabilities, controller.signal, guardedDispatch,
+          );
+          const spentTodayUsd = Number((capCheck.spentTodayUsd + fallback.costUsd).toFixed(6));
+          await store.recordLunaFallback?.({
+            day: slot.day,
+            fallback: LUNA_FALLBACK_MODEL,
+            attempted: true,
+            succeeded: true,
+            tokensIn: fallback.tokensIn,
+            tokensOut: fallback.tokensOut,
+            cachedTokensIn: fallback.cachedTokensIn,
+            cacheWriteTokens: fallback.cacheWriteTokens,
+            costUsd: fallback.costUsd,
+            spentTodayUsd,
+            outcome: "completed",
+            at,
+          });
+          lunaFallbackSaved = {
+            fallback: LUNA_FALLBACK_MODEL,
+            tokensIn: fallback.tokensIn,
+            tokensOut: fallback.tokensOut,
+            cachedTokensIn: fallback.cachedTokensIn,
+            cacheWriteTokens: fallback.cacheWriteTokens,
+            costUsd: fallback.costUsd,
+          };
+          synthesis = {
+            sections: fallback.sections,
+            candidates: fallback.candidates,
+            deferred: fallback.deferred,
+            synthesisExecution: [
+              ...synthErr.attempts,
+              { lane: "openai_direct", outcome: "completed", model: LUNA_FALLBACK_MODEL, origin: "openai_direct" },
+            ],
+          };
+        } catch (fallbackErr: any) {
+          if (controller.signal.aborted) throw fallbackErr;
+          const outcome =
+            fallbackErr?.code === "SHARED_AI_BUDGET_UNAVAILABLE" && fallbackErr?.reason === "daily_cap"
+              ? "skipped_shared_cap" as const
+              : fallbackErr?.code === "LUNA_DISABLED"
+                ? "skipped_disabled" as const
+                : "failed" as const;
+          await store.recordLunaFallback?.({
+            day: slot.day,
+            fallback: LUNA_FALLBACK_MODEL,
+            attempted: true,
+            succeeded: false,
+            tokensIn: 0,
+            tokensOut: 0,
+            costUsd: 0,
+            spentTodayUsd: capCheck.spentTodayUsd,
+            outcome,
+            at,
+          });
+          throw new SynthesisRejected([
+            ...synthErr.attempts,
+            { lane: "openai_direct", outcome, model: LUNA_FALLBACK_MODEL, origin: "openai_direct" },
+          ], synthErr.retryAfterMs);
+        }
+      }
       synthesis.candidates = synthesis.candidates.map(c => ({
         ...c, evidenceHash: sha(JSON.stringify({ candidate: c.evidenceHash,
           root: ROOT, version: VERSION, inputs: eligible.map(r => ({ id: r.id, digest: r.digest, revision: r.revision, protocol: r.protocol })) })),
@@ -205,6 +374,7 @@ export async function runReview(tenant: number, opts: Options = {}, deps: Depend
       })),
       evidence, candidates: synthesis.candidates, missing,
       synthesisExecution: synthesis.synthesisExecution,
+      ...(lunaFallbackSaved ? { lunaFallback: lunaFallbackSaved } : {}),
       status: opts.smoke ? "smoke_verified" : !eligible.length ? warnings.length ? "input_errors_or_backlog" : "no_new_reports" :
         warnings.length || missing.length || evidence.some(e => !e.digest) ? "partial" : "reviewed_advisory",
       liveScheduled: !!opts.scheduled && isProductionRuntime(), smoke: !!opts.smoke,
@@ -215,8 +385,31 @@ export async function runReview(tenant: number, opts: Options = {}, deps: Depend
     if (stage === "synthesis" && e instanceof SynthesisRejected && !controller.signal.aborted) {
       await store.deferRejected(token, e.attempts, e.retryAfterMs);
       const deferred = await store.read();
+      let failureMarkerOutputId = deferred.recovery?.failureMarkerOutputId;
+      if (deferred.last?.status === "providers_exhausted" && !opts.smoke && !failureMarkerOutputId) {
+        try {
+          const markerDrive = deps.drive ?? await createDrive(tenant, controller.signal, work => store.effect(null, work));
+          const markerInput: FailureMarkerInput = {
+            day: slot.day,
+            attempts: deferred.recovery!.attempts,
+            rounds: deferred.recovery!.rounds,
+            detail: deferred.last.detail,
+            at: deferred.last.at,
+          };
+          const filed = deps.onExhausted
+            ? await deps.onExhausted({ ...markerInput, drive: markerDrive })
+            : await fileFailureMarker(markerDrive, markerInput);
+          if (filed?.outputId) {
+            failureMarkerOutputId = filed.outputId;
+            await store.recordFailureMarker?.(slot.day, filed.outputId);
+          }
+        } catch (markerErr) {
+          console.warn("[daily-ai-insights] Failed to file exhaustion Drive marker:", markerErr instanceof Error ? markerErr.message : String(markerErr));
+        }
+      }
       return { status: deferred.last!.status, retryAt: deferred.recovery!.nextAt,
-        rejectedRounds: deferred.recovery!.rounds, attempts: deferred.recovery!.attempts };
+        rejectedRounds: deferred.recovery!.rounds, attempts: deferred.recovery!.attempts,
+        ...(failureMarkerOutputId ? { failureMarkerOutputId } : {}) };
     }
     // Store only a bounded diagnostic, not provider response bodies/credentials.
     const message = e instanceof Error ? e.message : "";

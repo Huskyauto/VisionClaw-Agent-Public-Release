@@ -102,7 +102,7 @@ test("high-risk classifier covers every protected change category", () => {
 
 test("PR CI checkouts do not persist GitHub credentials", () => {
   const assertEveryCheckoutIsHardened = (workflow: string, label: string) => {
-    const checkoutCount = workflow.match(/actions\/checkout@v4/g)?.length ?? 0;
+    const checkoutCount = workflow.match(/actions\/checkout@v7/g)?.length ?? 0;
     const hardenedCount =
       workflow.match(/persist-credentials: false/g)?.length ?? 0;
     assert.ok(checkoutCount > 0, `${label} must contain at least one checkout`);

@@ -47,7 +47,7 @@ test("default security triggers and normal jobs remain intact beside isolated re
   assert.match(aggregate.if, /always\(\)/);
 
   const aggregateDownloads = aggregate.steps.filter(step =>
-    step.uses === "actions/download-artifact@v4");
+    step.uses === "actions/download-artifact@v7");
   assert.equal(aggregateDownloads.length, 2);
   assert.ok(aggregateDownloads.every(step => step["continue-on-error"] === true),
     "missing artifacts must reach the verifier so it can fail with a precise error");
@@ -56,7 +56,7 @@ test("default security triggers and normal jobs remain intact beside isolated re
   assert.equal(verifier["continue-on-error"], undefined);
   assert.match(verifier.run, /assertExactRemoteReleasePlan/);
   assert.match(verifier.run, /MATRIX_RESULT/);
-  const aggregateUpload = aggregate.steps.find(step => step.uses === "actions/upload-artifact@v4");
+  const aggregateUpload = aggregate.steps.find(step => step.uses === "actions/upload-artifact@v7");
   assert.equal(aggregateUpload.if, "always()");
   assert.ok(workflow.jobs["invalid-release-mode"]);
 });

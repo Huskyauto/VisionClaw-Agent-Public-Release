@@ -71,14 +71,14 @@ jobs:
       matrix:
         check: [unit-tests, typecheck, portable-install, publish-typecheck, surface-preflight, domain-preflight, build]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Require isolated setup branch
         run: |
           [[ "$GITHUB_REF_TYPE" == "branch" ]]
           [[ "$GITHUB_REF_NAME" =~ ^release-checks/[a-f0-9]{64}$ ]]
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: "22.22.0"
           cache: npm
@@ -114,7 +114,7 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.release_head }}
           fetch-depth: 0
@@ -133,7 +133,7 @@ jobs:
           [[ "$RELEASE_SOURCE" =~ ^[a-f0-9]{64}$ ]]
           [[ "$RELEASE_HEAD" == "$GITHUB_SHA" ]]
           [[ "$(git rev-parse HEAD)" == "$RELEASE_HEAD" ]]
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: "22.22.0"
           cache: npm
@@ -148,7 +148,7 @@ jobs:
           npx --no-install tsx scripts/remote-release-worker.ts plan
           --base "$RELEASE_BASE" --head "$RELEASE_HEAD" --source "$RELEASE_SOURCE"
       - name: Upload remote release plan
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: plan-${{ github.run_id }}-${{ github.run_attempt }}
           path: .local/remote-release/plan.json
@@ -183,12 +183,12 @@ jobs:
     env:
       REMOTE_RELEASE_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/visionclaw_test
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.release_head }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: "22.22.0"
           cache: npm
@@ -202,7 +202,7 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH: /tmp/visionclaw-release-browser-cache
         run: npx --no-install playwright install --with-deps chromium
       - name: Download exact remote release plan
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: plan-${{ github.run_id }}-${{ github.run_attempt }}
           path: .local/remote-release
@@ -215,7 +215,7 @@ jobs:
           --plan .local/remote-release/plan.json --check "$CHECK_ID"
       - name: Upload lane receipt and bounded log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: check-${{ matrix.checkId }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: .local/remote-release/results/
@@ -231,12 +231,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.release_head }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: "22.22.0"
           cache: npm
@@ -244,14 +244,14 @@ jobs:
       - name: Download plan artifact
         if: always()
         continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: plan-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/remote-release
       - name: Download every lane artifact
         if: always()
         continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           pattern: check-*-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/remote-release/results
@@ -349,7 +349,7 @@ jobs:
         run: mkdir -p "$RUNNER_TEMP/remote-release/results"
       - name: Upload aggregate evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: remote-release-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/remote-release/
@@ -391,10 +391,10 @@ jobs:
               tests/security/tenant-audit-chunk-size.test.ts
               tests/security/tenant-audit-checkpoint-jsonb.test.ts
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: "22"
           cache: npm
@@ -420,7 +420,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/setup-python@v5

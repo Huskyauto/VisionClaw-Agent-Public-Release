@@ -6,19 +6,26 @@ import {
   DEFAULT_CHAT_MODEL_ID,
   DEFAULT_CHAT_MODEL_LABEL,
   HIGH_END_WORK_MODEL_ID,
+  LEGACY_CHAT_MODEL_ID,
+  LEGACY_CHAT_MODEL_LABEL,
+  getDefaultChatModelId,
+  getDefaultChatModelLabel,
 } from "../../server/chat-model-default";
 import { MODEL_REGISTRY } from "../../server/model-registry";
 import { normalizeModelId, providerLaneCanServeModel } from "../../server/providers";
 
-test("VisionClaw chat defaults to GPT-5.6 Luna on the Profundo flat-rate lane", () => {
-  assert.equal(DEFAULT_CHAT_MODEL_ID, "gpt-5.6-luna");
-  assert.equal(DEFAULT_CHAT_MODEL_LABEL, "GPT-5.6 Luna");
-  assert.equal(providerLaneCanServeModel("profundo", DEFAULT_CHAT_MODEL_ID), true);
+test("VisionClaw chat defaults to GPT-6 Luna on OpenAI direct with one-switch rollback to GPT-5.6 Luna", () => {
+  assert.equal(DEFAULT_CHAT_MODEL_ID, "gpt-6-luna");
+  assert.equal(DEFAULT_CHAT_MODEL_LABEL, "GPT-6 Luna");
+  assert.equal(getDefaultChatModelId({}), "gpt-6-luna");
+  assert.equal(getDefaultChatModelLabel({}), "GPT-6 Luna");
+  assert.equal(getDefaultChatModelId({ CHAT_LUNA_DEFAULT_DISABLED: "1" }), LEGACY_CHAT_MODEL_ID);
+  assert.equal(getDefaultChatModelLabel({ CHAT_LUNA_DEFAULT_DISABLED: "1" }), LEGACY_CHAT_MODEL_LABEL);
+  assert.equal(providerLaneCanServeModel("profundo", LEGACY_CHAT_MODEL_ID), true);
 
   const model = MODEL_REGISTRY.find((entry) => entry.id === DEFAULT_CHAT_MODEL_ID);
   assert.ok(model);
-  assert.equal(model.provider, "replit");
-  assert.equal(model.costClass, "free");
+  assert.equal(model.provider, "openai");
   assert.ok(model.capabilities?.includes("tools"));
   assert.equal(HIGH_END_WORK_MODEL_ID, "gpt-5.6-sol");
   assert.equal(providerLaneCanServeModel("profundo", HIGH_END_WORK_MODEL_ID), true);

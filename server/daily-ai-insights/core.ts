@@ -3,7 +3,7 @@ import { load, JSON_SCHEMA } from "js-yaml";
 
 export const ROOT = "1DIoxMTB5BY-QAVBKELwO3k9s0L8K5cKA";
 export const VERSION = "daily-ai-insights-review/1";
-export const LIMITS = Object.freeze({ reports: 20, bytes: 1024 * 1024, sources: 6, pages: 10, minutes: 15 });
+export const LIMITS = Object.freeze({ reports: 20, bytes: 1024 * 1024, sources: 6, pages: 10, probePages: 5, minutes: 15 });
 export const AGENTS = ["muse-spark", "grok-bot", "instinct-bot", "cue-bot", "claude"];
 export const HEADINGS = [
   "Newest AI News — Models and Major Announcements",

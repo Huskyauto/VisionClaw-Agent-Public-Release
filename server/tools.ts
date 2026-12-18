@@ -6100,6 +6100,13 @@ RULES:
             }
             consequentialActions = Array.from(invoked).some(n => getEffectiveToolRisk(n) !== "safe");
           } catch (_e) { logSilentCatch("server/tools.ts", _e); }
+          const stepWorkProducts = executed.steps
+            .filter(s => s.status === "complete" && typeof s.result === "string" && s.result.trim().length >= 80)
+            .slice(0, 10)
+            .map(s => ({
+              name: `step-${s.taskId}:${s.assignedPersona}`,
+              content: s.result!.trim().slice(0, 4000),
+            }));
           completion = await evaluateCompletion(contract, {
             steps: executed.steps.map(s => ({
               taskId: s.taskId,
@@ -6112,6 +6119,7 @@ RULES:
             })),
             summarySnippet: summary.slice(0, 2000),
             ...(executed.reviewReportEvidence ? { packetReviewContent: executed.reviewReportEvidence } : {}),
+            ...(stepWorkProducts.length > 0 ? { workProducts: stepWorkProducts } : {}),
             deliverableLinks: keptLinks,
             elapsedMs: (executed as any).startedAt ? Date.now() - (executed as any).startedAt : 0,
             workerModels,

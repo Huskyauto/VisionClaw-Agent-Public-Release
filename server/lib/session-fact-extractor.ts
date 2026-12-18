@@ -20,6 +20,7 @@ import { storage } from "../storage";
 import { db } from "../db";
 import { sql } from "drizzle-orm";
 import { runLlmTask } from "../llm-task";
+import { getWorkingJobModelId, LEGACY_EXTRACTOR_MODEL_ID } from "../chat-model-default";
 import { logSilentCatch } from "./silent-catch";
 import { recordMemoryDerivation } from "../memory/forgetting-store";
 import {
@@ -30,7 +31,7 @@ import {
   SESSION_FACT_PREFILTER_VERSION,
 } from "./typesafe-fact-prefilter";
 
-const EXTRACTOR_MODEL = "gemini-2.5-flash";
+const EXTRACTOR_MODEL = getWorkingJobModelId(LEGACY_EXTRACTOR_MODEL_ID);
 const EXTRACTOR_TIMEOUT_MS = 8000;
 const MAX_FACTS_PER_TURN = 4;
 const FACT_CAP_PER_CONVERSATION = 50;

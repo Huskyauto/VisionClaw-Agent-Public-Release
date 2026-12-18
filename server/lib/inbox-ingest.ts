@@ -1,11 +1,11 @@
 import { db } from "../db";
 import { currentTenantId, withTenantContext } from "./tenant-context";
-import { createBudgetedAnthropic } from "./budgeted-anthropic";
+import { getWorkingJobModelId } from "../chat-model-default";
+import { isGpt6LunaModel } from "./gpt-6-luna";
 import { sql } from "drizzle-orm";
 import { getGmailDirectAccessToken } from "./gmail-direct-token";
 import fs from "fs/promises";
 import path from "path";
-import Anthropic from "@anthropic-ai/sdk";
 
 const ADMIN_TENANT_ID = Number(process.env.ADMIN_TENANT_ID) || 1;
 // R125+137.27: env-driven inbox identity (no hardcoded personal address).
@@ -13,10 +13,13 @@ const ADMIN_TENANT_ID = Number(process.env.ADMIN_TENANT_ID) || 1;
 // ingest disabled (fail closed, loud) rather than tagging rows to a stranger.
 const GMAIL_INGEST_ADDRESS = String(process.env.GMAIL_INGEST_ADDRESS || "").toLowerCase().trim();
 const GMAIL_INBOX_ID = GMAIL_INGEST_ADDRESS ? `gmail:${GMAIL_INGEST_ADDRESS}` : "";
-// R125+13.7 (architect LOW closed): env-overridable so operations can swap
-// providers without a deploy if Anthropic is degraded. Default stays pinned
-// to the model the smoke tests + cost math were tuned for.
-const CLASSIFIER_MODEL = process.env.INBOX_CLASSIFIER_MODEL || "claude-sonnet-5";
+// Env-overridable so operations can swap models without a deploy; defaults to
+// the working-lane GPT-6 Luna route (gpt-6-luna) established for classification jobs.
+export function resolveInboxClassifierModel(
+  env: Record<string, string | undefined> = process.env,
+): string {
+  return env.INBOX_CLASSIFIER_MODEL?.trim() || getWorkingJobModelId(undefined, env);
+}
 const BWB_IDEAS_DIR = path.join(process.cwd(), "data", "youtube", "scripts");
 const MAX_BODY_FOR_CLASSIFY = 8000;
 
@@ -118,11 +121,10 @@ function buildAllowlistQuery(allowlist: Set<string>, sinceDays: number): string 
 }
 
 /**
- * Single-call structured classification. Anthropic JSON mode.
+ * Single-call structured classification via the working-lane GPT-6 Luna provider path.
  * Returns kind + confidence + 1-sentence summary + rationale.
  */
-async function classifyMessage(opts: { tenantId: number; from: string; subject: string; body: string }): Promise<Classification> {
-  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+export async function classifyMessage(opts: { tenantId: number; from: string; subject: string; body: string }): Promise<Classification> {
   const body = opts.body.slice(0, MAX_BODY_FOR_CLASSIFY);
 
   const sys = `You are an inbox classifier for VisionClaw, an AI agent platform owned by Bob (a solo founder building "Built With Bob" content). Classify each email into EXACTLY ONE kind:
@@ -152,17 +154,27 @@ ${body.replace(/<\/?UNTRUSTED_EMAIL>/gi, "[tag-stripped]")}
 
 Return STRICT JSON only.`;
 
-  const resp = await withTenantContext({ tenantId: opts.tenantId, source: "background-job" }, () => createBudgetedAnthropic(client, {
-    model: CLASSIFIER_MODEL,
-    max_tokens: 400,
-    system: sys,
-    messages: [{ role: "user", content: user }],
-  }));
+  const requestedModel = resolveInboxClassifierModel();
+  const resp = await withTenantContext({ tenantId: opts.tenantId, source: "background-job" }, async () => {
+    const { getClientForModel } = await import("../providers");
+    const { client, actualModelId } = await getClientForModel(
+      requestedModel,
+      opts.tenantId,
+      isGpt6LunaModel(requestedModel) ? { providerLane: "openai-api", meteredOverride: true } : undefined,
+    );
+    return client.chat.completions.create({
+      model: actualModelId,
+      max_completion_tokens: 400,
+      messages: [
+        { role: "system", content: sys },
+        { role: "user", content: user },
+      ],
+    });
+  });
 
-  const text = resp.content
-    .filter((b: any) => b.type === "text")
-    .map((b: any) => b.text)
-    .join("");
+  const text = typeof resp.choices?.[0]?.message?.content === "string"
+    ? resp.choices[0].message.content
+    : "";
 
   const jsonMatch = text.match(/\{[\s\S]*\}/);
   if (!jsonMatch) {
@@ -481,7 +493,7 @@ export async function ingestGmailInbox(opts?: {
     try {
       const claim: any = await db.execute(sql`
         INSERT INTO inbox_classifications (tenant_id, inbox_message_id, message_id_external, kind, confidence, summary, routed_to, classifier_model)
-        VALUES (${tenantId}, ${storeResult.id}, ${id}, ${classification.kind}, ${classification.confidence}, ${classification.summary}, ${JSON.stringify({ kind: "pending" })}::jsonb, ${CLASSIFIER_MODEL})
+        VALUES (${tenantId}, ${storeResult.id}, ${id}, ${classification.kind}, ${classification.confidence}, ${classification.summary}, ${JSON.stringify({ kind: "pending" })}::jsonb, ${resolveInboxClassifierModel()})
         ON CONFLICT (inbox_message_id) DO NOTHING
         RETURNING id
       `);

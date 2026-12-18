@@ -4,7 +4,13 @@ import { ownerOnlyAccess, tenantAccessAllowed } from "./lib/owner-only-access";
 import { buildExperimentGuidance } from "./lib/build-experiment-guidance";
 import { observePreparedHistory } from "./lib/prompt-history-comparison";
 import { DEFAULT_CHAT_MODEL_ID, HIGH_END_WORK_MODEL_ID } from "./chat-model-default";
-import { selectOwnerWorkModel, getFelixExpertLanes } from "./felix-model-policy";
+import {
+  FELIX_DEFAULT_LUNA_MODEL_ID,
+  getFelixDefaultReasoningEffort,
+  getFelixExpertLanes,
+  isFelixLunaDefaultEnabled,
+  selectOwnerWorkModel,
+} from "./felix-model-policy";
 import { resolveFelixExpertLane, withFelixExpertGrant, FelixExpertFailureHistory, withFelixReplitRateLimitRecovery } from "./felix-expert-route";
 import { ownerTenantId } from "./agentic/autonomous-budget";
 import { withRootSpan } from "./lib/agent-trace";
@@ -2898,11 +2904,14 @@ You are replying via WhatsApp. Adapt your style:
     // tensions and ADRs even on a lean tool filter, otherwise doctrine #10 silently breaks.
     "list_open_tensions", "create_tension", "resolve_tension",
     "list_adrs", "create_adr", "supersede_adr",
+    // BWB weight facts: policy-cleared as safe/non-trusted-only in destructive-tool-policy.ts;
+    // keep callable on lean orchestrate rounds so the roster layer does not silently drop it.
+    "record_bwb_weight",
   ];
+  const strictPacketFilter = !!(hasToolFilter && opts?.strictToolFilter === true && opts?.source === "subagent:ceo-orchestrator");
   const routedResult = enableTools
     ? (hasToolFilter
         ? (() => {
-            const strictPacketFilter = opts?.strictToolFilter === true && opts?.source === "subagent:ceo-orchestrator";
             const filterSet = new Set([...opts!.toolFilter!, ...(strictPacketFilter ? [] : LEAN_ALWAYS_INCLUDE)]);
             const filtered = allTools.filter(t => filterSet.has(t.function.name));
             console.log(`[tool-router] Lean filter: ${filtered.length}/${allTools.length} tools (filter: ${opts!.toolFilter!.join(",")})`);
@@ -2913,6 +2922,12 @@ You are replying via WhatsApp. Adapt your style:
           : await routeTools(allTools, chatMessages, { maxTools: MAX_ROUTED_TOOLS_PER_TURN, personaRole: persona?.role, personaId: persona?.id, tenantId: tenantId }))
     : { tools: [], matchedCategories: [], totalAvailable: 0 };
   let availableTools = routedResult.tools.filter(t => !blockedTools.has(t.function.name));
+  if (enableTools && !strictPacketFilter && tenantId === ownerTenantId() &&
+      !blockedTools.has("record_bwb_weight") &&
+      !availableTools.some(t => t.function.name === "record_bwb_weight")) {
+    const bwbWeightTool = allTools.find(t => t.function.name === "record_bwb_weight");
+    if (bwbWeightTool) availableTools = [...availableTools, bwbWeightTool];
+  }
 
   // R58 (Apr 22 2026): Dormancy nudge — surface up to 3 dormant-but-relevant tools
   // alongside the router's normal picks, biased TOWARD unused tools rather than away.
@@ -2965,18 +2980,24 @@ You are replying via WhatsApp. Adapt your style:
         () => resolveFelixExpertLane(expertLanes, 0, (lane) =>
           getClientForModel(lane.modelId, tenantId, {
             providerLane: lane.providerLane, requiresTools: enableTools,
-            meteredOverride: lane.providerLane === "xai",
-            // Only named owner-wallet lanes may reserve paid credits; the
-            // transport still enforces its own opt-in, catalog and spend guards.
-            forbidMeteredFallback: !["meta-direct", "cheaperinference"].includes(lane.providerLane),
+            meteredOverride: lane.providerLane === "xai" ||
+              (lane.providerLane === "openai-api" && lane.modelId === FELIX_DEFAULT_LUNA_MODEL_ID),
+            // Only named owner-wallet / direct Luna lanes may reserve paid credits;
+            // the transport still enforces its own opt-in, kill-switch and spend guards.
+            forbidMeteredFallback: !["meta-direct", "cheaperinference", "openai-api"].includes(lane.providerLane),
           })))
     : null;
+  const felixDefaultLunaActive =
+    persona?.id === 2 &&
+    tenantId === ownerTenantId() &&
+    model === FELIX_DEFAULT_LUNA_MODEL_ID &&
+    isFelixLunaDefaultEnabled();
   let { client: activeClient, actualModelId: activeModelId } = initialExpert
     ? { client: initialExpert.client, actualModelId: initialExpert.modelId }
     : await getClientForModel(model, tenantId, {
         requiresTools: enableTools,
         costExemptLane: upRouteActive && model !== "gpt-6-astra" && model !== "claude-fable-5-1" && model !== "claude-fable-5-2" && model !== "gemini-4-carbon",
-        meteredOverride: ownerExplicitPaidOverride,
+        meteredOverride: ownerExplicitPaidOverride || felixDefaultLunaActive,
         explicitOwnerSelection: ownerExplicitPaidOverride,
         platformAdminVerified: false,
       });
@@ -3355,6 +3376,16 @@ Never hide failures behind vague language. The user trusts you because you're tr
       messages: apiMessages,
       max_completion_tokens: getRoutedMaxOutputTokens(currentRegistryModelId, activeModelId),
     };
+    const felixReasoningEffort =
+      expertLanes?.[expertLaneIndex]?.reasoningEffort ??
+      getFelixDefaultReasoningEffort(currentRegistryModelId, {
+        tenantId,
+        ownerTenantId: ownerTenantId(),
+        personaId: persona?.id ?? null,
+      });
+    if (felixReasoningEffort && createParams.reasoning_effort === undefined) {
+      createParams.reasoning_effort = felixReasoningEffort;
+    }
     try {
       const traced = provenanceFrameForContext({
         messages: apiMessages, priorBlocks: contextProvenanceBlocks,
@@ -3463,8 +3494,9 @@ Never hide failures behind vague language. The user trusts you because you're tr
             () => resolveFelixExpertLane(expertLanes, expertLaneIndex + 1, (lane) =>
               getClientForModel(lane.modelId, tenantId, {
                 providerLane: lane.providerLane, requiresTools: useTools,
-                meteredOverride: lane.providerLane === "xai",
-                forbidMeteredFallback: !["meta-direct", "cheaperinference"].includes(lane.providerLane),
+                meteredOverride: lane.providerLane === "xai" ||
+                  (lane.providerLane === "openai-api" && lane.modelId === FELIX_DEFAULT_LUNA_MODEL_ID),
+                forbidMeteredFallback: !["meta-direct", "cheaperinference", "openai-api"].includes(lane.providerLane),
               })));
         } catch (resolutionError) {
           throw expertFailureHistory?.toExhaustedError() ?? resolutionError;
@@ -3475,6 +3507,11 @@ Never hide failures behind vague language. The user trusts you because you're tr
         currentRegistryModelId = next.registryModelId;
         createParams.model = next.modelId;
         createParams.max_completion_tokens = getRoutedMaxOutputTokens(next.registryModelId, next.modelId);
+        if (expertLanes[next.index].reasoningEffort) {
+          createParams.reasoning_effort = expertLanes[next.index].reasoningEffort;
+        } else {
+          delete createParams.reasoning_effort;
+        }
         console.warn(`[felix-expert] ${conversationId}: ${failedLane?.providerLane} failed; continuing with ${expertLanes[next.index].providerLane}`);
         continue overflow_retry;
       }

@@ -1,6 +1,7 @@
 import { storage } from "./storage";
 import { logSilentCatch } from "./lib/silent-catch";
-import { replitOpenai } from "./providers";
+import { getClientForModel, replitOpenai } from "./providers";
+import { getWorkingJobModelId } from "./chat-model-default";
 import { generateEmbedding, cosineSimilarity, keywordSimilarity } from "./embeddings";
 import { classifyMemoryCategory, linkRelatedMemories } from "./memory-graph";
 import { db } from "./db";
@@ -62,9 +63,13 @@ async function findSimilarMemories(fact: string, personaId?: number | null, tena
 
 // Cache judgments only, never memory reads/actions. Both callers still select
 // current active memories and apply the existing similarity/confidence gates.
-const relationshipClassifier = createMemoryRelationshipClassifier(async ({ newFact, existingFact }) => {
-  const resp = await replitOpenai.chat.completions.create({
-    model: MEMORY_RELATION_MODEL,
+const relationshipClassifier = createMemoryRelationshipClassifier(async ({ newFact, existingFact, tenantId }) => {
+  const targetModel = getWorkingJobModelId("gpt-5.4");
+  const resolved = targetModel === "gpt-5.4"
+    ? { client: replitOpenai, actualModelId: "gpt-5.4" }
+    : await getClientForModel(targetModel, tenantId);
+  const resp = await resolved.client.chat.completions.create({
+    model: resolved.actualModelId,
     messages: [
       { role: "system", content: MEMORY_RELATION_PROMPT },
       { role: "user", content: `Existing fact: "${existingFact}"\nNew fact: "${newFact}"` },

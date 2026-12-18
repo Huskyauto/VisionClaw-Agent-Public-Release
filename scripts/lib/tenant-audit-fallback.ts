@@ -202,3 +202,48 @@ export async function resumeAuditUnits<T>(ports: {
   }
   return Object.values(ports.pending.completed).flatMap(r => r.findings);
 }
+
+/**
+ * Post-exhaustion capped GPT-6 Luna fallback wrapper for the 5-lane tenant
+ * isolation audit ladder. All 5 configured non-Luna audit routes run first;
+ * only after `AuditProvidersExhausted` is thrown does this run at most one
+ * capped `gpt-6-luna` attempt ($0.25/day default cap) and record the outcome
+ * in `jobState`. Rollback via `SCHEDULED_LUNA_FALLBACK_DISABLED=1` or
+ * `OPENAI_GPT_6_LUNA_DISABLED=1`.
+ */
+export async function runAuditFallbackWithLuna<T>(
+  ports: Parameters<typeof runAuditFallback<T>>[0],
+  luna: {
+    jobId?: string;
+    day: string;
+    dailyCapUsd?: number;
+    estimatedCostUsd: number;
+    jobState: import("../../server/lib/scheduled-luna-fallback").ScheduledLunaFallbackJobState;
+    recordState?: (record: import("../../server/lib/scheduled-luna-fallback").ScheduledLunaFallbackRecord) => void | Promise<void>;
+    invokeLuna: () => Promise<{ value: T; costUsd: number }>;
+    env?: Record<string, string | undefined>;
+    now?: () => Date;
+  },
+): Promise<T> {
+  try {
+    return await runAuditFallback(ports);
+  } catch (err) {
+    if (!(err instanceof AuditProvidersExhausted)) throw err;
+    const { runCappedScheduledLunaFallback, DEFAULT_SCHEDULED_LUNA_DAILY_CAP_USD } = await import(
+      "../../server/lib/scheduled-luna-fallback"
+    );
+    const res = await runCappedScheduledLunaFallback<T>({
+      jobId: luna.jobId ?? "tenant-isolation-audit",
+      day: luna.day,
+      dailyCapUsd: luna.dailyCapUsd ?? DEFAULT_SCHEDULED_LUNA_DAILY_CAP_USD,
+      estimatedCostUsd: luna.estimatedCostUsd,
+      state: luna.jobState,
+      recordState: luna.recordState,
+      invokeLuna: luna.invokeLuna,
+      env: luna.env,
+      now: luna.now,
+    });
+    if (res.ok && res.value !== undefined) return res.value;
+    throw err;
+  }
+}

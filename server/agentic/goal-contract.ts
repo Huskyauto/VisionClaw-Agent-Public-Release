@@ -1,5 +1,6 @@
 import { runLlmTask } from "../llm-task";
 import { logSilentCatch } from "../lib/silent-catch";
+import { isGpt6LunaDisabled } from "../lib/gpt-6-luna";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Goal Contract (Agentic Loop Architecture Spec — Layer 1, June 2026)
@@ -42,8 +43,29 @@ export interface GoalContract {
   derivedBy: "llm" | "default";
 }
 
-export const COMPLETION_EVALUATOR_MODEL =
-  process.env.COMPLETION_EVALUATOR_MODEL || "gemini-2.5-flash";
+export const LEGACY_COMPLETION_EVALUATOR_MODEL = "gemini-2.5-flash";
+
+/**
+ * Owner-controlled one-switch rollback for completion/evaluator grading.
+ * Unset (default) runs completion grading on `gpt-6-luna`; exact
+ * `EVALUATOR_LUNA_DEFAULT_DISABLED=1` restores `gemini-2.5-flash`.
+ * Explicit `COMPLETION_EVALUATOR_MODEL` env override still takes precedence.
+ */
+export function isEvaluatorLunaDefaultEnabled(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return env.EVALUATOR_LUNA_DEFAULT_DISABLED !== "1" && !isGpt6LunaDisabled(env);
+}
+
+export function resolveCompletionEvaluatorModel(
+  env: Record<string, string | undefined> = process.env,
+): string {
+  const explicit = env.COMPLETION_EVALUATOR_MODEL?.trim();
+  if (explicit) return explicit;
+  return isEvaluatorLunaDefaultEnabled(env) ? "gpt-6-luna" : LEGACY_COMPLETION_EVALUATOR_MODEL;
+}
+
+export const COMPLETION_EVALUATOR_MODEL = resolveCompletionEvaluatorModel();
 
 // Ordered fallback judges (cheap, structurally distinct, different providers) used
 // ONLY when the configured evaluator model collides with a worker model in the run.
@@ -65,24 +87,28 @@ const COMPLETION_EVALUATOR_FALLBACK_MODELS = [
  * the configured evaluator with `collided:true` so the caller can surface that the
  * distinctness invariant could not be upheld. Deterministic, never throws.
  */
-export function pickDistinctJudgeModel(workerModels: string[] = []): {
+export function pickDistinctJudgeModel(
+  workerModels: string[] = [],
+  env: Record<string, string | undefined> = process.env,
+): {
   model: string;
   collided: boolean;
 } {
+  const configuredEvaluator = resolveCompletionEvaluatorModel(env);
   const workers = new Set(
     (workerModels || [])
       .filter(m => typeof m === "string" && m.trim())
       .map(m => m.trim().toLowerCase()),
   );
-  if (!workers.has(COMPLETION_EVALUATOR_MODEL.toLowerCase())) {
-    return { model: COMPLETION_EVALUATOR_MODEL, collided: false };
+  if (!workers.has(configuredEvaluator.toLowerCase())) {
+    return { model: configuredEvaluator, collided: false };
   }
   for (const cand of COMPLETION_EVALUATOR_FALLBACK_MODELS) {
     if (!workers.has(cand.toLowerCase())) return { model: cand, collided: false };
   }
   // Every candidate is also a worker — cannot guarantee distinctness. Keep the
   // configured judge (fail-open: never block a finished run) but flag the collision.
-  return { model: COMPLETION_EVALUATOR_MODEL, collided: true };
+  return { model: configuredEvaluator, collided: true };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

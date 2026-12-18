@@ -6,7 +6,7 @@ import { v4 as uuid } from "uuid";
 import { executeTool } from "./tools";
 import { executeCommand } from "./exec-tool";
 import { ADMIN_TENANT_ID } from "./auth";
-import yaml from "js-yaml";
+import * as yaml from "js-yaml";
 
 const STATE_DIR = path.join(process.cwd(), "data", "lobster-state");
 const WORKFLOWS_DIR = path.join(process.cwd(), "data", "lobster-workflows");

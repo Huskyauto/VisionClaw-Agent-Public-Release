@@ -170,7 +170,8 @@ export async function classifyReplyRich(args: {
   if (pre) return { category: pre, via: "rules" };
   try {
     const { getClientForModel } = await import("../providers");
-    const { client, actualModelId } = await getClientForModel("gpt-5.4", args.tenantId);
+    const { getWorkingJobModelId } = await import("../chat-model-default");
+    const { client, actualModelId } = await getClientForModel(getWorkingJobModelId("gpt-5.4"), args.tenantId);
     const resp = await client.chat.completions.create({
       model: actualModelId,
       messages: [

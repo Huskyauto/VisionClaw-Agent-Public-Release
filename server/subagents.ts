@@ -1,6 +1,12 @@
 import { storage } from "./storage";
 import { processMessage, type ChatEngineResult } from "./chat-engine";
 import { getModelForTierAsync, getMultimodalModelsForTier, isModelMultimodal } from "./providers";
+import {
+  getSubagentDefaultModelId,
+  isSubagentLunaDefaultEnabled,
+  LEGACY_SUBAGENT_FALLBACK_MODEL_ID,
+} from "./chat-model-default";
+import { isGpt6LunaDisabled } from "./lib/gpt-6-luna";
 import { logSilentCatch } from "./lib/silent-catch";
 import {
   createSubagentRunAccess,
@@ -328,10 +334,14 @@ async function _spawnSubagentImpl(params: {
 
   if (!model || model === "auto") {
     const taskAnalysis = resolveSubagentTier(params.task, persona?.costTier);
-    try {
-      model = await getModelForTierAsync(taskAnalysis.tier);
-    } catch {
-      model = parentConv.model || "gemini-2.5-flash";
+    if (isSubagentLunaDefaultEnabled() && !isGpt6LunaDisabled()) {
+      model = getSubagentDefaultModelId();
+    } else {
+      try {
+        model = await getModelForTierAsync(taskAnalysis.tier);
+      } catch {
+        model = parentConv.model || LEGACY_SUBAGENT_FALLBACK_MODEL_ID;
+      }
     }
 
     if (taskAnalysis.needsMultimodal && !isModelMultimodal(model)) {
@@ -350,7 +360,7 @@ async function _spawnSubagentImpl(params: {
     console.log(`[subagent] Auto-selected: task="${params.task.slice(0, 50)}..." → tier=${taskAnalysis.tier}, model=${model}, thinking=${thinkingLevel}, multimodal=${taskAnalysis.needsMultimodal}`);
   }
 
-  if (!model) model = parentConv.model || "gemini-2.5-flash";
+  if (!model) model = parentConv.model || getSubagentDefaultModelId();
 
   const childConv = await storage.createConversation({
     title: `[Subagent] ${label}: ${params.task.slice(0, 60)}`,
@@ -549,12 +559,31 @@ async function verifyAndMaybeRetry(run: SubagentRun, timeoutMs: number): Promise
       logSilentCatch("server/subagents.ts", e);
     }
 
+    const workProducts = [
+      ...tools
+        .map(t => {
+          const raw = typeof t?.output === "string"
+            ? t.output
+            : t?.output !== undefined && t?.output !== null
+              ? JSON.stringify(t.output)
+              : "";
+          const trimmed = raw.trim();
+          return trimmed.length > 0 ? { name: `tool:${t.name}`, content: trimmed.slice(0, 4000) } : null;
+        })
+        .filter((wp): wp is { name: string; content: string } => wp !== null)
+        .slice(0, 8),
+      ...(typeof run.result === "string" && run.result.trim().length >= 80
+        ? [{ name: "subagent-output", content: run.result.trim().slice(0, 4000) }]
+        : []),
+    ];
+
     const verdict = await evaluateCompletion(
       contract,
       {
         steps,
         summarySnippet: (run.result || "").slice(0, 2000),
         deliverableLinks: extractDeliverableLinks(run.result || ""),
+        ...(workProducts.length > 0 ? { workProducts } : {}),
         elapsedMs: (run.finishedAt || Date.now()) - run.createdAt,
         workerModels: run.model ? [run.model] : undefined,
         consequentialActions,

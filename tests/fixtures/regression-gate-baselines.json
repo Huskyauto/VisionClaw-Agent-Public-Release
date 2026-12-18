@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "policy": "Baselines are updated ONLY via deliberate, human-reviewed commits with an accompanying entry in docs/regression-gate-baselines.md. The regression-gate runner NEVER auto-updates this file.",
+  "capturedAt": "2026-12-17T00:00:00Z",
+  "jury": {
+    "combinedSha256": "3bdcded83938adea8aad216a6064195a4f829a6e0629bacb0e6bc5d1778dad78",
+    "sections": [
+      {
+        "id": "moa-frontier-and-pools",
+        "file": "server/moa.ts",
+        "startMarker": "const DEFAULT_FRONTIER_LANES: readonly FrontierLaneSpec[] = [",
+        "endBeforeMarker": "export function defaultAggregatorSpecForTenant(",
+        "sha256": "9e88aa4f02fbcf281e784417329e4aea435240e5c2a98428ebead693d20b5132",
+        "bytes": 5175
+      },
+      {
+        "id": "subscription-jury-recovery-backups",
+        "file": "server/lib/subscription-jury-recovery.ts",
+        "startMarker": "export const JURY_BACKUPS: readonly ProposerCallSpec[] = [",
+        "endBeforeMarker": "function available(",
+        "sha256": "b25b9e616b8493fb28e2c8d0904742d0666f05ede66cac03718b8a87baeaf69b",
+        "bytes": 1508
+      },
+      {
+        "id": "business-report-paid-jury-seats",
+        "file": "server/lib/business-report-paid-jury.ts",
+        "startMarker": "export const REPORT_PAID_SEATS: ProposerCallSpec[] = [",
+        "endBeforeMarker": "export async function runPaidReportJury(",
+        "sha256": "42b75009f892adfb0b64659ab3a74098be062129dd0e5d08b7a6de906d571a5a",
+        "bytes": 244
+      }
+    ]
+  },
+  "bwbWeeklyRecap": {
+    "combinedSha256": "849dc53192a0ea27b95f67eafe4cfa3945f3b50b923dd0217f15a914c3047720",
+    "files": [
+      {
+        "file": ".agents/skills/bwb-weekly-recap/SKILL.md",
+        "sha256": "12b13bd68ffe8c2916703858609ee5ec95e320bc714b5577bb793abd3c3ce7f9",
+        "bytes": 41423
+      },
+      {
+        "file": ".agents/skills/bwb-weekly-recap/pipeline-reference.md",
+        "sha256": "571908ace3bf89af01261fef1b0438a30063f73081c008eb7e94c95ba7c2ba2c",
+        "bytes": 30369
+      },
+      {
+        "file": "scripts/build-bwb-weekly.ts",
+        "sha256": "f9d3563b1d9d04989046a8fb281dcc4e371d2e724a3fc76974b19213a14d3fc5",
+        "bytes": 77058
+      }
+    ]
+  },
+  "routeCensusBaseline": {
+    "suite": "tests/security/route-census.test.ts",
+    "failingTest": "in-scope endpoint count is conserved (pure moves must not change the total)",
+    "expectedActualCount": 851,
+    "expectedFixtureCount": 850
+  },
+  "knownFullSuiteFailures": {
+    "totalSuites": 3,
+    "totalTests": 4,
+    "suites": {
+      "tests/unit/profundo-background-fallback.test.ts": [
+        "a Profundo-selected model cannot become a metered fallback from the global switch alone",
+        "later routing honors Profundo's health window and resumes normally after recovery"
+      ],
+      "tests/safety/no-silent-catch.test.ts": [
+        "no empty catch blocks in server/ (silent error swallowing)"
+      ],
+      "tests/security/route-census.test.ts": [
+        "in-scope endpoint count is conserved (pure moves must not change the total)"
+      ]
+    }
+  }
+}

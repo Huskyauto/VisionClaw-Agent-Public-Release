@@ -158,7 +158,7 @@ export async function runSharedCompletionBudget(request: Request, injected?: Dep
   if (request.nativeVision && !nativeVision) throw new Error("Native vision has no verified model context bound");
   const hasVision = (value: any): boolean => !!value && typeof value === "object" &&
     (["image_url", "input_image"].includes(value.type) || Object.values(value).some(hasVision));
-  const openaiVision = ["gpt-5.4", "openai/gpt-5.4"].includes(model.replace(/-\d{8}$/, "")) &&
+  const openaiVision = ["gpt-5.4", "openai/gpt-5.4", "gpt-6-luna", "openai/gpt-6-luna"].includes(model.replace(/-\d{8}$/, "")) &&
     ["llm.openai", "llm.openrouter"].includes(provider.split(":")[0]) && hasVision(params);
   const input = inputBound(params, nativeVision, openaiVision);
   const signature = operationSignature(params);

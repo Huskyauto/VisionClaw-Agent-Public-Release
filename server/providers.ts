@@ -63,6 +63,9 @@ import {
   markHydrogenUnavailable,
 } from "./lib/gemini-hydrogen";
 import { GPT_62_TIMEOUT_MS, createGpt62Completion, gpt62Ready, isGpt62Model } from "./lib/gpt-6-2";
+import { GPT_63_TIMEOUT_MS, createGpt63Completion, gpt63Ready, isGpt63Model } from "./lib/gpt-6-3";
+import { isGpt6LunaDisabled, isGpt6LunaModel, wrapGpt6LunaClient } from "./lib/gpt-6-luna";
+import { FELIX_GPT_63_MODEL_ID, getActiveFelixGpt63Grant, recordFelixGpt63Audit } from "./lib/felix-gpt-6-3-grant";
 import { createGlm54Completion, Glm54PreDispatchDenied } from "./lib/glm-5-4";
 // R94 SECURITY — static import (tsx/ESM does NOT define `require`; the previous
 // dynamic require() silently threw and made every cost lookup fall back to ADMIN).
@@ -676,7 +679,7 @@ export function providerLaneCanServeModel(lane: ProviderLane, modelId: string): 
     case "replit":
       return modelId === "gpt-5.4";
     case "openai-api":
-      return modelId === "gpt-5.4";
+      return modelId === "gpt-5.4" || isGpt6LunaModel(modelId);
     case "openference":
       return !!OPENFERENCE_MODEL_MAP[modelId];
     case "opencode-go":
@@ -1697,6 +1700,26 @@ async function getPinnedProviderLane(
     return { client: closedClient, actualModelId };
   }
   if (lane === "openai-api") {
+    if (isGpt6LunaModel(modelId)) {
+      if (isGpt6LunaDisabled()) {
+        throw new Error("GPT-6 Luna is disabled (OPENAI_GPT_6_LUNA_DISABLED=1)");
+      }
+      if (meteredOverride !== true && !meteredLlmEnabled()) {
+        throw new Error("[providers] pinned direct OpenAI lane for gpt-6-luna requires metered authorization");
+      }
+      const key = process.env.OPENAI_API_KEY?.trim();
+      if (!key || !isProviderHealthy(lane) || !isProviderHealthy("openai")) {
+        throw new Error("[providers] pinned direct OpenAI lane unavailable for gpt-6-luna");
+      }
+      const costTenant = typeof tenantId === "number" && tenantId > 0 ? tenantId : ADMIN_TENANT_ID_FALLBACK;
+      const client = wrapClientWithParamAdaptation(new OpenAI({
+        apiKey: key, baseURL: "https://api.openai.com/v1", maxRetries: 0, timeout: 120_000,
+      }));
+      return {
+        client: wrapGpt6LunaClient(wrapClientWithCostTracking(client, modelId, costTenant, "llm.openai")),
+        actualModelId: modelId,
+      };
+    }
     if (tenantId !== ADMIN_TENANT_ID_FALLBACK || meteredOverride !== true ||
         !(hasIncomeOpenaiApiGrant(tenantId, modelId) || hasOwnerJuryApiGrant(tenantId, lane, modelId))) {
       throw new Error("[providers] direct OpenAI requires a scoped owner jury grant");
@@ -1879,6 +1902,9 @@ export async function getClientForModel(
     allowMeteredFallback?: boolean;
   },
 ): Promise<{ client: OpenAI; actualModelId: string }> {
+  if (isGpt6LunaModel(modelId) && isGpt6LunaDisabled()) {
+    throw new Error("GPT-6 Luna is disabled (OPENAI_GPT_6_LUNA_DISABLED=1)");
+  }
   if (isGpt62Model(modelId)) {
     const admin = (await import("./auth")).ADMIN_TENANT_ID;
     if (tenantId !== admin || options?.explicitOwnerSelection !== true ||
@@ -1909,6 +1935,131 @@ export async function getClientForModel(
       observeOverrun: budget.retainAggregateAiObservedOverrun,
       estimate: ledger.estimateCostUsd,
       record: ledger.recordCost,
+    });
+    return { client: { chat: { completions: { create } } } as unknown as OpenAI, actualModelId: modelId };
+  }
+
+  if (isGpt63Model(modelId)) {
+    const admin = (await import("./auth")).ADMIN_TENANT_ID;
+    const felixGrant = typeof tenantId === "number" ? getActiveFelixGpt63Grant(tenantId) : null;
+    const hasOwnerDirectAuth =
+      tenantId === admin &&
+      options?.explicitOwnerSelection === true &&
+      options?.platformAdminVerified === true &&
+      options?.meteredOverride === true;
+    const hasFelixGrantAuth =
+      felixGrant !== null &&
+      modelId === FELIX_GPT_63_MODEL_ID &&
+      tenantId === admin;
+    if ((!hasOwnerDirectAuth && !hasFelixGrantAuth) ||
+        options?.providerLane || options?.costExemptLane || options?.forbidMeteredFallback ||
+        options?.allowMeteredFallback === false ||
+        (currentTenantId() !== null && currentTenantId() !== tenantId)) {
+      if (felixGrant && !hasOwnerDirectAuth) {
+        await recordFelixGpt63Audit({
+          event: "grant_rejected",
+          timestamp: new Date().toISOString(),
+          tenantId: tenantId ?? null,
+          personaId: felixGrant.personaId,
+          callerIdentity: felixGrant.callerIdentity,
+          purpose: felixGrant.purpose,
+          workRef: felixGrant.workRef,
+          grantId: felixGrant.grantId,
+          model: modelId,
+          reason: "invalid_lane_or_tenant_context",
+          detail: "GPT-6.3 requires the direct owner lane and matching owner tenant context",
+        }, felixGrant.auditSink);
+      }
+      throw new Error("GPT-6.3 requires explicit owner selection and paid access");
+    }
+    const verifiedTenantId = admin;
+    if (!gpt63Ready()) {
+      if (felixGrant && !hasOwnerDirectAuth) {
+        await recordFelixGpt63Audit({
+          event: "grant_rejected",
+          timestamp: new Date().toISOString(),
+          tenantId: verifiedTenantId,
+          personaId: felixGrant.personaId,
+          callerIdentity: felixGrant.callerIdentity,
+          purpose: felixGrant.purpose,
+          workRef: felixGrant.workRef,
+          grantId: felixGrant.grantId,
+          model: modelId,
+          reason: process.env.OPENAI_GPT_63_DISABLED === "1" ? "kill_switch_disabled" : "api_key_unavailable",
+          detail: "GPT-6.3 is disabled or its direct OpenAI credential is unavailable",
+        }, felixGrant.auditSink);
+      }
+      throw new Error("GPT-6.3 is disabled or its direct OpenAI credential is unavailable");
+    }
+    const [budget, ledger] = await Promise.all([
+      import("./agentic/aggregate-ai-spend-budget"), import("./agentic/cost-ledger"),
+    ]);
+    const sdk = new OpenAI({
+      apiKey: process.env.OPENAI_API_KEY!.trim(), baseURL: "https://api.openai.com/v1",
+      maxRetries: 0, timeout: GPT_63_TIMEOUT_MS,
+    });
+    const useFelixGrant = hasFelixGrantAuth && !hasOwnerDirectAuth;
+    const create = createGpt63Completion(modelId, verifiedTenantId, {
+      checkAccess: () => {
+        if (currentTenantId() !== verifiedTenantId || !gpt63Ready()) {
+          throw new Error("GPT-6.3 requires the current owner tenant and enabled direct OpenAI access");
+        }
+        if (useFelixGrant) {
+          const active = getActiveFelixGpt63Grant(verifiedTenantId);
+          if (!active || active.grantId !== felixGrant!.grantId) {
+            throw new Error("GPT-6.3 Felix grant scope is no longer active");
+          }
+        }
+        options?.beforeRestrictedDispatch?.();
+      },
+      create: sdk.chat.completions.create.bind(sdk.chat.completions),
+      reserve: budget.reserveAggregateAiSpend,
+      settle: budget.settleAggregateAiSpend,
+      observeOverrun: budget.retainAggregateAiObservedOverrun,
+      estimate: ledger.estimateCostUsd,
+      record: (entry) => ledger.recordCost(useFelixGrant ? { ...entry, personaId: felixGrant!.personaId } : entry),
+      ...(useFelixGrant ? {
+        onDispatched: (info) => recordFelixGpt63Audit({
+          event: "grant_dispatched",
+          timestamp: new Date().toISOString(),
+          tenantId: verifiedTenantId,
+          personaId: felixGrant!.personaId,
+          callerIdentity: felixGrant!.callerIdentity,
+          purpose: felixGrant!.purpose,
+          workRef: felixGrant!.workRef,
+          grantId: felixGrant!.grantId,
+          model: info.model,
+          tokensIn: info.tokensIn,
+          tokensOut: info.tokensOut,
+          cachedTokensIn: info.cachedTokensIn,
+          cacheWriteTokens: info.cacheWriteTokens,
+          reservedCostCents: info.reservedCostCents,
+          reservedCostUsd: Number((info.reservedCostCents / 100).toFixed(4)),
+          actualCostCents: info.actualCostCents,
+          actualCostUsd: Number(info.actualCostUsd.toFixed(6)),
+        }, felixGrant!.auditSink),
+        onRejected: (info) => recordFelixGpt63Audit({
+          event: "grant_rejected",
+          timestamp: new Date().toISOString(),
+          tenantId: verifiedTenantId,
+          personaId: felixGrant!.personaId,
+          callerIdentity: felixGrant!.callerIdentity,
+          purpose: felixGrant!.purpose,
+          workRef: felixGrant!.workRef,
+          grantId: felixGrant!.grantId,
+          model: modelId,
+          reason: info.stage === "reserve" && /daily_cap|cap|budget|exhaust/i.test(info.reason)
+            ? "cap_exhausted"
+            : info.stage === "access" && process.env.OPENAI_GPT_63_DISABLED === "1"
+              ? "kill_switch_disabled"
+              : `${info.stage}_rejected`,
+          detail: info.reason,
+          reservedCostCents: info.reservedCostCents,
+          reservedCostUsd: info.reservedCostCents !== undefined
+            ? Number((info.reservedCostCents / 100).toFixed(4))
+            : undefined,
+        }, felixGrant!.auditSink),
+      } : {}),
     });
     return { client: { chat: { completions: { create } } } as unknown as OpenAI, actualModelId: modelId };
   }
@@ -2228,6 +2379,9 @@ export async function getClientForModel(
       model = canonical;
     }
   }
+  if (isGpt6LunaModel(modelId) && isGpt6LunaDisabled()) {
+    throw new Error("GPT-6 Luna is disabled (OPENAI_GPT_6_LUNA_DISABLED=1)");
+  }
 
   // Strict lane pins are intentionally resolved before every generic fallback.
   // A frontier seat that asks for Profundo must fail as that seat when Profundo
@@ -2528,7 +2682,7 @@ export async function getClientForModel(
   // intentionally NOT eligible (Gemini has no programmatic subscription; see the
   // note on preferOAuthSubscriptions). Anthropic/Claude uses the Claude Runner
   // bridge above, not this lane.
-  if (preferOAuthSubscriptions()) {
+  if (preferOAuthSubscriptions() && !isGpt6LunaModel(modelId)) {
     const preferredSub = await trySubscriptionAuth(model.provider, tenantId);
     if (preferredSub) {
       console.log(`[providers] ${model.provider}/${modelId} → OAuth subscription (preferred — flat-rate plan, not per-token API billing)`);
@@ -2536,11 +2690,16 @@ export async function getClientForModel(
     }
   }
 
+  const wrapDirectClient = (c: OpenAI): OpenAI => {
+    const tracked = wrapClientWithCostTracking(c, actualModelId, costTenant, provLabel);
+    return isGpt6LunaModel(actualModelId) ? wrapGpt6LunaClient(tracked) : tracked;
+  };
+
   const tenantKey = tenantId ? await storage.getTenantProviderKey(tenantId, model.provider) : null;
   if (tenantKey?.api_key) {
     console.log(`[providers] ${model.provider}/${modelId} → tenant direct key (priority lane)`);
     const c = getUserClient(model.provider, decryptApiKey(tenantKey.api_key));
-    return { client: wrapClientWithCostTracking(c, actualModelId, costTenant, provLabel), actualModelId };
+    return { client: wrapDirectClient(c), actualModelId };
   }
 
   const providerKey = await storage.getProviderKey(model.provider);
@@ -2553,7 +2712,7 @@ export async function getClientForModel(
   if (dbKeyValid && dbKey) {
     console.log(`[providers] ${model.provider}/${modelId} → DB direct key (priority lane)`);
     const c = getUserClient(model.provider, dbKey);
-    return { client: wrapClientWithCostTracking(c, actualModelId, costTenant, provLabel), actualModelId };
+    return { client: wrapDirectClient(c), actualModelId };
   }
 
   if (dbKey && !dbKeyValid) {
@@ -2569,7 +2728,7 @@ export async function getClientForModel(
       const c = model.provider === "openrouter"
         ? wrapOpenRouterFreePromoSafety(getUserClient(model.provider, envKey), actualModelId)
         : getUserClient(model.provider, envKey);
-      return { client: wrapClientWithCostTracking(c, actualModelId, costTenant, provLabel), actualModelId };
+      return { client: wrapDirectClient(c), actualModelId };
     }
   }
 
@@ -2962,6 +3121,7 @@ export async function getModelForTierAsync(
   // are owner-only; other tenants must supply their own provider credential.
   // GPT-6 Luna is the bounded cheap fallback; Sol remains explicit-only.
   if (meteredLlmEnabled() && options?.allowMeteredFallback === true && tenantId) for (const c of candidates) {
+    if (isGpt6LunaModel(c.model) && isGpt6LunaDisabled()) continue;
     if (c.provider === "anthropic") {
       if (isClaudeRunnerAvailable()) {
         logAutoRoute(tier, c.model, "Claude Runner (fallback)");
@@ -3020,6 +3180,7 @@ export async function getAvailableModels(): Promise<ModelInfo[]> {
   return MODEL_REGISTRY.filter(
     (m) =>
       (m.id === HYDROGEN_MODEL ? hasGeminiHydrogenKey() : enabledProviders.has(m.provider)) &&
+      !(isGpt6LunaModel(m.id) && isGpt6LunaDisabled()) &&
       !RETIRED_MODEL_IDS.has(m.id) &&
       !isSyntheticEvaluationModel(m.id) &&
       !isOwnerOnlyFinalDecisionModel(m.id),
@@ -3066,7 +3227,9 @@ export async function getAvailableModelsForTenant(tenantId: number, isAdmin: boo
     (m) =>
       (m.id === HYDROGEN_MODEL ? tenantId === ADMIN_TENANT_ID_FALLBACK && isAdmin && hasGeminiHydrogenKey() :
         isGpt62Model(m.id) ? tenantId === 1 && isAdmin && gpt62Ready() :
+        isGpt63Model(m.id) ? tenantId === 1 && isAdmin && gpt63Ready() :
         m.id === FABLE_52_MODEL ? fable52Ready : enabledProviders.has(m.provider)) &&
+      !(isGpt6LunaModel(m.id) && isGpt6LunaDisabled()) &&
       (!["cheaperinference", "mammouth", "meta-direct"].includes(m.provider) || (tenantId === 1 && isAdmin)) &&
       !RETIRED_MODEL_IDS.has(m.id) &&
       !isSyntheticEvaluationModel(m.id) &&

@@ -102,7 +102,8 @@ test("development smoke read-backs a review without invoking a model", async () 
   const result = await runReview(1, { smoke: true }, {
     store, now: () => new Date("2026-11-26T14:00:00Z"),
     drive: {
-      list: async folder => ({ files: folder === state.cursor.root ? [{ id: "f1", name: filename, mimeType: "text/markdown" }] : [] }),
+      findFolder: async (_parent: string, name: string) => name.length === 7 ? "month" : "today",
+      list: async folder => ({ files: folder === state.cursor.root || folder === "today" ? [{ id: "f1", name: filename, mimeType: "text/markdown" }] : [] }),
       read: async () => report(), dateFolder: async () => "day", allocate: async () => "output",
       deliver: async () => { delivered = true; },
     },
@@ -232,6 +233,7 @@ test("folder lookup failure recovers the prepared review without another synthes
   try {
     const deps: any = { store, now,
       drive: {
+        findFolder: async () => undefined,
         list: async () => ({ files: [{ id: "f", name: filename, mimeType: "text/markdown" }] }),
         read: async () => report(),
         dateFolder: async () => { assert.ok(saved, "synthesis must be durable before folder I/O"); if (++folderAttempts === 1) throw new Error("folder unavailable"); return "day"; },
@@ -326,6 +328,7 @@ function lifecycleFixture() {
   const agents = ["muse-spark", "grok-bot", "instinct-bot", "cue-bot", "claude"];
   const files = agents.map(agent => ({ id: agent, name: filename.replace("muse-spark", agent), mimeType: "text/markdown" }));
   const drive = {
+    findFolder: async (_parent: string, name: string) => name,
     list: async () => ({ files }), read: async (file: any) => report().replaceAll("muse-spark", file.id),
     dateFolder: async () => "day", allocate: async () => "output", deliver: async () => {},
   };
@@ -358,6 +361,33 @@ test("scheduled provider rejection persists delayed recovery instead of strandin
     assert.equal(failures, 0);
     assert.equal(f.getSaved(), undefined, "rejection is not a completed review");
   } finally { process.env.NODE_ENV = previous; }
+});
+
+test("scheduled synthesis upstream 503 enters bounded recovery retry instead of terminating the day", async () => {
+  const f = lifecycleFixture();
+  let failures = 0;
+  f.store.deferRejected = async (token: string, attempts: any, delay: number) =>
+    deferRejectedSynthesis(f.state, token, attempts, delay);
+  f.store.fail = async () => { failures++; };
+  const previous = process.env.NODE_ENV; process.env.NODE_ENV = "production";
+  try {
+    const result = await runReview(1, { scheduled: true }, {
+      ...f,
+      synthesize: async () => {
+        throw new SynthesisRejected([
+          { lane: "replit", outcome: "rejected_503", model: "gpt-5.4", origin: "upstream_http_503" },
+          { lane: "profundo", outcome: "unavailable_before_dispatch" },
+        ]);
+      },
+    });
+    assert.equal(result.status, "waiting_provider_retry");
+    assert.equal(f.state.recovery?.day, "2026-11-26");
+    assert.equal(f.state.recovery?.rounds, 1);
+    assert.equal(f.state.recovery?.attempts[0]?.outcome, "rejected_503");
+    assert.equal(f.state.active?.rejected, true);
+    assert.equal(failures, 0);
+    assert.equal(f.getSaved(), undefined, "503 rejection enters recovery rather than filing or terminating the day");
+  } finally { if (previous === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previous; }
 });
 
 test("pause during provider preparation prevents the later paid dispatch", async () => {
@@ -484,7 +514,7 @@ async function intakeFixture(files: any[], read: (f: any) => Promise<string>, in
   };
   await runReview(1, { smoke: true }, {
     store, now: () => new Date("2026-11-26T14:00:00Z"),
-    drive: { list: async () => ({ files }), read,
+    drive: { findFolder: async (_parent: string, name: string) => name, list: async () => ({ files }), read,
       dateFolder: async () => "day", allocate: async () => "output", deliver: async () => {} },
   });
   return { state: s, saved: saved! };
@@ -514,6 +544,7 @@ test("today's folder is refreshed ahead of an older completed sweep and its back
   await runReview(1, { smoke: true }, {
     store, now: () => new Date("2026-11-26T14:00:00Z"),
     drive: {
+      findFolder: async (parent: string, name: string) => parent === ROOT && name === "2026-11" ? "month" : parent === "month" && name === "2026-11-26" ? "today" : undefined,
       list: async folder => {
         pages++;
         return { files: folder === ROOT
@@ -528,7 +559,7 @@ test("today's folder is refreshed ahead of an older completed sweep and its back
   });
   assert.ok(saved!.inputs.some(input => input.id === "fresh"), "old backlog cannot hide today's report");
   assert.ok(!saved!.missing.includes("muse-spark"));
-  assert.ok(pages <= LIMITS.pages, "fresh and historical discovery share the existing page budget");
+  assert.ok(pages <= LIMITS.pages + LIMITS.probePages, "the fresh probe spends its own budget; historical discovery keeps the existing page budget");
   assert.ok(s.cursor.pending.some(file => file.id === "old-24"), "historical backlog is retained");
 });
 
@@ -574,4 +605,393 @@ test("the report cap preserves remaining backlog instead of silently dropping ov
   assert.equal(result.saved.inputs.length, 20);
   assert.equal(result.state.cursor.pending.length, 25, "selected files stay pending until the durable completion transaction");
   assert.match(result.saved.markdown, /Backlog:/);
+});
+
+test("findFolder resolves a child folder by exact name without listing siblings", async () => {
+  const queries: string[] = [];
+  const fetcher: any = async (url: string) => {
+    const u = new URL(url);
+    if (u.pathname.endsWith("/files")) {
+      queries.push(u.searchParams.get("q") ?? "");
+      return Response.json({ files: [{ id: "month", name: "2026-11",
+        mimeType: "application/vnd.google-apps.folder", parents: [ROOT] }] });
+    }
+    return Response.json({ id: "month", name: "2026-11", mimeType: "application/vnd.google-apps.folder", parents: [ROOT] });
+  };
+  const drive = await createDrive(1, new AbortController().signal, async fn => fn(), { token: "offline-fixture", fetcher });
+  assert.equal(await drive.findFolder(ROOT, "2026-11"), "month");
+  assert.match(queries[0], /name='2026-11'/);
+  assert.match(queries[0], /mimeType='application\/vnd\.google-apps\.folder'/);
+});
+
+test("findFolder returns undefined when the folder does not exist and rejects duplicates", async () => {
+  const empty = await createDrive(1, new AbortController().signal, async fn => fn(), {
+    token: "offline-fixture",
+    fetcher: async () => Response.json({ files: [] }),
+  });
+  assert.equal(await empty.findFolder(ROOT, "2026-11"), undefined);
+  const dup = await createDrive(1, new AbortController().signal, async fn => fn(), {
+    token: "offline-fixture",
+    fetcher: async () => Response.json({ files: [
+      { id: "a", name: "2026-11", mimeType: "application/vnd.google-apps.folder", parents: [ROOT] },
+      { id: "b", name: "2026-11", mimeType: "application/vnd.google-apps.folder", parents: [ROOT] },
+    ] }),
+  });
+  await assert.rejects(() => dup.findFolder(ROOT, "2026-11"), /Conflicting date folders/);
+});
+
+test("priority probe reaches today's folder when the root listing exceeds any listing budget", async () => {
+  const f = lifecycleFixture();
+  const previous = process.env.NODE_ENV; process.env.NODE_ENV = "production";
+  let rootCalls = 0;
+  try {
+    await runReview(1, { scheduled: true }, {
+      ...f,
+      drive: {
+        findFolder: async (parent: string, name: string) =>
+          parent === ROOT && name === "2026-11" ? "month" :
+          parent === "month" && name === "2026-11-26" ? "today" : undefined,
+        list: async (folder: string) => {
+          if (folder === "today") return { files: ["muse-spark", "grok-bot", "instinct-bot", "cue-bot", "claude"]
+            .map(agent => ({ id: agent, name: filename.replace("muse-spark", agent), mimeType: "text/markdown" })) };
+          if (folder === ROOT) {
+            rootCalls++;
+            return { files: Array.from({ length: 100 }, (_, i) => ({
+              id: `junk-${rootCalls}-${i}`, name: `archive-${rootCalls}-${i}`,
+              mimeType: "application/vnd.google-apps.folder",
+            })), nextPageToken: `root-page-${rootCalls}` };
+          }
+          return { files: [] };
+        },
+        read: f.drive.read, dateFolder: async () => "day",
+        allocate: async () => "output", deliver: async () => {},
+      },
+    });
+    assert.deepEqual(f.getSaved().missing, []);
+    assert.equal(f.getSaved().inputs.length, 5);
+    assert.doesNotMatch(f.getSaved().markdown, /priority listing is incomplete/);
+    assert.ok(rootCalls > 5, "the historical sweep still lists the root within its own budget");
+  } finally { if (previous === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previous; }
+});
+
+test("providers_exhausted files exactly one unmistakable failure marker via separable Drive double and successful days file none", async () => {
+  const f = lifecycleFixture();
+  const delivered: Array<{ outputId: string; folderId: string; day: string; markdown: string; kind?: string }> = [];
+  let nowMs = Date.parse("2026-12-16T14:00:00Z");
+  f.now = () => new Date(nowMs);
+  f.store.claim = async (day: string) => admit(f.state, day, nowMs);
+  f.store.check = async (token: string) => assertFence(f.state, token, nowMs);
+  f.store.save = async (token: string, patch: any) => { assertFence(f.state, token, nowMs); Object.assign(f.state, structuredClone(patch)); };
+  f.store.reserveModel = async (token: string) => { assertFence(f.state, token, nowMs); f.state.active!.calls++; };
+  f.store.effect = async (token: string, work: any) => { assertFence(f.state, token, nowMs); return work(); };
+  f.store.deferRejected = async (token: string, attempts: any, delay: number) =>
+    deferRejectedSynthesis(f.state, token, attempts, delay, nowMs);
+  f.store.recordFailureMarker = async (day: string, outputId: string) => {
+    if (f.state.recovery?.day === day) f.state.recovery.failureMarkerOutputId = outputId;
+  };
+  f.drive.deliver = async (doc: any) => { delivered.push(doc); };
+
+  const previous = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  try {
+    const rejectBoth = async () => {
+      throw new SynthesisRejected([
+        { lane: "replit", outcome: "rejected_429", model: "gpt-5.4", origin: "local_replit_admission" },
+        { lane: "profundo", outcome: "rejected_503", model: "claude-sonnet-5", origin: "upstream_http_503" },
+      ]);
+    };
+    for (let round = 1; round <= 6; round++) {
+      const res: any = await runReview(1, { scheduled: true }, { ...f, synthesize: rejectBoth });
+      if (round < 6) {
+        assert.equal(res.status, "waiting_provider_retry");
+        assert.equal(delivered.length, 0, "no marker may be filed before exhaustion");
+      } else {
+        assert.equal(res.status, "providers_exhausted");
+        assert.equal(delivered.length, 1, "exactly one failure marker must be filed on exhaustion");
+        assert.equal(res.failureMarkerOutputId, "output");
+      }
+      nowMs += 15 * 60_000;
+    }
+
+    // A 7th tick on the same day is not admitted and files no duplicate marker.
+    const seventh = await runReview(1, { scheduled: true }, { ...f, synthesize: rejectBoth });
+    assert.equal(seventh.status, "paused_or_already_admitted");
+    assert.equal(delivered.length, 1);
+
+    const marker = delivered[0];
+    assert.equal(marker.folderId, "day");
+    assert.equal(marker.day, "2026-12-16");
+    assert.equal(marker.kind, "failure_marker");
+    assert.match(marker.markdown, /FAILURE MARKER — NOT A REVIEW/);
+    assert.match(marker.markdown, /could not be produced/);
+    assert.match(marker.markdown, /local_admission_busy/);
+    assert.match(marker.markdown, /upstream_http_503/);
+    assert.match(marker.markdown, /No review content exists for 2026-12-16/);
+    assert.doesNotMatch(marker.markdown, /^# Daily AI Insights Review/m);
+    assert.doesNotMatch(marker.markdown, /upstream_http_429/);
+    for (const heading of HEADINGS) {
+      assert.ok(!marker.markdown.includes(heading), `failure marker must not contain review heading: ${heading}`);
+    }
+
+    // Verify real createDrive names failure markers with FAILURE-MARKER (never __review__).
+    let uploadedName = "";
+    const markerDigest = sha(marker.markdown);
+    const fetcher: any = async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && url.includes("uploadType=multipart")) {
+        const metaMatch = /"name":"([^"]+)"/.exec(String(init.body));
+        uploadedName = metaMatch?.[1] ?? "";
+        return Response.json({ id: "marker-out" });
+      }
+      if (url.includes("alt=media")) return new Response(Buffer.from(marker.markdown, "utf8"));
+      if (url.includes("/files/day?")) return Response.json({ id: "day", name: "2026-12-16", mimeType: "application/vnd.google-apps.folder", parents: [ROOT] });
+      if (url.includes("/files/marker-out?") && !uploadedName) return new Response("", { status: 404 });
+      return Response.json({
+        id: "marker-out", name: uploadedName, mimeType: "text/markdown", parents: ["day"],
+        appProperties: { dailyInsightsDigest: markerDigest },
+      });
+    };
+    const realDrive = await createDrive(1, new AbortController().signal, async fn => fn(), { token: "offline-fixture", fetcher });
+    await realDrive.deliver({
+      outputId: "marker-out", folderId: "day", day: "2026-12-16",
+      markdown: marker.markdown, digest: markerDigest, smoke: false, kind: "failure_marker",
+    });
+    assert.match(uploadedName, /__FAILURE-MARKER__daily-ai-insights__/);
+    assert.doesNotMatch(uploadedName, /__review__/);
+
+    // Successful days file no failure marker.
+    const okFixture = lifecycleFixture();
+    const okDelivered: any[] = [];
+    okFixture.drive.deliver = async (doc: any) => { okDelivered.push(doc); };
+    const okRes = await runReview(1, { scheduled: true }, okFixture);
+    assert.equal(okRes.status, "reviewed_advisory");
+    assert.equal(okDelivered.length, 1);
+    assert.notEqual(okDelivered[0].kind, "failure_marker");
+  } finally { if (previous === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previous; }
+});
+
+test("Daily AI Insights Review invokes single-attempt gpt-6-luna fallback only after 6 free-lane rounds exhaust, records state/history on success, and enforces failure/cap boundaries", async () => {
+  const previous = process.env.NODE_ENV;
+  const prevLunaDisabled = process.env.OPENAI_GPT_6_LUNA_DISABLED;
+  process.env.NODE_ENV = "production";
+  delete process.env.OPENAI_GPT_6_LUNA_DISABLED;
+
+  const makeHarness = (dayIso: string) => {
+    const f = lifecycleFixture();
+    const delivered: any[] = [];
+    let nowMs = Date.parse(dayIso);
+    f.now = () => new Date(nowMs);
+    f.store.claim = async (day: string) => admit(f.state, day, nowMs);
+    f.store.check = async (token: string) => assertFence(f.state, token, nowMs);
+    f.store.save = async (token: string, patch: any) => { assertFence(f.state, token, nowMs); Object.assign(f.state, structuredClone(patch)); };
+    f.store.reserveModel = async (token: string) => { assertFence(f.state, token, nowMs); f.state.active!.calls++; };
+    f.store.effect = async (token: string, work: any) => { assertFence(f.state, token, nowMs); return work(); };
+    f.store.deferRejected = async (token: string, attempts: any, delay: number) =>
+      deferRejectedSynthesis(f.state, token, attempts, delay, nowMs);
+    f.store.recordFailureMarker = async (day: string, outputId: string) => {
+      if (f.state.recovery?.day === day) f.state.recovery.failureMarkerOutputId = outputId;
+    };
+    f.store.recordLunaFallback = async (record: any) => {
+      f.state.lunaFallback = structuredClone(record);
+    };
+    let preparedReview: any = null;
+    f.store.prepare = async (token: string, review: any) => {
+      assertFence(f.state, token, nowMs);
+      preparedReview = structuredClone(review);
+      f.state.active!.reviewId = 7;
+      return 7;
+    };
+    f.store.review = async () => preparedReview;
+    f.store.attachDelivery = async (token: string, _id: number, patch: any) => {
+      assertFence(f.state, token, nowMs);
+      Object.assign(preparedReview, patch);
+    };
+    f.store.setOutput = async (token: string, _id: number, outputId: string, folderId: string) => {
+      assertFence(f.state, token, nowMs);
+      preparedReview.outputId = outputId;
+      preparedReview.folderId = folderId;
+    };
+    f.store.complete = async (token: string) => {
+      assertFence(f.state, token, nowMs);
+      const r = preparedReview;
+      f.state.last = { status: r.status, at: new Date(nowMs).toISOString(), reviewId: 7, outputId: r.outputId, liveScheduled: r.liveScheduled };
+      f.state.history = [
+        ...(f.state.history ?? []).filter(e => e.day !== r.day),
+        {
+          day: r.day,
+          status: r.status,
+          at: f.state.last.at,
+          lanes: (r.synthesisExecution ?? []).map(a => ({
+            lane: a.lane, outcome: a.outcome, ...(a.model ? { model: a.model } : {}), ...(a.origin ? { origin: a.origin } : {}),
+          })),
+          rounds: f.state.recovery?.day === r.day ? f.state.recovery.rounds : 0,
+          reviewId: 7,
+          outputId: r.outputId,
+          ...(r.lunaFallback
+            ? { fallbackUsed: true, fallbackModel: r.lunaFallback.fallback, fallbackCostUsd: r.lunaFallback.costUsd }
+            : { fallbackUsed: false }),
+        },
+      ];
+      f.state.active = undefined;
+    };
+    f.drive.deliver = async (doc: any) => { delivered.push(doc); };
+    return { f, delivered, advance: (ms: number) => { nowMs += ms; } };
+  };
+
+  const rejectBoth = async () => {
+    throw new SynthesisRejected([
+      { lane: "replit", outcome: "rejected_429", model: "gpt-5.4", origin: "local_replit_admission" },
+      { lane: "profundo", outcome: "rejected_503", model: "claude-sonnet-5", origin: "upstream_http_503" },
+    ]);
+  };
+
+  try {
+    // 1. Free-lane success -> Luna fallback NEVER called, fallbackUsed=false.
+    {
+      const { f, delivered } = makeHarness("2026-11-26T14:00:00Z");
+      let lunaCalls = 0;
+      const res: any = await runReview(1, { scheduled: true }, {
+        ...f,
+        synthesizeLunaFallback: async () => { lunaCalls++; throw new Error("must not be called"); },
+      });
+      assert.equal(res.status, "reviewed_advisory");
+      assert.equal(lunaCalls, 0);
+      assert.equal(delivered.length, 1);
+      assert.equal(f.state.history?.[0]?.fallbackUsed, false);
+    }
+
+    // 2. Round 6 exhaustion -> Luna fallback SUCCEEDS -> normal render/deliver/readback, state & history recorded, no failure marker.
+    {
+      const { f, delivered, advance } = makeHarness("2026-11-26T14:00:00Z");
+      let lunaCalls = 0;
+      for (let round = 1; round <= 6; round++) {
+        const res: any = await runReview(1, { scheduled: true }, {
+          ...f,
+          synthesize: rejectBoth,
+          synthesizeLunaFallback: async () => {
+            lunaCalls++;
+            return {
+              sections: ["s1", "s2", "s3", "s4", "s5"],
+              candidates: [],
+              deferred: [],
+              tokensIn: 12_000,
+              tokensOut: 2_000,
+              cachedTokensIn: 0,
+              cacheWriteTokens: 0,
+              costUsd: 0.0022,
+            };
+          },
+        });
+        if (round < 6) {
+          assert.equal(res.status, "waiting_provider_retry");
+          assert.equal(lunaCalls, 0, "Luna fallback must NOT run before round 6 exhaustion");
+        } else {
+          assert.equal(res.status, "reviewed_advisory");
+          assert.equal(lunaCalls, 1, "Luna fallback must run at most once on round 6 exhaustion");
+        }
+        advance(15 * 60_000);
+      }
+      assert.equal(delivered.length, 1);
+      assert.notEqual(delivered[0].kind, "failure_marker");
+      assert.equal(f.state.lunaFallback?.fallback, "gpt-6-luna");
+      assert.equal(f.state.lunaFallback?.succeeded, true);
+      assert.equal(f.state.lunaFallback?.tokensIn, 12_000);
+      assert.equal(f.state.lunaFallback?.tokensOut, 2_000);
+      assert.equal(f.state.lunaFallback?.costUsd, 0.0022);
+      const hist = f.state.history?.find(h => h.day === "2026-11-26");
+      assert.equal(hist?.fallbackUsed, true);
+      assert.equal(hist?.fallbackModel, "gpt-6-luna");
+      assert.equal(hist?.fallbackCostUsd, 0.0022);
+      assert.ok(hist?.lanes.some(l => l.lane === "openai_direct" && l.outcome === "completed" && l.origin === "openai_direct"));
+    }
+
+    // 3. Round 6 exhaustion -> Luna fallback FAILS -> providers_exhausted + single failure marker + openai_direct origin.
+    {
+      const { f, delivered, advance } = makeHarness("2026-11-26T14:00:00Z");
+      let lunaCalls = 0;
+      let lastRes: any;
+      for (let round = 1; round <= 6; round++) {
+        lastRes = await runReview(1, { scheduled: true }, {
+          ...f,
+          synthesize: rejectBoth,
+          synthesizeLunaFallback: async () => {
+            lunaCalls++;
+            throw new Error("OpenAI 503 upstream");
+          },
+        });
+        advance(15 * 60_000);
+      }
+      assert.equal(lunaCalls, 1);
+      assert.equal(lastRes.status, "providers_exhausted");
+      assert.equal(delivered.length, 1);
+      assert.equal(delivered[0].kind, "failure_marker");
+      assert.match(delivered[0].markdown, /openai_direct/);
+      const lunaAttempt = lastRes.attempts.find((a: any) => a.lane === "openai_direct");
+      assert.equal(lunaAttempt?.outcome, "failed");
+      assert.equal(lunaAttempt?.model, "gpt-6-luna");
+      assert.equal(lunaAttempt?.origin, "openai_direct");
+    }
+
+    // 4. Round 6 exhaustion -> $0.25/day fallback cap already reached -> skipped_daily_cap without calling Luna.
+    {
+      const { f, delivered, advance } = makeHarness("2026-11-26T14:00:00Z");
+      f.state.lunaFallback = {
+        day: "2026-11-26",
+        fallback: "gpt-6-luna",
+        attempted: false,
+        succeeded: false,
+        tokensIn: 0,
+        tokensOut: 0,
+        costUsd: 0,
+        spentTodayUsd: 0.25,
+        outcome: "prior_spend",
+        at: "2026-11-26T13:00:00Z",
+      };
+      let lunaCalls = 0;
+      let lastRes: any;
+      for (let round = 1; round <= 6; round++) {
+        lastRes = await runReview(1, { scheduled: true }, {
+          ...f,
+          synthesize: rejectBoth,
+          synthesizeLunaFallback: async () => { lunaCalls++; throw new Error("must not call when $0.25 cap reached"); },
+        });
+        advance(15 * 60_000);
+      }
+      assert.equal(lunaCalls, 0);
+      assert.equal(lastRes.status, "providers_exhausted");
+      assert.equal(delivered.length, 1);
+      assert.equal(delivered[0].kind, "failure_marker");
+      const lunaAttempt = lastRes.attempts.find((a: any) => a.lane === "openai_direct");
+      assert.equal(lunaAttempt?.outcome, "skipped_daily_cap");
+      assert.equal(lunaAttempt?.origin, "openai_direct");
+    }
+
+    // 5. Round 6 exhaustion -> shared $30/day cap exhausted -> skipped_shared_cap + providers_exhausted.
+    {
+      const { f, delivered, advance } = makeHarness("2026-11-26T14:00:00Z");
+      let lastRes: any;
+      for (let round = 1; round <= 6; round++) {
+        lastRes = await runReview(1, { scheduled: true }, {
+          ...f,
+          synthesize: rejectBoth,
+          synthesizeLunaFallback: async () => {
+            throw Object.assign(new Error("Shared $30 UTC-day metered-AI budget exhausted"), {
+              code: "SHARED_AI_BUDGET_UNAVAILABLE",
+              reason: "daily_cap",
+            });
+          },
+        });
+        advance(15 * 60_000);
+      }
+      assert.equal(lastRes.status, "providers_exhausted");
+      assert.equal(delivered.length, 1);
+      const lunaAttempt = lastRes.attempts.find((a: any) => a.lane === "openai_direct");
+      assert.equal(lunaAttempt?.outcome, "skipped_shared_cap");
+      assert.equal(lunaAttempt?.origin, "openai_direct");
+    }
+  } finally {
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+    if (prevLunaDisabled === undefined) delete process.env.OPENAI_GPT_6_LUNA_DISABLED;
+    else process.env.OPENAI_GPT_6_LUNA_DISABLED = prevLunaDisabled;
+  }
 });

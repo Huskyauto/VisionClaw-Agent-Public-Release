@@ -1,4 +1,5 @@
 import { GPT_62_TIMEOUT_MS, isGpt62Model } from "./gpt-6-2";
+import { GPT_63_TIMEOUT_MS, isGpt63Model } from "./gpt-6-3";
 
 /**
  * Bounded stream-creation guard.
@@ -41,6 +42,7 @@ export class StreamCreateTimeoutError extends Error {
  */
 export function paidStreamRecoveryPolicy(modelId: string, defaultTimeoutMs: number) {
   if (isGpt62Model(modelId)) return { creationTimeoutMs: GPT_62_TIMEOUT_MS + 5_000, allowRecovery: false };
+  if (isGpt63Model(modelId)) return { creationTimeoutMs: GPT_63_TIMEOUT_MS + 5_000, allowRecovery: false };
   if (modelId === "gemini-4-carbon") return { creationTimeoutMs: 185_000, allowRecovery: false };
   const paid = ["minimax/minimax-m4", "glm-5.4", "z-ai/glm-5.4", "glm-5.3", "z-ai/glm-5.3"].includes(modelId) ||
     modelId === "claude-fable-5-2" || modelId.startsWith("cheaperinference/") || modelId.startsWith("mammouth/") ||

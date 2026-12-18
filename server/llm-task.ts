@@ -1,4 +1,5 @@
 import { getAvailableModels, LEGACY_MODEL_ALIASES } from "./providers";
+import { getWorkingJobModelId, LEGACY_LLM_TASK_MODEL_ID } from "./chat-model-default";
 import { logSilentCatch } from "./lib/silent-catch";
 import { resilientChatCompletion, detectRefusal } from "./lib/resilient-llm";
 import { getModelHarnessSuffix } from "./agentic/harness-injection";
@@ -112,7 +113,7 @@ export async function runLlmTask(input: LlmTaskInput): Promise<LlmTaskResult> {
     if (externalSignal?.aborted) {
       return { success: false, error: "LLM task cancelled by caller", durationMs: Date.now() - start };
     }
-    const requestedId = input.model || "gemini-2.5-flash";
+    const requestedId = input.model || getWorkingJobModelId(LEGACY_LLM_TASK_MODEL_ID);
     const modelId = LEGACY_MODEL_ALIASES[requestedId] || requestedId;
     const available = await awaitBeforeDeadline(getAvailableModels(), abortController.signal);
     const modelExists = available.some(m => m.id === modelId);
@@ -412,7 +413,7 @@ export async function runLlmTextTask(input: LlmTextTaskInput): Promise<LlmTextTa
     }
   }
   try {
-    const requestedId = input.model || "gemini-2.5-flash";
+    const requestedId = input.model || getWorkingJobModelId(LEGACY_LLM_TASK_MODEL_ID);
     const modelId = LEGACY_MODEL_ALIASES[requestedId] || requestedId;
     const available = await awaitBeforeDeadline(getAvailableModels(), abortController.signal);
     const modelExists = available.some(m => m.id === modelId);

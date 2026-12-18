@@ -613,14 +613,11 @@ async function endSession(sessionId: number, reason: string): Promise<void> {
       // R60 — Durable job queue: previously an unawaited setTimeout, which
       // meant a restart during the 10-second wait dropped the digest. Now
       // deferred via the job queue (delayMs=10s) so it survives restarts.
-      // R60.B — Uses enqueueJobDurable so DB-down spools to disk instead of dropping.
+      // R60.B — Spools to disk if the DB is temporarily unavailable.
+      // Task 317 — Deduplicate per tenant per America/Chicago calendar night so
+      // multiple sessions ending in one night enqueue at most one digest job.
       try {
-        const { enqueueJobDurable } = await import("./job-spool");
-        await enqueueJobDurable(
-          "research_digest",
-          { tenantId: session.tenantId },
-          { tenantId: session.tenantId, delayMs: 10_000, maxAttempts: 2 },
-        );
+        await enqueueNightlyResearchDigestJob(session.tenantId);
       } catch (err: any) {
         console.warn(`[research] Failed to enqueue research_digest job: ${err.message}`);
       }
@@ -1351,6 +1348,40 @@ async function injectKeepedFinding(
 }
 
 
+export async function enqueueNightlyResearchDigestJob(
+  tenantId: number,
+  opts: {
+    now?: Date;
+    enqueueUnique?: (
+      kind: string,
+      dedupeKey: string,
+      payload: Record<string, any>,
+      enqueueOpts: { tenantId: number; delayMs?: number; maxAttempts?: number },
+    ) => Promise<number>;
+    spool?: (
+      kind: string,
+      payload: Record<string, any>,
+      spoolOpts: { tenantId: number; delayMs?: number; maxAttempts?: number },
+    ) => Promise<string>;
+  } = {},
+): Promise<{ jobId: number; dedupeKey: string; spooled: boolean }> {
+  const { researchDigestNightKey } = await import("./research-proposals");
+  const dedupeKey = researchDigestNightKey(tenantId, opts.now);
+  const jobOpts = { tenantId, delayMs: 10_000, maxAttempts: 2 };
+  try {
+    const enqueueUnique = opts.enqueueUnique ?? (await import("./job-queue")).enqueueUniqueJob;
+    const jobId = await enqueueUnique("research_digest", dedupeKey, { tenantId }, jobOpts);
+    return { jobId, dedupeKey, spooled: false };
+  } catch (dbErr: any) {
+    console.warn(
+      `[research] DB unique enqueue failed for research_digest, spooling to disk: ${dbErr instanceof Error ? dbErr.message : String(dbErr)}`,
+    );
+    const spool = opts.spool ?? (await import("./job-spool")).spoolJob;
+    await spool("research_digest", { tenantId, dedupeKey }, jobOpts);
+    return { jobId: -1, dedupeKey, spooled: true };
+  }
+}
+
 // ── Code-proposal cluster extracted to server/research-proposals.ts (Task 102 girth split) ──
 // Facade re-export so existing importers keep working unchanged.
 export {
@@ -1359,5 +1390,7 @@ export {
   replayHighValueFindings,
   safeApplyProposal,
   revertProposal,
+  formatChicagoDate,
+  researchDigestNightKey,
   generateResearchDigest,
 } from "./research-proposals";

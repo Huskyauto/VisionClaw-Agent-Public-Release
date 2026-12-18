@@ -9,6 +9,10 @@ import { trustedExecFlags } from "../../server/safety/trusted-exec-stamp";
 import { parseToolCallsFromContent } from "../../server/tool-call-fallback-parser";
 import { resolveToolPersonaId } from "../../server/tools/invocation-authority";
 import { tenantAccessAllowed } from "../../server/lib/owner-only-access";
+import {
+  classifyConsequentialAction,
+  evaluateConsequentialActionCheckpoint,
+} from "../../server/lib/felix-gpt-6-3-checkpoint";
 
 function loadGuardedExecutor(dispatches: Array<{ toolName: string; args: Record<string, unknown> }>) {
   const source = fs.readFileSync("server/guarded-tool-executor.ts", "utf8");
@@ -55,6 +59,9 @@ function loadGuardedExecutor(dispatches: Array<{ toolName: string; args: Record<
     }
     if (specifier === "./skill-evolution") return { trackToolExecution: async () => undefined };
     if (specifier === "./agentic/cost-ledger") return { recordCost: async () => undefined };
+    if (specifier === "./lib/felix-gpt-6-3-checkpoint") {
+      return { classifyConsequentialAction, evaluateConsequentialActionCheckpoint };
+    }
     if (specifier === "./lib/model-tool-authorization") {
       const helperSource = fs.readFileSync("server/lib/model-tool-authorization.ts", "utf8");
       const helperCompiled = ts.transpileModule(helperSource, {
@@ -314,4 +321,122 @@ test("timeout recovery text markup is parsed but denied when its exact recovery 
   assert.deepEqual(allowedToolNames, []);
   assert.equal(result.reason, "model_tool_not_authorized");
   assert.equal(dispatches.length, 0);
+});
+
+test("record_bwb_weight survives lean orchestrate filter and owner-tenant routed rounds without bypassing strict packet filters", async () => {
+  const engineSource = fs.readFileSync("server/chat-engine.ts", "utf8");
+  const startMarker = "  const isSubagent = !!(opts?.source?.startsWith(\"subagent:\"));";
+  const endMarker = "  // R58 (Apr 22 2026): Dormancy nudge";
+  const startIdx = engineSource.indexOf(startMarker);
+  const endIdx = engineSource.indexOf(endMarker, startIdx);
+  assert.ok(startIdx >= 0 && endIdx > startIdx, "expected roster construction block in server/chat-engine.ts");
+
+  const blockTs = `
+    export async function buildRoster(input: {
+      enableTools: boolean;
+      allTools: Array<{ type: "function"; function: { name: string } }>;
+      blockedTools: Set<string>;
+      tenantId: number;
+      ownerId: number;
+      opts?: { source?: string; toolFilter?: string[]; strictToolFilter?: true };
+      routedSubset: Array<{ type: "function"; function: { name: string } }>;
+    }) {
+      const { enableTools, allTools, blockedTools, tenantId, ownerId, opts, routedSubset } = input;
+      const persona = { role: "ceo", id: 2 };
+      const chatMessages: unknown[] = [];
+      const MAX_ROUTED_TOOLS_PER_TURN = 40;
+      const ownerTenantId = () => ownerId;
+      const restrictPacketReviewToolDefinitions = (tools: typeof allTools) => tools;
+      const routeTools = async () => ({ tools: routedSubset, matchedCategories: ["general"], totalAvailable: allTools.length });
+${engineSource.slice(startIdx, endIdx)}
+      return { LEAN_ALWAYS_INCLUDE, availableTools };
+    }
+  `;
+  const compiled = ts.transpileModule(blockTs, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const mod = { exports: {} as Record<string, any> };
+  vm.runInNewContext(compiled, {
+    module: mod,
+    exports: mod.exports,
+    console: { log() {}, warn() {}, error() {} },
+    Set,
+  });
+  const buildRoster = mod.exports.buildRoster as (input: any) => Promise<{
+    LEAN_ALWAYS_INCLUDE: string[];
+    availableTools: Array<{ type: "function"; function: { name: string } }>;
+  }>;
+
+  const allTools = [
+    { type: "function" as const, function: { name: "google_drive" } },
+    { type: "function" as const, function: { name: "record_bwb_weight" } },
+  ];
+
+  // 1. Lean orchestrate round (toolFilter set, strictToolFilter absent)
+  const lean = await buildRoster({
+    enableTools: true,
+    allTools,
+    blockedTools: new Set(),
+    tenantId: 1,
+    ownerId: 1,
+    opts: { source: "subagent:ceo-orchestrator", toolFilter: ["google_drive"] },
+    routedSubset: [],
+  });
+  assert.ok(lean.LEAN_ALWAYS_INCLUDE.includes("record_bwb_weight"));
+  assert.ok(lean.availableTools.some(t => t.function.name === "record_bwb_weight"));
+
+  // Verify the built lean roster authorizes record_bwb_weight through requestWithModelToolRoster + executeGuardedTool
+  const dispatches: Array<{ toolName: string; args: Record<string, unknown> }> = [];
+  const executeGuardedTool = loadGuardedExecutor(dispatches);
+  let allowedToolNames: string[] = [];
+  await requestWithModelToolRoster(
+    { tools: lean.availableTools },
+    (names) => { allowedToolNames = names; },
+    async () => ({ ok: true }),
+  );
+  const leanDispatch = await executeGuardedTool("record_bwb_weight", { currentWeight: 258, totalLost: 246, startWeight: 504 }, {
+    tenantId: 1,
+    personaId: 2,
+    conversationId: 700,
+    invokedVia: "chat_engine",
+    skipApprovalGate: true,
+    allowedToolNames,
+  });
+  assert.deepEqual(leanDispatch, { ok: true });
+  assert.equal(dispatches.length, 1);
+
+  // 2. Top-level routed round where routeTools top-N omitted record_bwb_weight
+  const ownerRouted = await buildRoster({
+    enableTools: true,
+    allTools,
+    blockedTools: new Set(),
+    tenantId: 1,
+    ownerId: 1,
+    opts: {},
+    routedSubset: [allTools[0]],
+  });
+  assert.ok(ownerRouted.availableTools.some(t => t.function.name === "record_bwb_weight"));
+
+  const nonOwnerRouted = await buildRoster({
+    enableTools: true,
+    allTools,
+    blockedTools: new Set(),
+    tenantId: 42,
+    ownerId: 1,
+    opts: {},
+    routedSubset: [allTools[0]],
+  });
+  assert.equal(nonOwnerRouted.availableTools.some(t => t.function.name === "record_bwb_weight"), false);
+
+  // 3. Strict packet review round must stay strict
+  const strictPacket = await buildRoster({
+    enableTools: true,
+    allTools,
+    blockedTools: new Set(),
+    tenantId: 1,
+    ownerId: 1,
+    opts: { source: "subagent:ceo-orchestrator", toolFilter: ["google_drive"], strictToolFilter: true },
+    routedSubset: [],
+  });
+  assert.equal(strictPacket.availableTools.some(t => t.function.name === "record_bwb_weight"), false);
 });

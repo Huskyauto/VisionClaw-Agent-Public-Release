@@ -17,7 +17,7 @@
  *     autonomy_rules / tool_policies surfaces — this importer doesn't bypass
  *     them.
  */
-import yaml from "js-yaml";
+import * as yaml from "js-yaml";
 // R98.19+sec — was a lazy `require()` inside buildEnrichedSoul (a sync function)
 // to "avoid circular import surface in build pipeline." That broke under
 // "type":"module" and silently bypassed the prompt-injection scanner. The

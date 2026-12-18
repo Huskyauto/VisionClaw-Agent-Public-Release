@@ -44,7 +44,6 @@ const MAX_CHUNKS_PER_PAPER = 80;
 // operators can enable it with INGEST_PDF_IMAGE_SUMMARIES=1.
 const IMAGE_SUMMARY_MAX_PAGES = 12; // bound vision cost per paper
 const IMAGE_SUMMARY_DPI = 130; // legible figures without oversized PNGs
-const IMAGE_SUMMARY_MODEL = "gpt-5.4";
 const IMAGE_SUMMARY_NO_VISUAL = "NO_SUBSTANTIVE_VISUAL"; // vision sentinel
 const IMAGE_SUMMARY_PROMPT = [
   "You are inspecting ONE rendered page of a PDF document.",
@@ -170,10 +169,11 @@ async function summarizeImagePages(
       warnings.push(`image-summary page ${page}: could not read render (${e?.message || e})`);
       continue;
     }
+    const { getWorkingJobModelId } = await import("../chat-model-default");
     const r = await runLlmTask({
       prompt: IMAGE_SUMMARY_PROMPT,
       images: [dataUrl],
-      model: IMAGE_SUMMARY_MODEL,
+      model: getWorkingJobModelId("gpt-5.4"),
       tenantId,
       maxTokens: 700,
       timeoutMs: 60000,

@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { certaintyToWeight } from "./deterministic-picker";
+import { getWorkingJobModelId } from "../chat-model-default";
 
 const TTL_MS = 5 * 60 * 1000;
 const MAX_ENTRIES = 128;
 
-export const MEMORY_RELATION_MODEL = "gpt-5.4";
+export const MEMORY_RELATION_MODEL = getWorkingJobModelId("gpt-5.4");
 export const MEMORY_RELATION_PROMPT = `You classify the relationship between two facts about a user. Output JSON: {"relation": "duplicate|contradiction|update|unrelated", "certainty": "high|medium|low"}
 
 - "duplicate": same information, just worded differently
@@ -65,7 +66,7 @@ export function createMemoryRelationshipClassifier(
       const key = reuse && scoped
         ? createHash("sha256").update(JSON.stringify([
             pair.tenantId, pair.personaId ?? null, pair.newFact, pair.existingFact,
-            MEMORY_RELATION_MODEL, MEMORY_RELATION_PROMPT, 80, "json_object",
+            getWorkingJobModelId("gpt-5.4"), MEMORY_RELATION_PROMPT, 80, "json_object",
           ])).digest("hex")
         : null;
       if (key) {
