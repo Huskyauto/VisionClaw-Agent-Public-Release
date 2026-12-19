@@ -31,7 +31,7 @@ import {
 } from "./hyde-observability";
 
 const HYDE_MODEL = "gpt-5.4";
-const HYDE_MAX_TOKENS = 100;
+const HYDE_MAX_TOKENS = 256;
 const HYDE_TIMEOUT_MS = 4_000;
 let lastPersistenceErrorAt = 0;
 
@@ -123,9 +123,8 @@ export async function generateHypotheticalMemoryDetailed(
           { role: "user", content: userMessage.slice(0, 500) },
         ],
         max_completion_tokens: HYDE_MAX_TOKENS,
-        // gpt-5-mini otherwise spends the tiny budget on hidden reasoning and
-        // can return an empty completion.
-        reasoning_effort: "minimal",
+        // gpt-5.4 supports "none" for zero-overhead non-reasoning HyDE drafts.
+        reasoning_effort: "none",
       } as any,
       { signal: abortController.signal },
     );

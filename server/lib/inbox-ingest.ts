@@ -164,7 +164,7 @@ Return STRICT JSON only.`;
     );
     return client.chat.completions.create({
       model: actualModelId,
-      max_completion_tokens: 400,
+      max_completion_tokens: 4000,
       messages: [
         { role: "system", content: sys },
         { role: "user", content: user },

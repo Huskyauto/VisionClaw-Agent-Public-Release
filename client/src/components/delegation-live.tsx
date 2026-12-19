@@ -1,6 +1,92 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Bot, Zap, Search, FileText, Send, Brain, CheckCircle2, AlertCircle, ChevronDown, ChevronUp, Volume2, VolumeX, ShieldAlert, ShieldCheck, ShieldQuestion } from "lucide-react";
+import { getAuthHeaders } from "@/lib/queryClient";
+
+/**
+ * Subscribe to /api/delegation-events/stream using fetch() instead of raw
+ * EventSource so Authorization Bearer headers are sent alongside cookies, and
+ * back off cleanly on 401/403 instead of spamming every 3s.
+ */
+function subscribeDelegationStream(handlers: {
+  onOpen?: () => void;
+  onEvent: (event: DelegationEvent) => void;
+  onDisconnect?: () => void;
+}): () => void {
+  let aborted = false;
+  let controller: AbortController | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const scheduleReconnect = (delayMs: number) => {
+    if (aborted) return;
+    reconnectTimer = setTimeout(() => {
+      if (!aborted) void connect();
+    }, delayMs);
+  };
+
+  const connect = async () => {
+    if (aborted) return;
+    controller = new AbortController();
+    try {
+      const resp = await fetch("/api/delegation-events/stream", {
+        method: "GET",
+        headers: {
+          ...getAuthHeaders(),
+          Accept: "text/event-stream",
+        },
+        credentials: "include",
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (!resp.ok || !resp.body) {
+        handlers.onDisconnect?.();
+        scheduleReconnect(resp.status === 401 || resp.status === 403 ? 30_000 : 3_000);
+        return;
+      }
+      if (!aborted) handlers.onOpen?.();
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (!aborted) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let sepIdx: number;
+        while ((sepIdx = buffer.indexOf("\n\n")) !== -1) {
+          const chunk = buffer.slice(0, sepIdx);
+          buffer = buffer.slice(sepIdx + 2);
+          for (const line of chunk.split("\n")) {
+            if (!line.startsWith("data:")) continue;
+            const raw = line.slice(5).trim();
+            if (!raw) continue;
+            try {
+              handlers.onEvent(JSON.parse(raw) as DelegationEvent);
+            } catch {}
+          }
+        }
+      }
+      if (!aborted) {
+        handlers.onDisconnect?.();
+        scheduleReconnect(3_000);
+      }
+    } catch {
+      if (!aborted) {
+        handlers.onDisconnect?.();
+        scheduleReconnect(3_000);
+      }
+    }
+  };
+
+  void connect();
+
+  return () => {
+    aborted = true;
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    try { controller?.abort(); } catch {}
+  };
+}
 
 interface DelegationEvent {
   id: string;
@@ -249,54 +335,20 @@ export function DelegationLiveFeed({
   useEffect(() => {
     if (!enabled) return;
 
-    let aborted = false;
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const connect = () => {
-      if (aborted) return;
-      const es = new EventSource("/api/delegation-events/stream", { withCredentials: true });
-      eventSourceRef.current = es;
-
-      es.onopen = () => {
-        if (!aborted) setIsConnected(true);
-      };
-
-      es.onmessage = (msg) => {
-        if (aborted) return;
-        try {
-          const event: DelegationEvent = JSON.parse(msg.data);
-          setEvents(prev => [...prev, event].slice(-20));
-
-          if (narrationOnRef.current && !event.metadata?.isSummary) {
-            const narration = generateNarration(event);
-            if (narration) {
-              narrationQueueRef.current.push(narration);
-              processNarrationQueue();
-            }
+    return subscribeDelegationStream({
+      onOpen: () => setIsConnected(true),
+      onDisconnect: () => setIsConnected(false),
+      onEvent: (event) => {
+        setEvents(prev => [...prev, event].slice(-20));
+        if (narrationOnRef.current && !event.metadata?.isSummary) {
+          const narration = generateNarration(event);
+          if (narration) {
+            narrationQueueRef.current.push(narration);
+            processNarrationQueue();
           }
-        } catch {}
-      };
-
-      es.onerror = () => {
-        if (aborted) { es.close(); return; }
-        setIsConnected(false);
-        es.close();
-        reconnectTimer = setTimeout(() => {
-          if (!aborted) connect();
-        }, 3000);
-      };
-    };
-
-    connect();
-
-    return () => {
-      aborted = true;
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      if (eventSourceRef.current) {
-        eventSourceRef.current.close();
-        eventSourceRef.current = null;
-      }
-    };
+        }
+      },
+    });
   }, [enabled, processNarrationQueue]);
 
   if (!enabled || events.length === 0) return null;
@@ -410,20 +462,15 @@ export function useDelegationEvents(conversationId?: number) {
   const [isActive, setIsActive] = useState(false);
 
   useEffect(() => {
-    const es = new EventSource("/api/delegation-events/stream", { withCredentials: true });
-
-    es.onmessage = (msg) => {
-      try {
-        const event: DelegationEvent = JSON.parse(msg.data);
+    return subscribeDelegationStream({
+      onEvent: (event) => {
         setEvents(prev => [...prev, event].slice(-50));
         if (event.type === "started" || event.type === "sub_delegation") setIsActive(true);
         if (event.type === "completed" || event.type === "error") {
           setTimeout(() => setIsActive(false), 2000);
         }
-      } catch {}
-    };
-
-    return () => es.close();
+      },
+    });
   }, [conversationId]);
 
   return { events, isActive, clearEvents: () => setEvents([]) };

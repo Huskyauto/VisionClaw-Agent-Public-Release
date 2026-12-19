@@ -49,6 +49,17 @@
   following a suggestion by Raju Dandigam, maintainer of agent-inspect
   (https://github.com/rajudandigam/agent-inspect), who spotted that a Pass@k /
   Pass^k split did not show which tool call changed between attempts.
+- **December 19 Discord, provider routing, background APIs & Meta AI glasses:**
+  enforced the 128-tool provider API cap (`capToolsForProviderApi`), bound
+  explicit tenant context across Discord, Telegram, `auto-memorize`, startup
+  embedding backfills, and `tool-curator` precompute embeddings (with
+  clear error logging and a 3-failure backfill circuit breaker), added 2s
+  pacing and immediate 429 bailout to `tool-sommelier`, stabilized provider
+  failover and OpenCode Go timeouts (25s timeout, zero retries on timeout,
+  10s title-generation abort, valid HyDE `reasoning_effort: "none"`), removed
+  Discord reasoning spoiler blocks and leaked `<think>` tags, and added a
+  dedicated Meta AI Glasses Companion App (camera/audio/display) disclosure
+  to `/privacy` alongside `/v1/glasses/*` gateway verification.
 - **Current documentation:** landing views, dashboard updates, navigation,
   SEO/PWA metadata and `ROADMAP.md` share the `R139+sec` summary. See
   [remeasured development totals](docs/CURRENT_PLATFORM_TOTALS.md) and

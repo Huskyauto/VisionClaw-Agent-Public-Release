@@ -331,7 +331,28 @@ async function _runDueInner(): Promise<{ fired: number; errors: number }> {
             const ins: any = await ddb.execute(sql`INSERT INTO conversations (title, tenant_id, persona_id) VALUES (${convTitle}, ${r.tenant_id}, ${p.expandViaPersona}) RETURNING id`);
             convId = ins.rows[0].id;
           }
-          const result: any = await processMessage(convId, p.prompt, { tenantId: r.tenant_id, source: "scheduler" });
+          let effectivePrompt = p.prompt;
+          if (protectedStorefront) {
+            try {
+              const { getChicagoClock } = await import("./lib/storefront-slot-watchdog");
+              const {
+                STOREFRONT_BUILD_INSIGHTS_ROOT_ID,
+                resolveStorefrontDayFolder,
+                buildScopedStorefrontPromptContext,
+              } = await import("./lib/storefront-drive-scope");
+              const chicagoDate = getChicagoClock(now).date;
+              const resolved = await resolveStorefrontDayFolder({
+                chicagoDate,
+                rootFolderId: STOREFRONT_BUILD_INSIGHTS_ROOT_ID,
+                tenantId: r.tenant_id,
+                createIfMissing: true,
+              });
+              effectivePrompt = `${p.prompt}${buildScopedStorefrontPromptContext(resolved)}`;
+            } catch (scopeErr: any) {
+              console.warn(`[recurring] Storefront day-folder pre-resolution failed (continuing with explicit root scope):`, scopeErr?.message || scopeErr);
+            }
+          }
+          const result: any = await processMessage(convId, effectivePrompt, { tenantId: r.tenant_id, source: "scheduler" });
           if (protectedStorefront) {
             if (typeof result?.response !== "string" || !result.response.trim()
               || result.response.trim() === p.prompt.trim()) {

@@ -473,7 +473,7 @@ async function generateResponse(userMessage: string, modification: string | null
       { role: "system", content: systemParts.join("\n") },
       { role: "user", content: userMessage },
     ],
-    max_completion_tokens: 1000,
+    max_completion_tokens: 4000,
   });
 
   return resp.choices?.[0]?.message?.content?.trim() || "(no response)";

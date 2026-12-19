@@ -30,13 +30,17 @@ export async function maybeRunAutoMemorizeFromHeartbeat(): Promise<{
       ORDER BY tenant_id ASC
     `);
     const { runAutoMemorizeForTenant } = await import("./auto-memorize");
+    const { withTenantContext } = await import("./lib/tenant-context");
     let tenantsProcessed = 0;
     let lessonsStored = 0;
     const errors: string[] = [];
     for (const row of tenantResult.rows ?? []) {
       const tenantId = Number(row.tenant_id);
       if (!Number.isInteger(tenantId) || tenantId <= 0) continue;
-      const result = await runAutoMemorizeForTenant(tenantId);
+      const result = await withTenantContext(
+        { tenantId, source: "explicit" },
+        () => runAutoMemorizeForTenant(tenantId),
+      );
       tenantsProcessed++;
       lessonsStored += result.lessonsStored;
       if (!result.success) errors.push(`tenant ${tenantId}: ${result.error || "unknown failure"}`);

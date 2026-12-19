@@ -25,6 +25,13 @@ import { assessBudgetPhase } from "./agentic/goal-contract";
 import { extractTrustedDeliverableLinks } from "./lib/orchestration-deliverable-links";
 import { isPacketReviewObjective, PacketReviewEvidence } from "./lib/packet-review-evidence";
 import { packetReviewDependencies, packetReviewWorkerOptions } from "./lib/packet-review-handoff";
+import { buildOrchestratorScopedDriveGuidance } from "./lib/storefront-drive-scope";
+import {
+  selectNextOrchestrationSteps,
+  detectBlockedToolStepFailure,
+  buildDegradedSynthesisPromptBlock,
+  computeFinalPlanStatus,
+} from "./lib/orchestration-degradation";
 /**
  * In-flight pace reservations. The DB-backed checkPace() reads completed runs
  * from heartbeat_logs, but parallel CEO step batches launch BEFORE any of them
@@ -79,7 +86,7 @@ export interface OrchestrationPlan {
   id: string;
   objective: string;
   steps: OrchestrationStep[];
-  status: "planning" | "executing" | "complete" | "failed" | "paused";
+  status: "planning" | "executing" | "complete" | "complete_with_failures" | "failed" | "paused";
   createdAt: number;
   completedAt?: number;
   conversationId: number;
@@ -106,7 +113,7 @@ const MAX_PLANS = 20;
 function pruneCompletedPlans() {
   const now = Date.now();
   for (const [id, plan] of activePlans.entries()) {
-    if ((plan.status === "complete" || plan.status === "failed") && plan.completedAt && (now - plan.completedAt > PLAN_TTL_MS)) {
+    if ((plan.status === "complete" || plan.status === "complete_with_failures" || plan.status === "failed") && plan.completedAt && (now - plan.completedAt > PLAN_TTL_MS)) {
       plan.warRoom = {};
       plan.steps.forEach(s => { s.result = undefined; });
       activePlans.delete(id);
@@ -694,13 +701,14 @@ async function _executePlanImpl(
       } catch (_silentErr) { logSilentCatch("server/ceo-orchestrator.ts", _silentErr); }
     }
 
-    const runnableSteps = plan.steps.filter(s =>
-      s.status === "pending" &&
-      s.dependsOn.every(dep => {
-        const depStep = plan.steps.find(ds => ds.taskId === dep);
-        return depStep?.status === "complete";
-      })
-    );
+    const { runnableSteps, skippedSteps, degradedSynthesisStepIds } = selectNextOrchestrationSteps(plan, { packetReview });
+    for (const skipped of skippedSteps) {
+      console.warn(`[ceo] Step ${skipped.taskId} (${skipped.assignedPersona}) skipped due to failed dependency: ${skipped.error}`);
+      onProgress?.(plan, skipped, "step_failed");
+    }
+    if (degradedSynthesisStepIds.length > 0) {
+      console.warn(`[ceo] Plan ${plan.id} entering degraded partial-deliverable synthesis for final step(s): [${degradedSynthesisStepIds.join(", ")}]`);
+    }
 
     if (runnableSteps.length === 0) {
       const hasPending = plan.steps.some(s => s.status === "pending" || s.status === "running");
@@ -880,12 +888,24 @@ async function _executePlanImpl(
         teamAwareness = `\n## TEAM AWARENESS — Felix's Orchestration Team\nYou are one of ${plan.steps.length} agents working on this objective in parallel.${peerInfo ? `\nRunning NOW alongside you:\n${peerInfo}` : ""}${upInfo ? `\nWaiting for your output:\n${upInfo}` : ""}\nFocus ONLY on YOUR task. Do NOT duplicate work other agents are handling. Your output feeds directly to the next step or to Felix's synthesis.`;
       }
 
+      const scopedDriveGuidance = packetReview
+        ? ""
+        : buildOrchestratorScopedDriveGuidance({
+            objective: plan.objective,
+            stepDescription: step.description,
+            toolChain: step.toolChain,
+            projectId: parentConversation?.projectId ?? null,
+          });
+      const degradedSynthesisBlock = (step as any)._degradedSynthesis
+        ? buildDegradedSynthesisPromptBlock(plan)
+        : "";
+
       const taskPrompt = `You are ${step.assignedPersona}, executing a specific task as part of a CEO-orchestrated plan.
 
 PLAN OBJECTIVE: ${plan.objective}
 YOUR TASK (Step ${step.taskId} of ${plan.steps.length}): ${step.description}
 ASSIGNED SPECIALIST: ${step.assignedPersona} (${step.requiredSkillType})
-${(plan as any).__convergeDirective ? `\n${(plan as any).__convergeDirective}\n` : ""}${teamAwareness}
+${(plan as any).__convergeDirective ? `\n${(plan as any).__convergeDirective}\n` : ""}${teamAwareness}${scopedDriveGuidance}${degradedSynthesisBlock}
 ${contextFromDeps ? `\nCONTEXT FROM PREVIOUS STEPS:${contextFromDeps}${depsTrustNote}` : ""}
 ${scaffoldBlock ? `\n${scaffoldBlock}` : ""}
 ${roleGuidance}
@@ -1287,6 +1307,22 @@ Return your output as JSON: {"content": "your full output text here", "keyFindin
           if (Array.isArray(result?.workerModels)) step.workerModels = result.workerModels
             .filter((model: unknown): model is string => typeof model === "string" && model.length > 0 && model.length <= 180);
           reviewEvidence?.record(result?.toolsUsed);
+
+          // Fail loudly when every tool call a step attempted was blocked/failed
+          // (e.g., an unscoped Drive search hitting the >256-roots scope guard) so
+          // downstream synthesis explicitly names the failed step and reason.
+          if (!packetReview) {
+            const blockedToolFailure = detectBlockedToolStepFailure(result?.toolsUsed);
+            if (blockedToolFailure) {
+              step.result = resultText.slice(0, 14000);
+              step.status = "failed";
+              step.error = blockedToolFailure;
+              step.completedAt = Date.now();
+              console.warn(`[ceo] Step ${step.taskId} failed due to blocked tool call(s): ${blockedToolFailure}`);
+              onProgress?.(plan, step, "step_failed");
+              return;
+            }
+          }
         }
 
         // Retain the actual packet artifact. The dependency admission helper
@@ -1507,8 +1543,7 @@ Return your output as JSON: {"content": "your full output text here", "keyFindin
     }
   }
 
-  const allComplete = plan.steps.every(s => s.status === "complete");
-  plan.status = allComplete ? "complete" : "failed";
+  plan.status = computeFinalPlanStatus(plan, { packetReview });
   if (reviewEvidence) {
     plan.reviewEvidence = reviewEvidence.summary();
     if (plan.unsettledChildConversationIds?.length) {
@@ -1523,7 +1558,7 @@ Return your output as JSON: {"content": "your full output text here", "keyFindin
   // Falsified routes (Argus, arXiv:2608.05144): retain FAILED plans so the
   // planner is warned before re-planning the same approach on a similar goal.
   // Fire-and-forget + fail-open — never slows or blocks the failure path.
-  if (plan.status === "failed") {
+  if (plan.status === "failed" || plan.status === "complete_with_failures") {
     try {
       const { recordFalsifiedRoute } = await import("./falsified-routes");
       const failedSteps = plan.steps.filter(s => s.status === "failed");
@@ -1549,12 +1584,14 @@ Return your output as JSON: {"content": "your full output text here", "keyFindin
   emitDelegationEvent({
     conversationId: plan.conversationId,
     tenantId: plan.tenantId,
-    type: plan.status === "complete" ? "completed" : "error",
+    type: plan.status === "complete" || plan.status === "complete_with_failures" ? "completed" : "error",
     agentName: "Felix",
     depth: plan.callerDepth || 0,
     message: plan.status === "complete"
       ? `Plan complete: ${completedCount}/${plan.steps.length} steps finished successfully`
-      : `Plan finished with issues: ${completedCount} completed, ${failedCount} failed`,
+      : plan.status === "complete_with_failures"
+        ? `Plan complete with failures noted: ${completedCount}/${plan.steps.length} steps succeeded, ${failedCount} failed (partial deliverable produced)`
+        : `Plan finished with issues: ${completedCount} completed, ${failedCount} failed`,
     metadata: { planId: plan.id, completedCount, failedCount, totalSteps: plan.steps.length },
   });
 
@@ -1616,7 +1653,7 @@ Return your output as JSON: {"content": "your full output text here", "keyFindin
         leanMode: s.leanMode,
       })),
       totalTimeMs: plan.completedAt ? (plan.completedAt - plan.createdAt) : 0,
-      status: plan.status as "complete" | "failed",
+      status: (plan.status === "complete" ? "complete" : "failed") as "complete" | "failed",
     });
   }).catch(err => console.error("[ceo] Auto-skill capture error:", err.message));
 
@@ -1626,8 +1663,8 @@ Return your output as JSON: {"content": "your full output text here", "keyFindin
       tenantId: plan.tenantId,
       personaName: "Felix",
       activityType: "orchestration",
-      status: plan.status === "complete" ? "complete" : "failed",
-      summary: `${plan.status === "complete" ? "Completed" : "Failed"}: "${plan.objective}" (${completedCount}/${plan.steps.length} steps, ${((plan.completedAt! - plan.createdAt) / 1000).toFixed(0)}s)`,
+      status: plan.status === "complete" || plan.status === "complete_with_failures" ? "complete" : "failed",
+      summary: `${plan.status === "complete" ? "Completed" : plan.status === "complete_with_failures" ? "Completed with failures noted" : "Failed"}: "${plan.objective}" (${completedCount}/${plan.steps.length} steps, ${((plan.completedAt! - plan.createdAt) / 1000).toFixed(0)}s)`,
       conversationId: plan.conversationId,
       metadata: {
         planId: plan.id,

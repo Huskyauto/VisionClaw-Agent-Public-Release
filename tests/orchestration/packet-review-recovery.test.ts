@@ -10,6 +10,13 @@ import { requestMuseContext } from "../../server/muse-context";
 import { runWithPacketReviewTools, restrictPacketReviewToolDefinitions, assertPacketReviewDriveCommand,
   createPacketReviewToolScope, notePacketReviewDriveInventory, assertNoNestedPacketReviewPlan } from "../../server/lib/packet-review-tool-policy";
 import { packetReviewDependencies, packetReviewWorkerOptions, PACKET_REVIEW_DEPENDENCY_LIMIT } from "../../server/lib/packet-review-handoff";
+import { buildOrchestratorScopedDriveGuidance } from "../../server/lib/storefront-drive-scope";
+import {
+  selectNextOrchestrationSteps,
+  detectBlockedToolStepFailure,
+  buildDegradedSynthesisPromptBlock,
+  computeFinalPlanStatus,
+} from "../../server/lib/orchestration-degradation";
 
 // Run the real execution host with offline boundary doubles. No app imports or
 // inherited provider clients: the timed-out original stays unresolved on purpose.
@@ -74,6 +81,7 @@ async function executeOfflineStep(options: { timeout?: boolean; objective?: stri
     ADMIN_TENANT_ID: 1, logSilentCatch: noop, assessBudgetPhase: () => ({ phase: "normal" }),
     extractTrustedDeliverableLinks: () => [], _reservePace: noop, _releasePace: noop, _reservationsFor: () => 0,
     isPacketReviewObjective, PacketReviewEvidence, runWithPacketReviewTools, packetReviewDependencies, packetReviewWorkerOptions, createPacketReviewToolScope,
+    buildOrchestratorScopedDriveGuidance, selectNextOrchestrationSteps, detectBlockedToolStepFailure, buildDegradedSynthesisPromptBlock, computeFinalPlanStatus,
   });
   const plan = {
     id: "offline-timeout", objective: options.objective || (options.dependency || options.producerOutput

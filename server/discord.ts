@@ -3,6 +3,7 @@ import { storage } from "./storage";
 import { DEFAULT_CHAT_MODEL_ID } from "./chat-model-default";
 import { processMessage } from "./chat-engine";
 import { ADMIN_TENANT_ID } from "./tenant-constants";
+import { withTenantContext } from "./lib/tenant-context";
 
 import { logSilentCatch } from "./lib/silent-catch";
 let discordClient: Client | null = null;
@@ -88,11 +89,15 @@ async function handleMessage(message: Message) {
       await channel.sendTyping();
     }
 
-    const conversationId = await getOrCreateConversation(channelKey, message);
+    const result = await withTenantContext(
+      { tenantId: ADMIN_TENANT_ID, source: "explicit" },
+      async () => {
+        const conversationId = await getOrCreateConversation(channelKey, message);
+        return processMessage(conversationId, userContent, { tenantId: ADMIN_TENANT_ID, source: "discord" });
+      },
+    );
 
-    const result = await processMessage(conversationId, userContent, { tenantId: ADMIN_TENANT_ID, source: "discord" });
-
-    await sendDiscordResponse(message, result.response, result.thinkContent);
+    await sendDiscordResponse(message, result.response);
   } catch (err: any) {
     console.error(`[discord] Error handling message:`, err.message);
     try {
@@ -130,17 +135,19 @@ async function getOrCreateConversation(channelKey: string, message: Message): Pr
   return conv.id;
 }
 
-async function sendDiscordResponse(message: Message, response: string, thinkContent?: string): Promise<void> {
+async function sendDiscordResponse(message: Message, response: string): Promise<void> {
   const chunks: string[] = [];
 
-  if (thinkContent) {
-    const thinkFormatted = `||**Thinking:** ${thinkContent.slice(0, 800)}${thinkContent.length > 800 ? "..." : ""}||`;
-    if (thinkFormatted.length <= 2000) {
-      chunks.push(thinkFormatted);
-    }
+  // Keep Discord replies clean and conversational: never emit spoiler-wrapped
+  // internal reasoning blocks or raw <think> / metadata tags.
+  let remaining = response
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .trim();
+  if (!remaining) {
+    remaining = "Done.";
   }
 
-  let remaining = response;
   while (remaining.length > 0) {
     if (remaining.length <= 2000) {
       chunks.push(remaining);

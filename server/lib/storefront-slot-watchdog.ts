@@ -54,6 +54,7 @@ export const STOREFRONT_CONTRIBUTOR_SLOTS: readonly ContributorSlotSpec[] = [
 export interface DriveFileSummary {
   id?: string;
   name?: string;
+  mimeType?: string;
   size?: string | number;
 }
 
@@ -159,16 +160,60 @@ export async function runStorefrontSlotWatchdog(deps: WatchdogDeps = {}): Promis
     deps.listFiles ??
     (async (folderId: string) => {
       const { listDriveFiles } = await import("../google-drive");
-      return listDriveFiles({ folderId, pageSize: 100 });
+      const { ADMIN_TENANT_ID } = await import("../tenant-constants");
+      return listDriveFiles({ tenantId: ADMIN_TENANT_ID, folderId, pageSize: 100 });
     });
 
-  const listing = await listFiles(STOREFRONT_BUILD_INSIGHTS_FOLDER_ID);
-  if (!listing.success || listing.complete === false || !Array.isArray(listing.files)) {
+  const rootListing = await listFiles(STOREFRONT_BUILD_INSIGHTS_FOLDER_ID);
+  if (!rootListing.success || rootListing.complete === false || !Array.isArray(rootListing.files)) {
     return {
-      skipped: `drive_listing_incomplete:${listing.error || "unknown"}`,
+      skipped: `drive_listing_incomplete:${rootListing.error || "unknown"}`,
       chicagoDate: clock.date,
       outcomes: [],
     };
+  }
+
+  // Scoped YYYY-MM / YYYY-MM-DD day-folder resolution (never unscoped search).
+  // If the SBI root contains today's YYYY-MM subfolder, descend via explicit
+  // folderId into YYYY-MM and then YYYY-MM-DD so we inspect the actual daily
+  // contributor folder. Falls back to the root listing if no YYYY-MM subfolder
+  // exists (e.g. legacy flat layout or flat-list unit test fixtures).
+  const monthName = clock.date.slice(0, 7);
+  let targetFolderId = STOREFRONT_BUILD_INSIGHTS_FOLDER_ID;
+  let listing = rootListing;
+  const monthFolder = rootListing.files.find(
+    (f) =>
+      f.id &&
+      String(f.name || "").trim() === monthName &&
+      (!f.mimeType || f.mimeType === "application/vnd.google-apps.folder"),
+  );
+  if (monthFolder?.id) {
+    const monthListing = await listFiles(monthFolder.id);
+    if (!monthListing.success || monthListing.complete === false || !Array.isArray(monthListing.files)) {
+      return {
+        skipped: `drive_listing_incomplete:month:${monthListing.error || "unknown"}`,
+        chicagoDate: clock.date,
+        outcomes: [],
+      };
+    }
+    const dayFolder = monthListing.files.find(
+      (f) =>
+        f.id &&
+        String(f.name || "").trim() === clock.date &&
+        (!f.mimeType || f.mimeType === "application/vnd.google-apps.folder"),
+    );
+    if (dayFolder?.id) {
+      const dayListing = await listFiles(dayFolder.id);
+      if (!dayListing.success || dayListing.complete === false || !Array.isArray(dayListing.files)) {
+        return {
+          skipped: `drive_listing_incomplete:day:${dayListing.error || "unknown"}`,
+          chicagoDate: clock.date,
+          outcomes: [],
+        };
+      }
+      targetFolderId = dayFolder.id;
+      listing = dayListing;
+    }
   }
 
   const uploadPlaceholder =
@@ -195,12 +240,13 @@ export async function runStorefrontSlotWatchdog(deps: WatchdogDeps = {}): Promis
       await sendEmailDirect({ to, subject, text });
     });
 
+  const listingFiles = listing.files ?? [];
   const outcomes: WatchdogSlotOutcome[] = [];
 
   for (const slot of pendingSlots) {
     const key = `${clock.date}:${slot.id}`;
     const placeholderName = slot.placeholderFileName(clock.date);
-    const placeholderExisting = listing.files.find(
+    const placeholderExisting = listingFiles.find(
       (f) => String(f.name || "").toLowerCase() === placeholderName.toLowerCase(),
     );
     if (placeholderExisting) {
@@ -214,7 +260,7 @@ export async function runStorefrontSlotWatchdog(deps: WatchdogDeps = {}): Promis
       continue;
     }
 
-    const matches = listing.files.filter((f) => slot.matchesSubmissionName(String(f.name || ""), clock.date));
+    const matches = listingFiles.filter((f) => slot.matchesSubmissionName(String(f.name || ""), clock.date));
     const nonEmptyMatch = matches.find((f) => Number(f.size || 0) >= MIN_NON_EMPTY_SUBMISSION_BYTES);
     if (nonEmptyMatch) {
       handledToday.add(key);
@@ -241,7 +287,7 @@ export async function runStorefrontSlotWatchdog(deps: WatchdogDeps = {}): Promis
     const upload = await uploadPlaceholder({
       fileName: placeholderName,
       content: markdown,
-      parentFolderId: STOREFRONT_BUILD_INSIGHTS_FOLDER_ID,
+      parentFolderId: targetFolderId,
     });
 
     if (upload.success) {

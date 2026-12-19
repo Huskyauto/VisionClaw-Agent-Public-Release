@@ -10,7 +10,14 @@ import type { OrchestrationPlan } from "./ceo-orchestrator";
 
 export function synthesizeResults(plan: OrchestrationPlan): string {
   const parts: string[] = [];
-  parts.push(`## Execution ${plan.reviewEvidence ? "Record — content verification separate" : plan.status === "complete" ? "Complete" : "Incomplete"}\n**Objective:** ${plan.objective}\n`);
+  const heading = plan.reviewEvidence
+    ? "Record — content verification separate"
+    : plan.status === "complete"
+      ? "Complete"
+      : plan.status === "complete_with_failures"
+        ? "Complete with Failures Noted (Partial Deliverable)"
+        : "Incomplete";
+  parts.push(`## Execution ${heading}\n**Objective:** ${plan.objective}\n`);
   if (plan.reviewEvidence?.issues.length) {
     parts.push(`**Packet review NOT complete:**\n${plan.reviewEvidence.issues.map(issue => `- ${issue}`).join("\n")}\n`);
   }

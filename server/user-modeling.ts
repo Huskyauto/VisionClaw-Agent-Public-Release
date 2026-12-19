@@ -12,7 +12,7 @@ const DERIVE_COOLDOWN_MS = 60_000;
 const MAX_OBSERVATIONS = 100;
 const lastDeriveTime = new Map<number, number>();
 
-async function quickLLM(tenantId: number, systemPrompt: string, userPrompt: string, maxTokens = 400, temperature = 0.3): Promise<string> {
+async function quickLLM(tenantId: number, systemPrompt: string, userPrompt: string, maxTokens = 4000, temperature = 0.3): Promise<string> {
   // Use the RETURNED actualModelId: the $0 policy may swap the client to the free
   // modelfarm lane, and sending the original id to that endpoint 400s.
   const { client, actualModelId } = await getClientForModel(DEFAULT_CHAT_MODEL_ID, tenantId, {});
@@ -193,7 +193,7 @@ Never infer medical, neurological, or mental-health conditions. Never emit or ch
       `${profile.observations.length} observations:\n${obsText}\n\nCurrent profile:
 Communication: ${profile.communicationStyle || "not yet modeled"}
 Decisions: ${profile.decisionPatterns || "not yet modeled"}`,
-      600,
+      4000,
       0.2,
     );
 
@@ -277,7 +277,7 @@ export async function queryUserModel(tenantId: number, question?: string): Promi
         tenantId,
         `You are a Dialectic agent. Answer questions about a user based on their profile data. Be specific and actionable. If the profile doesn't contain enough data, say so honestly.`,
         `User profile:\n${lines.join("\n")}\n\nRecent observations:\n${profile.observations.slice(-15).map(o => `- [${o.type}] ${o.fact}`).join("\n")}\n\nQuestion: ${question}`,
-        300,
+        4000,
       );
       lines.push(`\nDialectic answer: ${answer}`);
     } catch (_silentErr) { logSilentCatch("server/user-modeling.ts", _silentErr); }

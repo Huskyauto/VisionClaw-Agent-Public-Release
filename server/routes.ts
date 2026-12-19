@@ -4843,7 +4843,14 @@ ${buildFelixProtocol()}`
           // Completion-recovery directives are synthetic user messages. Keep the
           // original user request as the routing input on retry, not the directive.
           const routed = await routeTools(allToolDefs, (systemAuditRecoveryAttempts > 0 || directExecutionRecoveryAttempts > 0) ? chatMessages : apiMessages, { maxTools: MAX_ROUTED_TOOLS_PER_TURN, personaRole: persona?.role, personaId: persona?.id, tenantId: conv.tenantId });
-          createParams.tools = routed.tools;
+          if (routed.tools.length > 128) {
+            const { capToolsForProviderApi, MAX_PROVIDER_TOOLS } = await import("./lib/tool-cap");
+            const priority = new Set<string>(routed.requiredToolName ? [routed.requiredToolName] : []);
+            const capped = capToolsForProviderApi(routed.tools, priority, MAX_PROVIDER_TOOLS);
+            createParams.tools = capped.tools;
+          } else {
+            createParams.tools = routed.tools;
+          }
           createParams.tool_choice = routed.requiredToolName && pilotToolStillNeeded(content, executedTools)
             ? { type: "function", function: { name: routed.requiredToolName } } : "auto";
           // Contrastive tool-choice note — only on the first round (later
@@ -5284,7 +5291,7 @@ ${buildFelixProtocol()}`
               { role: "user", content: `SYSTEM RECOVERY: Your previous response stream timed out. You have already completed the tool work. Summarize the results and deliver the final response to the user NOW. Do NOT call any more tools. Be concise.` }
             ];
             try {
-              const recoveryParams: any = { model: activeModelId, messages: recoveryMessages, stream: true, max_completion_tokens: 2000 };
+              const recoveryParams: any = { model: activeModelId, messages: recoveryMessages, stream: true, max_completion_tokens: 4000 };
               const recoveryStream: any = await createCompletionWithTimeout(
                 (signal) => requestWithModelToolRoster(
                   recoveryParams,
@@ -6234,7 +6241,7 @@ ${buildFelixProtocol()}`
               { role: "system", content: "Generate exactly 3 short follow-up questions the user might ask next based on this conversation. Each question should be concise (under 60 chars), actionable, and different from each other. Return ONLY a JSON array of 3 strings, no other text." },
               { role: "user", content: `User asked: "${sqUserSnippet}"\n\nAssistant replied: "${sqSnippet}"` }
             ],
-            max_completion_tokens: 150,
+            max_completion_tokens: 4000,
           });
           const sqText = sqResp.choices[0]?.message?.content?.trim() || "";
           const sqMatch = sqText.match(/\[[\s\S]*\]/);

@@ -86,7 +86,7 @@ Rules:
         content: `User said: "${(userMessage || "").slice(0, 700)}"\nAssistant responded: "${(assistantResponse || "").slice(0, 700)}"\n\nExtract open loops:`,
       },
     ],
-    max_completion_tokens: 350,
+    max_completion_tokens: 4000,
     response_format: { type: "json_object" },
   });
   const content = resp.choices?.[0]?.message?.content;

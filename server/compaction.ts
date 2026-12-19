@@ -11,7 +11,7 @@ import { buildCorrectionAwareCompactionInput } from "./lib/compaction-reconcilia
 const COMPACTION_RATIO = 0.4;
 const MIN_MESSAGES_BEFORE_COMPACT = 20;
 const TARGET_AFTER_COMPACT = 12;
-const SUMMARY_MAX_TOKENS = 2000;
+const SUMMARY_MAX_TOKENS = 4000;
 const MAX_QUALITY_RETRIES = 1;
 
 const REQUIRED_SECTIONS = [
@@ -522,7 +522,7 @@ export async function extractAndSaveMemories(
           content: `Extract memorable facts from these user messages (conversation ${conversationId}):\n\n${userContent.slice(0, 4000)}`,
         },
       ],
-      max_completion_tokens: 500,
+      max_completion_tokens: 4000,
     });
 
     const rawOutput = resp.choices[0]?.message?.content?.trim() || "[]";

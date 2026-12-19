@@ -21,6 +21,8 @@
 import { db } from "./db";
 import { sql } from "drizzle-orm";
 import { generateEmbedding, cosineSimilarity } from "./embeddings";
+import { withTenantContext } from "./lib/tenant-context";
+import { ADMIN_TENANT_ID } from "./tenant-constants";
 import { TOOL_USAGE_HINTS, buildHintCorpus, getHintedToolNames } from "./tool-usage-hints";
 import { createHash } from "crypto";
 import * as fs from "fs";
@@ -160,7 +162,10 @@ export async function precomputeEmbeddings(
       }
       try {
         const text = buildToolEmbeddingText(name, desc);
-        const emb = await generateEmbedding(text);
+        const emb = await withTenantContext(
+          { tenantId: ADMIN_TENANT_ID, source: "background-job" },
+          () => generateEmbedding(text),
+        );
         if (!emb) { failed++; continue; }
         _embeddingMap.set(name, { toolName: name, contentHash: hash, embedding: emb });
         generated++;

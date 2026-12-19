@@ -296,7 +296,7 @@ export async function handleVoiceMessage(req: Request, res: Response) {
     const stream = await client.chat.completions.create({
       model: actualModelId,
       messages: [{ role: "system", content: systemPrompt + "\n\nIMPORTANT: Keep your response concise and conversational since this is a voice conversation. Aim for 1-3 sentences unless more detail is specifically needed." }, ...chatMessages],
-      max_completion_tokens: 1000,
+      max_completion_tokens: 4000,
       stream: true,
     } as any);
 
@@ -407,7 +407,7 @@ export async function handleVoiceMessage(req: Request, res: Response) {
           messages: [
             { role: "user", content: `Generate a concise 3-7 word title.\n\nUser: "${transcript.slice(0, 200)}"\nAssistant: "${fullResponse.slice(0, 200)}"\n\nReply with ONLY the title.` }
           ],
-          max_completion_tokens: 30,
+          max_completion_tokens: 4000,
         });
         let newTitle = titleResp.choices[0]?.message?.content?.trim().replace(/^["']|["']$/g, "").replace(/\.+$/, "") || transcript.slice(0, 50);
         await storage.updateConversation(conversationId, { title: newTitle }, voiceTenantId);

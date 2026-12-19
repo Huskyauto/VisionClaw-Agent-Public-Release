@@ -2880,10 +2880,11 @@ You are replying via WhatsApp. Adapt your style:
     blockedTools.add("subagents");
     console.log(`[depth-guard] Depth ${depth} reached max (${MAX_DELEGATION_DEPTH}) — delegation tools blocked`);
   } else if (depth >= 1) {
+    blockedTools.add("delegate_task");
     blockedTools.add("orchestrate");
     blockedTools.add("sessions_spawn");
     blockedTools.add("subagents");
-    if (depth >= 1) console.log(`[depth-guard] Depth ${depth}: orchestrate/sessions/subagents blocked (only top-level Felix can orchestrate)`);
+    if (depth >= 1) console.log(`[depth-guard] Depth ${depth}: delegate_task/orchestrate/sessions/subagents blocked (only top-level conversations can delegate or orchestrate)`);
   }
 
   if (persona?.role) {
@@ -2972,6 +2973,15 @@ You are replying via WhatsApp. Adapt your style:
     const juryDefinition = allTools.find(t => t.function.name === "jury_triage");
     availableTools = juryDefinition && !blockedTools.has("jury_triage") &&
       (!opts?.toolFilter || opts.toolFilter.includes("jury_triage")) ? [juryDefinition] : [];
+  }
+  if (availableTools.length > 128) {
+    const { capToolsForProviderApi, MAX_PROVIDER_TOOLS } = await import("./lib/tool-cap");
+    const before = availableTools.length;
+    const capped = capToolsForProviderApi(availableTools, new Set(LEAN_ALWAYS_INCLUDE), MAX_PROVIDER_TOOLS);
+    availableTools = capped.tools;
+    if (capped.trimmed > 0) {
+      console.log(`[tool-cap] Capped availableTools (${before}→${availableTools.length}, max ${MAX_PROVIDER_TOOLS}) for provider API limit`);
+    }
   }
   const expertFailureHistory = expertLanes ? new FelixExpertFailureHistory() : null;
   const expertRateLimitBudget = { used: false };
@@ -3434,14 +3444,21 @@ Never hide failures behind vague language. The user trusts you because you're tr
     overflow_retry: for (let _ovTry = 0; _ovTry < 6; _ovTry++) {
     try {
       const expertProviderLane = expertLanes?.[expertLaneIndex]?.providerLane;
+      const { withCompletionRoundTimeout } = await import("./lib/completion-round-timeout");
       resp = await withFelixReplitRateLimitRecovery(
         () => requestWithModelToolRoster(
           createParams,
           (toolNames) => { modelRoundAllowedToolNames = toolNames; },
           // Preserve the original 429 headers instead of SDK retries replacing
-          // them with a short local admission-busy response.
-          () => activeClient.chat.completions.create(createParams,
-            expertProviderLane === "replit" ? { maxRetries: 0 } : undefined),
+          // them with a short local admission-busy response, and bound each
+          // completion round so a stalled upstream socket fails over cleanly.
+          () => withCompletionRoundTimeout(
+            (signal) => activeClient.chat.completions.create(createParams, {
+              ...(expertProviderLane === "replit" ? { maxRetries: 0 } : {}),
+              signal,
+            }),
+            { modelId: currentRegistryModelId },
+          ),
         ),
         { providerLane: expertProviderLane, budget: expertRateLimitBudget },
       );
@@ -3598,19 +3615,25 @@ Never hide failures behind vague language. The user trusts you because you're tr
         for (const p of unhealthy) excludedProviders.add(p);
 
         const MAX_FAILOVER_ATTEMPTS = 5;
+        const primaryRegistryModelId = currentRegistryModelId;
+        const triedFallbackModels = new Set<string>([primaryRegistryModelId]);
         let lastError = err;
         let succeeded = false;
 
         for (let attempt = 0; attempt < MAX_FAILOVER_ATTEMPTS; attempt++) {
-          const filteredAvailable = available.filter(m => !excludedProviders.has(m.provider));
-          const fallback = findFallbackModel(currentRegistryModelId, filteredAvailable.length > 0 ? filteredAvailable : available);
+          const untried = available.filter(m => !triedFallbackModels.has(m.id));
+          const filteredAvailable = untried.filter(m => !excludedProviders.has(m.provider));
+          // Always search from primaryRegistryModelId so a failed intermediate
+          // fallback with broader capabilities (e.g. Gemini's "video") never
+          // locks out healthy models like replit/gpt-5.4.
+          const fallback = findFallbackModel(primaryRegistryModelId, filteredAvailable.length > 0 ? filteredAvailable : untried);
           if (!fallback) break;
+          triedFallbackModels.add(fallback.id);
 
           try {
             const fbResult = await getClientForModel(fallback.id, tenantId, { requiresTools: useTools });
             activeClient = fbResult.client;
             activeModelId = fbResult.actualModelId;
-            currentRegistryModelId = fallback.id;
             createParams.model = activeModelId;
             createParams.max_completion_tokens = getRoutedMaxOutputTokens(fallback.id, activeModelId);
             const fbProvider = MODEL_REGISTRY.find(m => m.id === fallback.id)?.provider;
@@ -3624,11 +3647,16 @@ Never hide failures behind vague language. The user trusts you because you're tr
               const { recordFailover } = await import("./evaluators");
               recordFailover(tenantId, model, true, fallback.id);
             } catch (_silentErr) { logSilentCatch("server/chat-engine.ts", _silentErr); }
+            const { withCompletionRoundTimeout } = await import("./lib/completion-round-timeout");
             resp = await requestWithModelToolRoster(
               createParams,
               (toolNames) => { modelRoundAllowedToolNames = toolNames; },
-              () => activeClient.chat.completions.create(createParams),
+              () => withCompletionRoundTimeout(
+                (signal) => activeClient.chat.completions.create(createParams, { signal }),
+                { modelId: fallback.id },
+              ),
             );
+            currentRegistryModelId = fallback.id;
             if (fbProvider) resetProviderHealth(fbProvider);
             succeeded = true;
             break;
@@ -4857,13 +4885,23 @@ Never hide failures behind vague language. The user trusts you because you're tr
       const responseSnippet = fullResponse.slice(0, 200);
       const { client: titleClient, actualModelId: titleModel } =
         await getClientForModel(await getModelForTierAsync("fast", tenantIdForScope), tenantIdForScope);
-      const titleResp = await titleClient.chat.completions.create({
-        model: titleModel,
-        messages: [
-          { role: "user", content: `Generate a concise, descriptive 3-7 word title summarizing this conversation.\n\nUser said: "${contextSnippet}"\nAssistant replied about: "${responseSnippet}"\n\nReply with ONLY the title text, no quotes, no punctuation at the end.` }
-        ],
-        max_completion_tokens: metaTitleTokenLimit(titleModel),
-      });
+      const titleAbort = new AbortController();
+      const titleTimer = setTimeout(() => titleAbort.abort(), 10_000);
+      let titleResp: any;
+      try {
+        titleResp = await titleClient.chat.completions.create(
+          {
+            model: titleModel,
+            messages: [
+              { role: "user", content: `Generate a concise, descriptive 3-7 word title summarizing this conversation.\n\nUser said: "${contextSnippet}"\nAssistant replied about: "${responseSnippet}"\n\nReply with ONLY the title text, no quotes, no punctuation at the end.` }
+            ],
+            max_completion_tokens: metaTitleTokenLimit(titleModel),
+          },
+          { signal: titleAbort.signal },
+        );
+      } finally {
+        clearTimeout(titleTimer);
+      }
       let newTitle = titleResp.choices[0]?.message?.content?.trim().replace(/^["']|["']$/g, "").replace(/\.+$/, "") || "";
       if (!newTitle || newTitle.toLowerCase() === "new chat") {
         newTitle = content.slice(0, 60).replace(/\n/g, " ").trim();

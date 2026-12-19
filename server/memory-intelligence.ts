@@ -74,7 +74,7 @@ const relationshipClassifier = createMemoryRelationshipClassifier(async ({ newFa
       { role: "system", content: MEMORY_RELATION_PROMPT },
       { role: "user", content: `Existing fact: "${existingFact}"\nNew fact: "${newFact}"` },
     ],
-    max_completion_tokens: 80,
+    max_completion_tokens: 4000,
     response_format: { type: "json_object" },
   });
   return resp.choices[0]?.message?.content;
@@ -251,7 +251,7 @@ Rules:
           content: `User said: "${userMessage.slice(0, 500)}"\nAssistant responded: "${assistantResponse.slice(0, 500)}"\n\nExtract durable facts:` + workingInput,
         },
       ],
-      max_completion_tokens: workingInstructions ? 900 : 300,
+      max_completion_tokens: 4000,
       response_format: { type: "json_object" },
     });
 
@@ -414,7 +414,7 @@ Rules:
         content: `User: "${userMessage.slice(0, 400)}"\nAssistant: "${assistantResponse.slice(0, 400)}"\n\nExtract triples:`,
       },
     ],
-    max_completion_tokens: 250,
+    max_completion_tokens: 4000,
     response_format: { type: "json_object" },
   });
 

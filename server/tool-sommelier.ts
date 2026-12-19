@@ -158,21 +158,36 @@ If there is nothing useful to add (everything is already covered or there's not 
       .filter(e => e && typeof e.title === "string" && typeof e.decision === "string")
       .filter(e => !alreadyCovered.has(e.title.toLowerCase().trim()))
       .slice(0, MAX_PLAYBOOK_ENTRIES_PER_CYCLE);
-  } catch (err) {
-    console.warn(`[tool-sommelier] LLM playbook generation failed for tenant ${tenantId}:`, (err as Error).message);
+  } catch (err: any) {
+    const msg = String(err?.message || err);
+    console.warn(`[tool-sommelier] LLM playbook generation failed for tenant ${tenantId}:`, msg);
+    if (err?.status === 429 || /429|rate limit|cooling down/i.test(msg)) {
+      const rlErr: any = new Error(msg);
+      rlErr.isRateLimited = true;
+      throw rlErr;
+    }
     return [];
   }
 }
 
-export async function runToolSommelierCycle(tenantId: number): Promise<{ written: number; skipped: number }> {
+export async function runToolSommelierCycle(tenantId: number): Promise<{ written: number; skipped: number; rateLimited?: boolean }> {
   try {
     const { stats, dormant } = await getToolStats(tenantId);
-    if (stats.length === 0 && dormant.length === 0) {
+    // Skip tenants with zero recent tool usage so idle/test tenants don't burn LLM quota.
+    if (stats.length === 0) {
       return { written: 0, skipped: 0 };
     }
 
     const alreadyCovered = await getRecentPlaybookTitles(tenantId);
-    const entries = await generatePlaybookEntries(tenantId, stats, dormant, alreadyCovered);
+    let entries: PlaybookEntry[];
+    try {
+      entries = await generatePlaybookEntries(tenantId, stats, dormant, alreadyCovered);
+    } catch (rlErr: any) {
+      if (rlErr?.isRateLimited) {
+        return { written: 0, skipped: 0, rateLimited: true };
+      }
+      throw rlErr;
+    }
 
     if (entries.length === 0) {
       console.log(`[tool-sommelier] tenant ${tenantId}: no new playbook entries needed (${alreadyCovered.size} already covered)`);
@@ -239,7 +254,12 @@ export async function runAllTenants(): Promise<void> {
     // (was previously billing ADMIN via the singleton replitOpenai client).
     const { withTenantContext } = await import("./lib/tenant-context");
     for (const tid of tenantIds) {
-      await withTenantContext({ tenantId: tid, source: "cron" }, () => runToolSommelierCycle(tid));
+      const cycleResult = await withTenantContext({ tenantId: tid, source: "cron" }, () => runToolSommelierCycle(tid));
+      if (cycleResult.rateLimited) {
+        console.warn("[tool-sommelier] Stopping cycle early after upstream 429 cooldown");
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 2_000));
     }
   } catch (_silentErr) { logSilentCatch("server/tool-sommelier.ts:runAllTenants", _silentErr); }
 }

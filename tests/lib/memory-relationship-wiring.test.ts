@@ -22,20 +22,26 @@ function host() {
       },
     } },
     "./lib/silent-catch": { logSilentCatch: () => {} },
-    "./providers": { replitOpenai: { chat: { completions: {
-      create: async (request: any) => {
-        const prompt = request.messages[0].content;
-        let content = "{}";
-        if (prompt === classifier.MEMORY_RELATION_PROMPT) {
-          judgments++;
-          requests.push(request);
-          content = '{"relation":"duplicate","certainty":"high"}';
-        } else if (prompt.startsWith("You extract durable facts")) {
-          content = '{"facts":[{"fact":"Works at Globex","category":"identity","stated":"explicit"}]}';
-        }
-        return { choices: [{ message: { content } }] };
-      },
-    } } } },
+    "./providers": (() => {
+      const mockClient = { chat: { completions: {
+        create: async (request: any) => {
+          const prompt = request.messages[0].content;
+          let content = "{}";
+          if (prompt === classifier.MEMORY_RELATION_PROMPT) {
+            judgments++;
+            requests.push(request);
+            content = '{"relation":"duplicate","certainty":"high"}';
+          } else if (prompt.startsWith("You extract durable facts")) {
+            content = '{"facts":[{"fact":"Works at Globex","category":"identity","stated":"explicit"}]}';
+          }
+          return { choices: [{ message: { content } }] };
+        },
+      } } };
+      return {
+        replitOpenai: mockClient,
+        getClientForModel: async (modelId: string) => ({ client: mockClient, actualModelId: modelId }),
+      };
+    })(),
     "./embeddings": { generateEmbedding: async () => null, keywordSimilarity: () => 0.65 },
     "./memory-graph": {},
     "./db": {},
@@ -45,6 +51,7 @@ function host() {
     "./memory/safe-triple-error": { safeTripleErrorDetails: () => ({}) },
     "./lib/deterministic-picker": picker,
     "./lib/memory-relationship-classifier": classifier,
+    "./chat-model-default": { getWorkingJobModelId: () => classifier.MEMORY_RELATION_MODEL },
   };
   const module = { exports: {} as any };
   const code = transformSync(readFileSync("server/memory-intelligence.ts", "utf8"), {
@@ -75,7 +82,7 @@ test("both real memory callers propagate scope and reuse classification, not ext
   assert.equal(h.judgments(), 1);
   assert.deepEqual(h.scopes, [{ tenantId: 2, personaId: 3 }, { tenantId: 2, personaId: 3 }]);
   assert.equal(h.requests[0].model, classifier.MEMORY_RELATION_MODEL);
-  assert.equal(h.requests[0].max_completion_tokens, 80);
+  assert.equal(h.requests[0].max_completion_tokens, 4000);
   assert.equal(h.requests[0].response_format.type, "json_object");
 });
 

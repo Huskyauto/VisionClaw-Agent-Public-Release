@@ -175,7 +175,7 @@ async function summarizeImagePages(
       images: [dataUrl],
       model: getWorkingJobModelId("gpt-5.4"),
       tenantId,
-      maxTokens: 700,
+      maxTokens: 4000,
       timeoutMs: 60000,
       schema: {
         type: "object",

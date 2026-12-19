@@ -49,6 +49,32 @@ export function enforceToolCap<T extends CappableTool>(
   return { tools: [...head, ...tail.slice(0, budget)], trimmed: tail.length - budget };
 }
 
+/** OpenAI-compatible APIs (OpenAI, Replit, OpenRouter) reject tools[] > 128. */
+export const MAX_PROVIDER_TOOLS = 128;
+
+/**
+ * Hard ceiling before sending tools[] to any LLM provider.
+ * Preserves priorityNames first and guarantees result.tools.length <= maxTools
+ * so unrouted fallback turns (e.g. Discord "hello" with 0 matched categories or
+ * unfiltered subagent turns) never fail with HTTP 400 "array too long".
+ */
+export function capToolsForProviderApi<T extends CappableTool>(
+  tools: T[],
+  priorityNames: ReadonlySet<string> = new Set(),
+  maxTools = MAX_PROVIDER_TOOLS,
+): { tools: T[]; trimmed: number } {
+  const limit = Number.isFinite(maxTools) && maxTools > 0 ? Math.floor(maxTools) : MAX_PROVIDER_TOOLS;
+  if (tools.length <= limit) return { tools, trimmed: 0 };
+  const head: T[] = [];
+  const tail: T[] = [];
+  for (const t of tools) {
+    if (priorityNames.has(t.function.name)) head.push(t);
+    else tail.push(t);
+  }
+  const combined = head.length >= limit ? head.slice(0, limit) : [...head, ...tail.slice(0, limit - head.length)];
+  return { tools: combined, trimmed: tools.length - combined.length };
+}
+
 /** Rough tool-schema token estimate (chars/4) — schema size, not tool count,
  *  is the real prompt-cost driver; logged per routed turn for observability. */
 export function estimateSchemaTokens(tools: unknown[]): number {

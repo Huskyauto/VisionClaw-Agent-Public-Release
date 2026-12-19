@@ -120,7 +120,7 @@ export async function generateEmbedding(
     }
     return embedding;
   } catch (err) {
-    console.error("[embeddings] Failed to generate:", err);
+    console.error("[embeddings] Failed to generate:", (err as Error)?.message || String(err));
     return null;
   }
 }
@@ -820,20 +820,38 @@ async function backfillMissingKnowledgeEmbeddings(): Promise<void> {
   const entries = (rows as any).rows || rows;
   if (!entries || entries.length === 0) return;
   console.log(`[pgvector] Backfilling ${entries.length} research findings with embeddings...`);
+  const { withTenantContext } = await import("./lib/tenant-context");
   let count = 0;
+  let consecutiveFailures = 0;
   for (const entry of entries) {
     try {
+      const entryTenantId = Number(entry.tenant_id);
+      const effectiveTenantId = Number.isSafeInteger(entryTenantId) && entryTenantId > 0 ? entryTenantId : 1;
       const text = `${entry.title} ${entry.content}`.slice(0, 6000);
-      const emb = await generateEmbedding(text);
+      const emb = await withTenantContext(
+        { tenantId: effectiveTenantId, source: "explicit" },
+        () => generateEmbedding(text),
+      );
       if (emb) {
         await storeEmbeddingVec("agent_knowledge", entry.id, emb, {
-          tenantId: Number(entry.tenant_id),
+          tenantId: effectiveTenantId,
           expectedKnowledgeContent: text,
         });
         count++;
+        consecutiveFailures = 0;
+      } else {
+        consecutiveFailures++;
+        if (consecutiveFailures >= 3) {
+          console.warn("[pgvector] Pausing research-finding embedding backfill after 3 consecutive failures");
+          break;
+        }
       }
       await new Promise(r => setTimeout(r, 200));
-    } catch (_silentErr) { logSilentCatch("server/embeddings.ts", _silentErr); }
+    } catch (_silentErr) {
+      logSilentCatch("server/embeddings.ts", _silentErr);
+      consecutiveFailures++;
+      if (consecutiveFailures >= 3) break;
+    }
   }
   if (count > 0) console.log(`[pgvector] Backfilled ${count} research finding embeddings`);
 }

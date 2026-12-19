@@ -1124,8 +1124,8 @@ function getOpenCodeGoClient(): OpenAI | null {
     clientCache.set(cacheKey, new OpenAI({
       apiKey: key,
       baseURL: OPENCODE_GO_BASE_URL,
-      timeout: 90_000,
-      maxRetries: 1,
+      timeout: 25_000,
+      maxRetries: 0,
       defaultHeaders: buildOpenCodeGoHeaders(),
     }));
   }
@@ -1143,8 +1143,25 @@ function wrapOpenCodeGoAdapter(client: OpenAI, upstreamModelId: string): OpenAI 
       return result;
     } catch (err: any) {
       const status = err?.status ?? err?.statusCode;
-      if (status === 401 || status === 403 || status === 429 || (typeof status === "number" && status >= 500)) {
-        markProviderUnhealthy("opencode-go", `HTTP ${status}: ${String(err?.message || err).slice(0, 120)}`);
+      const errName = String(err?.name || "");
+      const errMsg = String(err?.message || err);
+      const isConnOrTimeout =
+        status == null && (
+          errName === "APIConnectionTimeoutError" ||
+          errName === "APIConnectionError" ||
+          err?.code === "ETIMEDOUT" ||
+          err?.code === "ECONNABORTED" ||
+          err?.code === "ECONNRESET" ||
+          /timed out|timeout|aborted|socket|econn/i.test(errMsg)
+        );
+      if (
+        status === 401 ||
+        status === 403 ||
+        status === 429 ||
+        (typeof status === "number" && status >= 500) ||
+        isConnOrTimeout
+      ) {
+        markProviderUnhealthy("opencode-go", `${status != null ? `HTTP ${status}` : (errName || "timeout")}: ${errMsg.slice(0, 120)}`);
       }
       throw err;
     }
@@ -2922,19 +2939,21 @@ export async function getModelForTierAsync(
     }
   }
 
-  const dynamicFreePromos = getActiveFreePromoModels(tier).map((model) => ({
-    provider: "openrouter",
-    model,
-  }));
+  const dynamicFreePromos = getActiveFreePromoModels(tier)
+    .filter((model) => MODEL_REGISTRY.some((m) => m.id === model))
+    .map((model) => ({
+      provider: "openrouter",
+      model,
+    }));
 
   const tierModels: Record<string, { provider: string; model: string }[]> = {
     // R81 — promoted by hard-bench (5 reasoning tasks): llama-4-maverick 25/25 @ 145 tok,
     // ling-2.6-flash 21/25 @ 173 tok, ling-2.6-1t:free 22/25 @ 171 tok. Order = quality-then-efficiency.
     fast: [
+      { provider: "replit", model: "gpt-5.4" },
       { provider: "opencode-go", model: "opencode-go/glm-5.3-flash" },
       { provider: "opencode-go", model: "opencode-go/muse-ember-1.1-free" },
       ...dynamicFreePromos,
-      { provider: "replit", model: "gpt-5.4" },
       { provider: "openai", model: "gpt-6-luna" },
       { provider: "openrouter", model: "meta-llama/llama-4-maverick" },     // 25/25 hard, 145 tok — winner
       { provider: "openrouter", model: "inclusionai/ling-2.6-flash" },      // 21/25 hard, 173 tok — execution-first
@@ -2947,10 +2966,10 @@ export async function getModelForTierAsync(
       { provider: "openrouter", model: "google/gemma-4-31b-it" },
     ],
     balanced: [
+      { provider: "replit", model: "gpt-5.4" },
       { provider: "opencode-go", model: "opencode-go/glm-5.4" },
       { provider: "opencode-go", model: "opencode-go/glm-5.3-flash" },
       ...dynamicFreePromos,
-      { provider: "replit", model: "gpt-5.4" },
       { provider: "replit", model: "gpt-5.4" },
       { provider: "openai", model: "gpt-6-luna" },
       { provider: "openrouter", model: "meta-llama/llama-4-maverick" },     // 25/25 hard, 145 tok
@@ -2974,11 +2993,11 @@ export async function getModelForTierAsync(
       { provider: "openference", model: "openference/kimi-k3" },
       { provider: "openference", model: "openference/glm-5.4" },
       { provider: "openference", model: "openference/qwen3.8-27b" },
+      { provider: "replit", model: "gpt-5.4" },
       { provider: "opencode-go", model: "opencode-go/glm-5.4" },
       { provider: "opencode-go", model: "opencode-go/kimi-k3.1-pro" },
       { provider: "opencode-go", model: "opencode-go/kimi-k3" },
       ...dynamicFreePromos,
-      { provider: "replit", model: "gpt-5.4" },
       { provider: "replit", model: "gpt-5.4" },
       { provider: "openai", model: "gpt-6-luna" },
       // Preferred paid OpenRouter fallback: strong agent/tool model at

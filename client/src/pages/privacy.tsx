@@ -33,7 +33,7 @@ export default function PrivacyPage() {
 
       <div className="max-w-4xl mx-auto px-6 py-12">
         <h1 className="text-3xl font-bold mb-2" data-testid="text-privacy-title">Privacy Policy</h1>
-        <p className="text-sm text-muted-foreground mb-8">Last updated: November 11, 2026</p>
+        <p className="text-sm text-muted-foreground mb-8">Last updated: December 19, 2026</p>
 
         <div className="prose prose-sm dark:prose-invert max-w-none space-y-6">
           <section>
@@ -76,6 +76,10 @@ export default function PrivacyPage() {
             <h3 className="text-lg font-medium mt-4 mb-2">Voice Data</h3>
             <p className="text-muted-foreground leading-relaxed">
               If you use voice features, your audio may be transcribed and processed to generate responses, and text may be converted to speech using third-party voice synthesis providers (including ElevenLabs). Voice transcriptions are stored as part of your conversation history.
+            </p>
+            <h3 className="text-lg font-medium mt-4 mb-2">Meta AI Glasses Companion App (Camera, Audio &amp; Display)</h3>
+            <p className="text-muted-foreground leading-relaxed">
+              If you use the VisionClaw Android companion app with Meta AI glasses, live camera frames (at approximately 1 frame per second) and microphone audio are captured only while you explicitly start an active AI session and never in the background or while idle. Live frames and audio are streamed directly from your phone over encrypted TLS to your configured Google Gemini Live API session for real-time visual and spoken assistance and are not recorded, archived, or stored on VisionClaw servers. VisionClaw does not perform biometric identification or facial recognition on camera frames. Only the structured tool requests you initiate during a session (such as web search, calendar, inbox, or memory lookup) are sent over authenticated HTTPS to your VisionClaw workspace, and brief text status or result cards may be displayed on supported glasses lenses. You may stop capture at any time using the in-app Stop AI or Disconnect buttons, and you may revoke glasses permissions or unregister the app at any time inside the Meta AI app.
             </p>
           </section>
 

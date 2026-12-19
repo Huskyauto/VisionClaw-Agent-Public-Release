@@ -3,6 +3,7 @@ import { storage } from "./storage";
 import { DEFAULT_CHAT_MODEL_ID } from "./chat-model-default";
 import { processMessage } from "./chat-engine";
 import { ADMIN_TENANT_ID } from "./tenant-constants";
+import { withTenantContext } from "./lib/tenant-context";
 import { db } from "./db";
 import { sql } from "drizzle-orm";
 import { encryptApiKey, decryptApiKey } from "./crypto";
@@ -191,9 +192,13 @@ async function handleTextMessage(ctx: Context) {
   try {
     await ctx.api.sendChatAction(ctx.chat!.id, "typing");
 
-    const conversationId = await getOrCreateConversation(chatKey, ctx);
-
-    const result = await processMessage(conversationId, text, { tenantId: ADMIN_TENANT_ID, source: "telegram" });
+    const result = await withTenantContext(
+      { tenantId: ADMIN_TENANT_ID, source: "explicit" },
+      async () => {
+        const conversationId = await getOrCreateConversation(chatKey, ctx);
+        return processMessage(conversationId, text, { tenantId: ADMIN_TENANT_ID, source: "telegram" });
+      },
+    );
 
     await sendTelegramResponse(ctx, result.response, result.thinkContent);
   } catch (err: any) {

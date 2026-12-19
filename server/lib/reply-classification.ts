@@ -186,7 +186,7 @@ export async function classifyReplyRich(args: {
         },
         { role: "user", content: `From: ${args.from}\nSubject: ${args.subject || ""}\n\n${String(args.snippet || "").slice(0, 1500)}` },
       ],
-      max_completion_tokens: 300,
+      max_completion_tokens: 4000,
     });
     const category = parseCategoryFromModelText(resp.choices?.[0]?.message?.content ?? "");
     return { category, via: "model" };

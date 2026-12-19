@@ -234,7 +234,7 @@ export async function buildGoalContract(
       model: COMPLETION_EVALUATOR_MODEL,
       timeoutMs: opts.timeoutMs || 20_000,
       temperature: 0.1,
-      maxTokens: 1200,
+      maxTokens: 4000,
       prompt:
         `You are writing a GOAL CONTRACT for an autonomous agent loop. Turn the objective into a machine-checkable definition of done. Do NOT do the task — only specify how to PROVE it is finished.\n\n` +
         `OBJECTIVE:\n${obj.slice(0, 2000)}\n\n` +

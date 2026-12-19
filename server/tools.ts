@@ -4774,6 +4774,13 @@ RULES:
     // Tools-layer-split S25m: forecast_ticker + analyze_portfolio handlers
     // migrated to server/tools/domains/treasury/handlers.ts (dispatcher-routed).
     case "delegate_task": {
+      if (Number(params._depth || 0) >= 1) {
+        return {
+          error: "Nested delegate_task is blocked inside a delegated child conversation (it would trigger an invisible approval prompt). Execute the required tools directly instead of delegating again.",
+          blocked: true,
+          reason: "nested_delegation_blocked",
+        };
+      }
       // R98.11 — Optional Harbour-style gate_command pre-step. Runs a
       // deterministic shell pre-check; exit 0 → stdout prepended to prompt
       // (LLM has the data without burning a research turn); exit 77 → skip
