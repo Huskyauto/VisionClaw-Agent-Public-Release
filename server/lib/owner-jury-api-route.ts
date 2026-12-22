@@ -8,7 +8,7 @@ export function ownerJuryDirectApiEnabled(): boolean {
   return process.env.OWNER_JURY_DIRECT_API_ENABLED === "1";
 }
 function approved(lane: PaidJuryLane, model: string): boolean {
-  return lane === "openai-api" ? model === "gpt-5.4" :
+  return lane === "openai-api" ? (model === "gpt-5.4" || model === "gpt-6.3-astra") :
     lane === "openrouter" ? model === "google/gemini-4-argon" :
     lane === "anthropic-api" && ["claude-sonnet-5-5", "claude-opus-5-5", "claude-sonnet-5-6", "claude-opus-5-6"].includes(model);
 }

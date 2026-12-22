@@ -29,8 +29,8 @@ test("an authorized owner frontier panel has Sol, Fable and DeepSeek on three in
     ["claude-fable-5-2", "anthropic-api"],
   ]);
   assert.equal(got.some(s => s.modelId === "gpt-6.2-astra"), false);
-  assert.equal(resolveProposerSpecs("frontier", undefined, 1, { sol: false, fable: true })[1].modelId, "gpt-5.4");
-  assert.equal(resolveProposerSpecs("frontier", undefined, 2, { sol: true, fable: true })[1].modelId, "gpt-5.4");
+  assert.equal(resolveProposerSpecs("frontier", undefined, 1, { sol: false, fable: true })[1].modelId, "gpt-6.3-astra");
+  assert.equal(resolveProposerSpecs("frontier", undefined, 2, { sol: true, fable: true })[1].modelId, "gpt-6.3-astra");
   assert.equal(resolveProposerSpecs("frontier", ["gpt-5.4"], 1, { sol: true, fable: true })[0].modelId, "gpt-5.4");
   assert.equal(resolveProposerSpecs("frontier-lite", undefined, 1, { sol: true, fable: true })[1].modelId, "gpt-5.4");
 }));

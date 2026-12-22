@@ -7,7 +7,7 @@
 
 | Area | Modules | Lines |
 | :--- | ---: | ---: |
-| `server/` | 1475 | 346,346 |
+| `server/` | 1475 | 346,349 |
 | `client/src/` | 242 | 71,287 |
 | `scripts/` | 344 | 63,214 |
 | `shared/` | 45 | 9,563 |
@@ -352,7 +352,7 @@ Changes to these ripple widest — check importers before editing.
 | [`bwb-verification-profile.ts`](../scripts/lib/bwb-verification-profile.ts) | 104 | Reviewed, fixture-based selection. Explicit paths only: a new script must not |
 | _…and 56 more (smaller modules)_ | | |
 
-### `server/` — 387 module(s), 181,584 lines
+### `server/` — 387 module(s), 181,587 lines
 
 | Module | Lines | Purpose |
 | :--- | ---: | :--- |
@@ -366,7 +366,7 @@ Changes to these ripple widest — check importers before editing.
 | [`google-drive.ts`](../server/google-drive.ts) | 2,449 | R98.27.6 — bounded leaf timeouts so a stuck Drive call can't burn the |
 | [`google-workspace.ts`](../server/google-workspace.ts) | 2,419 | — |
 | [`scaffolding.ts`](../server/scaffolding.ts) | 2,358 | — |
-| [`moa.ts`](../server/moa.ts) | 2,173 | — |
+| [`moa.ts`](../server/moa.ts) | 2,176 | — |
 | [`delivery-pipeline.ts`](../server/delivery-pipeline.ts) | 2,050 | — |
 | [`plan-executor.ts`](../server/plan-executor.ts) | 1,855 | Plan Executor (Round 26) |
 | [`webhookHandlers.ts`](../server/webhookHandlers.ts) | 1,705 | R74.13u — Tag signature-verification failures so the outer route can map |

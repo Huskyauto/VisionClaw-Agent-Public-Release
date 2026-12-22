@@ -2,15 +2,16 @@
 
 ## Latest source update — R140+sec (December 21, 2026)
 
-- **Claude 5.6 Standing Jury & Reasoning Tier (GPT-6 Luna Workhorse Preserved):**
-  registered `claude-opus-5-6` ($4/$20 per 1M, 1M ctx, 128K out) on seat 3 of the
-  standing 3-lane frontier jury (Direct Anthropic API alongside Openference
-  DeepSeek V4 Pro and Direct OpenAI GPT-5.4) and `claude-sonnet-5-6` ($2/$10 per
-  1M) on the explicit-owner `reasoning` tier and auto-router `reasoning`/`coding`
-  categories, with automatic `temperature`/`top_p`/`top_k` stripping and
-  `CLAUDE_SONNET_56_REASONING_DISABLED=1` kill switch. **GPT-6 Luna (`gpt-6-luna`)**
-  remains the primary Direct OpenAI workhorse for default chat, routine subagents,
-  classification, completion grading, and scheduled fallbacks.
+- **Claude 5.6 & GPT-6.3 Astra Standing Jury + Sonnet 5.6 Reasoning (GPT-6 Luna Workhorse Preserved):**
+  wired `claude-opus-5-6` ($4/$20 per 1M, 1M ctx, 128K out) on seat 3 and
+  `gpt-6.3-astra` ($8/$40 per 1M) on seat 2 of the standing 3-lane frontier jury
+  (Openference DeepSeek V4 Pro, Direct OpenAI GPT-6.3 Astra, Direct Anthropic
+  Claude Opus 5.6) and `claude-sonnet-5-6` ($2/$10 per 1M) on the explicit-owner
+  `reasoning` tier and auto-router `reasoning`/`coding` categories, with automatic
+  `temperature`/`top_p`/`top_k` stripping and `CLAUDE_SONNET_56_REASONING_DISABLED=1`
+  kill switch. **GPT-6 Luna (`gpt-6-luna`)** remains the primary Direct OpenAI
+  workhorse for default chat, routine subagents, classification, completion
+  grading, and scheduled fallbacks.
 - **GPT-6.3 Owner-Controlled Models, Consequential-Action Checkpoints & Daily AI Insights:**
   added explicit owner-only GPT-6.3 grants and independent `gpt-6.2-astra`
   consequential-action checkpoints (`server/lib/gpt-6-3.ts`,

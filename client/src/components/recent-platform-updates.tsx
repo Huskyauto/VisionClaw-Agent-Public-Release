@@ -5,9 +5,9 @@ import releaseFacts from "../../../docs/release-facts.json";
 
 const updates = [
   {
-    title: "Claude Opus 5.6 Standing Jury & Sonnet 5.6 Reasoning (GPT-6 Luna Workhorse Preserved)",
-    business: "Complex multi-model jury reviews now include Claude Opus 5.6 over Direct Anthropic API, and deep reasoning or coding tasks route to Claude Sonnet 5.6—while GPT-6 Luna remains the primary workhorse for everyday chat, Felix, subagents, classification, and routine automation.",
-    technical: "Registered claude-opus-5-6 ($4/$20 per 1M, 1M ctx, 128K out) on the standing 3-lane frontier jury (Openference DeepSeek V4 Pro, Direct OpenAI GPT-5.4, Direct Anthropic Opus 5.6) and claude-sonnet-5-6 ($2/$10 per 1M) on the explicit-owner reasoning tier and auto-router reasoning/coding categories, with automatic temperature/top_p/top_k stripping, CLAUDE_SONNET_56_REASONING_DISABLED=1 kill switch, and baseline fast/balanced tiers untouched.",
+    title: "Claude Opus 5.6 & GPT-6.3 Astra Standing Jury + Sonnet 5.6 Reasoning (GPT-6 Luna Workhorse Preserved)",
+    business: "Complex multi-model jury reviews now pair Claude Opus 5.6 (Direct Anthropic) and GPT-6.3 Astra (Direct OpenAI) with DeepSeek V4 Pro, and deep reasoning or coding tasks route to Claude Sonnet 5.6—while GPT-6 Luna remains the primary workhorse for everyday chat, Felix, subagents, classification, and routine automation.",
+    technical: "Wired claude-opus-5-6 ($4/$20 per 1M, 1M ctx, 128K out) and gpt-6.3-astra ($8/$40 per 1M) onto the standing 3-lane frontier jury (Openference DeepSeek V4 Pro, Direct OpenAI GPT-6.3 Astra, Direct Anthropic Claude Opus 5.6) and claude-sonnet-5-6 ($2/$10 per 1M) on the explicit-owner reasoning tier and auto-router reasoning/coding categories, with automatic temperature/top_p/top_k stripping, CLAUDE_SONNET_56_REASONING_DISABLED=1 kill switch, and baseline fast/balanced tiers untouched.",
   },
   {
     title: "GPT-6 Luna Main Workhorse, Owner GPT-6.3 Controls & Consequential-Action Checkpoints",

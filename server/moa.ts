@@ -39,7 +39,7 @@ interface FrontierLaneSpec {
 
 const DEFAULT_FRONTIER_LANES: readonly FrontierLaneSpec[] = [
   { modelId: "openference/deepseek-v4-pro", providerLane: "openference" },
-  { modelId: "gpt-5.4", providerLane: "openai-api" },
+  { modelId: "gpt-6.3-astra", providerLane: "openai-api" },
   { modelId: "claude-opus-5-6", providerLane: "anthropic-api" },
 ];
 const METERED_JURY_RECOVERY_LANES: readonly FrontierLaneSpec[] = [
@@ -467,7 +467,7 @@ export function ownerJuryMeteredOverrideAllowed(
 ): boolean {
   if (tenantId !== ADMIN_TENANT_ID || requested !== true) return false;
   return ownerJuryMeteredEnabled() || ownerJuryDirectApiEnabled() &&
-    (spec.providerLane === "openai-api" && spec.modelId === "gpt-5.4" ||
+    (spec.providerLane === "openai-api" && (spec.modelId === "gpt-5.4" || spec.modelId === "gpt-6.3-astra") ||
       spec.providerLane === "openrouter" && spec.modelId === "google/gemini-4-argon" &&
         hasOwnerJuryApiGrant(tenantId, "openrouter", spec.modelId) ||
       spec.providerLane === "anthropic-api" && ["claude-sonnet-5-5", "claude-opus-5-5", "claude-sonnet-5-6", "claude-opus-5-6"].includes(spec.modelId));
@@ -1045,7 +1045,10 @@ function getFrontierLaneSpecs(): FrontierLaneSpec[] {
     : DEFAULT_FRONTIER_LANES.map((spec) => ({ ...spec }))).map<FrontierLaneSpec>(spec => {
       // Stored automatic rosters must not resurrect the disabled Profundo seat.
       if (spec.providerLane === "profundo") {
-        return { modelId: "gpt-5.4", providerLane: "openai-api" };
+        return { modelId: "gpt-6.3-astra", providerLane: "openai-api" };
+      }
+      if (spec.providerLane === "openai-api" && spec.modelId === "gpt-5.4") {
+        return { ...spec, modelId: "gpt-6.3-astra" };
       }
       if (spec.providerLane === "anthropic-api" && (spec.modelId === "claude-sonnet-5" || spec.modelId === "claude-sonnet-5-5")) {
         return { ...spec, modelId: "claude-opus-5-6" };

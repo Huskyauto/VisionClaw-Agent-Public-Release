@@ -1,24 +1,24 @@
 {
   "schemaVersion": 1,
   "policy": "Baselines are updated ONLY via deliberate, human-reviewed commits with an accompanying entry in docs/regression-gate-baselines.md. The regression-gate runner NEVER auto-updates this file.",
-  "capturedAt": "2026-12-17T00:00:00Z",
+  "capturedAt": "2026-12-22T05:10:00Z",
   "jury": {
-    "combinedSha256": "3bdcded83938adea8aad216a6064195a4f829a6e0629bacb0e6bc5d1778dad78",
+    "combinedSha256": "03e2e2c4d6df9c6fc3dc3d382424f5f5b6d7b932ad34d85d3621065cd27a4744",
     "sections": [
       {
         "id": "moa-frontier-and-pools",
         "file": "server/moa.ts",
         "startMarker": "const DEFAULT_FRONTIER_LANES: readonly FrontierLaneSpec[] = [",
         "endBeforeMarker": "export function defaultAggregatorSpecForTenant(",
-        "sha256": "9e88aa4f02fbcf281e784417329e4aea435240e5c2a98428ebead693d20b5132",
-        "bytes": 5175
+        "sha256": "c09cc94fa8f65301dbba325a12e9fd8dd8cbbef1b19c086e4618277108003d92",
+        "bytes": 5179
       },
       {
         "id": "subscription-jury-recovery-backups",
         "file": "server/lib/subscription-jury-recovery.ts",
         "startMarker": "export const JURY_BACKUPS: readonly ProposerCallSpec[] = [",
         "endBeforeMarker": "function available(",
-        "sha256": "b25b9e616b8493fb28e2c8d0904742d0666f05ede66cac03718b8a87baeaf69b",
+        "sha256": "38769863972009561090e997f10f4c7d2af7350efd152504f46a2d2ea1cbaec3",
         "bytes": 1508
       },
       {

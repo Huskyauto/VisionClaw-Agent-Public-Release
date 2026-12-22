@@ -79,7 +79,7 @@ test("the default frontier jury assigns its three seats to independent provider 
     specs.map(({ modelId, providerLane }) => ({ modelId, providerLane })),
     [
       { modelId: "openference/deepseek-v4-pro", providerLane: "openference" },
-      { modelId: "gpt-5.4", providerLane: "openai-api" },
+      { modelId: "gpt-6.3-astra", providerLane: "openai-api" },
       { modelId: "claude-opus-5-6", providerLane: "anthropic-api" },
     ],
   );

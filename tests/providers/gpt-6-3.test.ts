@@ -27,7 +27,9 @@ test("GPT-6.3 Astra is a budgeted owner choice, not a recoverable paid default",
   assert.equal(estimateCostUsd(ASTRA_63, 100000, 100000), 4.8);
   assert.equal(estimateCostUsd(ASTRA_63, 300000, 100000), 10.8);
   assert.deepEqual(paidStreamRecoveryPolicy(ASTRA_63, 100), { creationTimeoutMs: 185_000, allowRecovery: false });
-  assert.equal(readFileSync("data/model-tiers.json", "utf8").includes(ASTRA_63), false);
+  // Owner-authorized standing frontier jury seat 2 (Bob 2026-12-21): gpt-6.3-astra
+  // is present in data/model-tiers.json under the owner-only openai-api jury lane.
+  assert.equal(readFileSync("data/model-tiers.json", "utf8").includes(ASTRA_63), true);
   await assert.rejects(() => getClientForModel(ASTRA_63, 2, grants), /explicit owner selection/);
 });
 

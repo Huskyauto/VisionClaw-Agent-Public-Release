@@ -679,7 +679,7 @@ export function providerLaneCanServeModel(lane: ProviderLane, modelId: string): 
     case "replit":
       return modelId === "gpt-5.4";
     case "openai-api":
-      return modelId === "gpt-5.4" || isGpt6LunaModel(modelId);
+      return modelId === "gpt-5.4" || modelId === "gpt-6.3-astra" || isGpt6LunaModel(modelId);
     case "openference":
       return !!OPENFERENCE_MODEL_MAP[modelId];
     case "opencode-go":

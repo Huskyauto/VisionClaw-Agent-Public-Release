@@ -37,3 +37,4 @@ Three suites (4 tests) were already failing on unmodified `main` when the gate w
 | Date (UTC) | Change | Reason |
 | --- | --- | --- |
 | 2026-12-17 | Initial baseline capture (`schemaVersion: 1`) | Automated Bob's 2026-12-13 pre-republish sandbox & regression-gate rule (`npm run gate`). Captured SHA-256 digests for jury config (3 sections), BWB weekly-recap (3 files), route-census baseline (851 vs 850), and full-suite 3-suite / 4-test baseline. |
+| 2026-12-22 | Updated jury panel section digests (`moa-frontier-and-pools`, `subscription-jury-recovery-backups`) | Owner-approved R140+sec standing jury upgrade (Bob 2026-12-21): Direct OpenAI seat upgraded to `gpt-6.3-astra`, Direct Anthropic seat upgraded to `claude-opus-5-6`, and Anthropic recovery backup upgraded to `claude-sonnet-5-6`. BWB weekly-recap hashes and all other baselines unchanged. |
