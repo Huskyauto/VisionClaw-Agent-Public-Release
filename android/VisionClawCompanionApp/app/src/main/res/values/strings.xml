@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">VisionClaw</string>
+    <string name="notification_channel_name">VisionClaw Voice Session</string>
+    <string name="notification_channel_description">Keeps Meta glasses microphone and Bluetooth audio active while your phone screen is locked.</string>
+    <string name="notification_title">VisionClaw active</string>
+    <string name="notification_stop_action">Stop</string>
+</resources>

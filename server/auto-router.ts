@@ -63,6 +63,7 @@ const TASK_CATEGORIES: Record<string, { models: string[]; description: string }>
   },
   "coding": {
     models: [
+      "claude-sonnet-5-6",
       "google/gemini-3.7-flash",
       "gemini-3.1-pro-preview",
       "gpt-5.6-sol",
@@ -70,10 +71,11 @@ const TASK_CATEGORIES: Record<string, { models: string[]; description: string }>
       "deepseek/deepseek-v3.2",
       "xiaomi/mimo-v2-flash",
     ],
-    description: "Code generation, debugging, refactoring, technical architecture (free Gemini + OpenAI-sub lanes only; Claude/Opus REMOVED from everyday routing — Opus is jury-only, Bob 2026-06-12 cost policy)",
+    description: "Code generation, debugging, refactoring, technical architecture (Claude Sonnet 5.6 primary for strong reasoning; Opus remains jury-only)",
   },
   "reasoning": {
     models: [
+      "claude-sonnet-5-6",
       "google/gemini-3.7-flash",
       "gpt-5.6-sol",
       "gpt-5.4",
@@ -83,7 +85,7 @@ const TASK_CATEGORIES: Record<string, { models: string[]; description: string }>
       "z-ai/glm-5.2",
       "z-ai/glm-5.1",
     ],
-    description: "Math, logic, puzzles, multi-step analysis, complex problem solving (free Gemini + OpenAI-sub lanes only; Claude/Opus REMOVED from everyday routing — Opus is jury-only, Bob 2026-06-12 cost policy)",
+    description: "Math, logic, puzzles, multi-step analysis, complex problem solving (Claude Sonnet 5.6 primary for strong reasoning; baseline fast/balanced stays on free/low-cost models)",
   },
   "research": {
     models: [

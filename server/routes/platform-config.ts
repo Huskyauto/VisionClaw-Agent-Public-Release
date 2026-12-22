@@ -239,6 +239,43 @@ export function registerPlatformConfigRoutes(app: Express, helpers: PlatformConf
           const data = await resp.json() as any;
           const reply = data.choices?.[0]?.message?.content?.trim() || "";
           results[key.provider] = { connected: true, provider: PROVIDER_CONFIG[key.provider]?.name || key.provider, detail: `OK - replied "${reply}" (${modelId})`, latencyMs };
+        } else if (key.provider === "anthropic") {
+          const { decryptApiKey } = await import("../crypto");
+          const rawDbKey = typeof key.apiKey === "string" ? key.apiKey.trim() : "";
+          const decryptedDbKey = rawDbKey ? decryptApiKey(rawDbKey).trim() : "";
+          let apiKey = "";
+          let keySource = "DB key";
+          if (rawDbKey) {
+            if (!decryptedDbKey.startsWith("sk-ant-")) {
+              throw new Error("Stored Anthropic DB key failed validation (expected sk-ant-... prefix)");
+            }
+            apiKey = decryptedDbKey;
+          } else {
+            apiKey = (process.env.ANTHROPIC_API_TOKEN || process.env.ANTHROPIC_API_KEY || "").trim();
+            keySource = "ANTHROPIC_API_TOKEN env";
+          }
+          if (!apiKey) {
+            throw new Error("No valid Anthropic API key configured");
+          }
+          const directClient = new (await import("openai")).default({
+            apiKey,
+            baseURL: "https://api.anthropic.com/v1/",
+            maxRetries: 0,
+            timeout: 15_000,
+          });
+          const response = await directClient.chat.completions.create({
+            model: modelId,
+            max_tokens: 16,
+            messages: [{ role: "user", content: "Reply with only the word: connected" }],
+          });
+          const latencyMs = Date.now() - start;
+          const reply = response.choices?.[0]?.message?.content?.trim() || "";
+          results[key.provider] = {
+            connected: true,
+            provider: PROVIDER_CONFIG[key.provider]?.name || key.provider,
+            detail: `OK - replied "${reply}" (${modelId}, ${keySource})`,
+            latencyMs,
+          };
         } else {
           const { client, actualModelId } = await getClientForModel(modelId);
           const response = await client.chat.completions.create({
@@ -258,38 +295,6 @@ export function registerPlatformConfigRoutes(app: Express, helpers: PlatformConf
           };
         }
       } catch (err: any) {
-        const isClaudeRunnerError = key.provider === "anthropic" && (
-          err.message?.includes("Claude CLI") ||
-          err.message?.includes("claude-runner") ||
-          err.message?.includes("127.0.0.1:7779") ||
-          err.status === 502 ||
-          err.message?.includes("ECONNREFUSED")
-        );
-        if (isClaudeRunnerError) {
-          console.warn(`[test-keys] Anthropic via Runner failed (${err.message?.slice(0, 80)}), retrying direct API...`);
-          try {
-            const directClient = new (await import("openai")).default({
-              apiKey: key.apiKey,
-              baseURL: "https://api.anthropic.com/v1/",
-            });
-            const resp2 = await directClient.chat.completions.create({
-              model: modelId,
-              max_tokens: 16,
-              messages: [{ role: "user", content: "Reply with only the word: connected" }],
-            });
-            const latencyMs = Date.now() - start;
-            const reply = resp2.choices?.[0]?.message?.content?.trim() || "";
-            results[key.provider] = {
-              connected: true,
-              provider: PROVIDER_CONFIG[key.provider]?.name || key.provider,
-              detail: `OK - replied "${reply}" (direct API, Runner unavailable)`,
-              latencyMs,
-            };
-            continue;
-          } catch (err2: any) {
-            console.error(`[test-keys] Anthropic direct API also failed: ${err2.message?.slice(0, 150)}`);
-          }
-        }
         const latencyMs = Date.now() - start;
         console.error(`[test-keys] ${key.provider} failed: ${err.message?.slice(0, 150)}`);
         results[key.provider] = {

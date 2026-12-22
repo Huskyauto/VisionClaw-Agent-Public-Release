@@ -13,7 +13,7 @@ export const JURY_BACKUPS: readonly ProposerCallSpec[] = [
   { modelId: "openference/deepseek-v4-pro", providerLane: "openference" },
   { modelId: "gpt-5.4", providerLane: "replit" },
   { modelId: "gpt-5.4", providerLane: "openai-api" },
-  { modelId: "claude-sonnet-5-5", providerLane: "anthropic-api" },
+  { modelId: "claude-sonnet-5-6", providerLane: "anthropic-api" },
   // Explicit owner-only lane, never generic Meta-primary substitution. Its
   // client atomically reserves the aggregate paid-AI budget before dispatch.
   { modelId: META_WONDER_MODEL_ID, providerLane: "meta-direct" },

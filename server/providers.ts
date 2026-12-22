@@ -1625,7 +1625,7 @@ function tryPinnedAnthropicApiLane(
       wrapAnthropicApiFailureMarking(anthropicClient),
       modelId,
       costTenant,
-      "llm.anthropic:jury",
+      "llm.anthropic",
     ),
     actualModelId: modelId,
   };
@@ -2628,7 +2628,19 @@ export async function getClientForModel(
   // data/model-tiers.json. Only :flagship (once-weekly BWB recap, ≤3 Opus calls) stays
   // metered by default. Full metered restore: ALLOW_METERED_LLM=true (+ revert tiers).
   const isZeroCostOpenRouterFree = model.provider === "openrouter" && modelId.endsWith(":free");
-  const costExemptCall = !!options?.costExemptLane || isZeroCostOpenRouterFree;
+  // Owner-authorized Claude Sonnet 5.6 reasoning lane (Bob 2026-12-21): routes
+  // reasoning work via Direct Anthropic API (ANTHROPIC_API_TOKEN) without opening
+  // general metered routing for baseline tiers or non-owner tenants. Requires an
+  // explicit owner tenant (never treats undefined tenantId as owner). Kill switch:
+  // CLAUDE_SONNET_56_REASONING_DISABLED=1.
+  const resolvedOwnerTenant = tenantId ?? currentTenantId() ?? undefined;
+  const isOwnerSonnet56Reasoning =
+    modelId === "claude-sonnet-5-6" &&
+    resolvedOwnerTenant === ADMIN_TENANT_ID_FALLBACK &&
+    process.env.CLAUDE_SONNET_56_REASONING_DISABLED !== "1" &&
+    !options?.forbidMeteredFallback &&
+    options?.allowMeteredFallback !== false;
+  const costExemptCall = !!options?.costExemptLane || isZeroCostOpenRouterFree || isOwnerSonnet56Reasoning;
   if (cheaperAutomaticAllowed(tenantId) && !options?.forbidMeteredFallback &&
       !costExemptCall && !options?.meteredOverride && !options?.explicitOwnerSelection) {
     const next = await getModelForTierAsync(model.tier, tenantId,
@@ -2737,11 +2749,16 @@ export async function getClientForModel(
   }
 
   const envVarName = ENV_KEY_FALLBACK[model.provider];
-  const envKey = envVarName ? process.env[envVarName] : undefined;
+  const envKey = model.provider === "anthropic"
+    ? (process.env.ANTHROPIC_API_TOKEN ?? process.env.ANTHROPIC_API_KEY)
+    : (envVarName ? process.env[envVarName] : undefined);
+  const resolvedEnvVarName = model.provider === "anthropic" && process.env.ANTHROPIC_API_TOKEN
+    ? "ANTHROPIC_API_TOKEN"
+    : envVarName;
   if (envKey && envKey.length > 5) {
     const envKeyValid = !expectedPrefix || envKey.startsWith(expectedPrefix);
     if (envKeyValid) {
-      console.log(`[providers] ${model.provider}/${modelId} → env var ${envVarName} direct key`);
+      console.log(`[providers] ${model.provider}/${modelId} → env var ${resolvedEnvVarName} direct key`);
       const c = model.provider === "openrouter"
         ? wrapOpenRouterFreePromoSafety(getUserClient(model.provider, envKey), actualModelId)
         : getUserClient(model.provider, envKey);
@@ -2893,14 +2910,33 @@ export async function getModelForTierAsync(
     return selected;
   }
   const freeTierOnly = options?.freeTierOnly ?? (process.env.BACKGROUND_FREE_TIER_ONLY === "true");
+  const effectiveTenantForOwnerLanes = tenantId ?? currentTenantId() ?? undefined;
+  const isOwnerLaneTenant =
+    effectiveTenantForOwnerLanes === undefined || effectiveTenantForOwnerLanes === ADMIN_TENANT_ID_FALLBACK;
+  const isExplicitOwnerTenant = effectiveTenantForOwnerLanes === ADMIN_TENANT_ID_FALLBACK;
+  // Owner-authorized Claude Sonnet 5.6 reasoning tier (Bob 2026-12-21): route
+  // reasoning workloads directly to Claude Sonnet 5.6 via Direct Anthropic API
+  // while leaving fast/balanced baseline tiers on the existing free/baseline models.
+  // Requires an explicit owner tenant (never treats undefined tenantId as owner).
+  const hasDirectAnthropicToken =
+    (process.env.ANTHROPIC_API_TOKEN ?? process.env.ANTHROPIC_API_KEY ?? "").trim().startsWith("sk-ant-");
+  if (
+    tier === "reasoning" &&
+    !freeTierOnly &&
+    options?.allowMeteredFallback !== false &&
+    isExplicitOwnerTenant &&
+    process.env.CLAUDE_SONNET_56_REASONING_DISABLED !== "1" &&
+    isProviderHealthy("anthropic") &&
+    (hasDirectAnthropicToken || hasIntegrationFallback("anthropic"))
+  ) {
+    logAutoRoute(tier, "claude-sonnet-5-6", "Direct Anthropic API (owner reasoning tier)");
+    return "claude-sonnet-5-6";
+  }
   // Owner-enabled Google AI Studio free developer tier (Gemini 4 Hydrogen, $0 in/out).
   // Restricted to the owner/admin tenant (Google's free tier is not ZDR — never auto-route
   // other customer tenants' prompts to it). Automatically fails over to Profundo / OpenCode Go /
   // Replit on free-tier 429, auth error, or when GEMINI_HYDROGEN_DISABLED=1 is set.
-  const effectiveTenantForHydrogen = tenantId ?? currentTenantId() ?? undefined;
-  const isOwnerHydrogenTenant =
-    effectiveTenantForHydrogen === undefined || effectiveTenantForHydrogen === ADMIN_TENANT_ID_FALLBACK;
-  if (isOwnerHydrogenTenant && isHydrogenAvailableSync() && isProviderHealthy("gemini-hydrogen")) {
+  if (isOwnerLaneTenant && isHydrogenAvailableSync() && isProviderHealthy("gemini-hydrogen")) {
     logAutoRoute(tier, HYDROGEN_MODEL, "Gemini 4 Hydrogen free developer tier ($0 marginal)");
     return HYDROGEN_MODEL;
   }
@@ -3016,6 +3052,7 @@ export async function getModelForTierAsync(
       { provider: "openrouter", model: "meta-llama/llama-4-maverick" },
     ],
     reasoning: [
+      { provider: "anthropic", model: "claude-sonnet-5-6" },
       { provider: "openference", model: "openference/deepseek-v4-pro" },
       { provider: "openference", model: "openference/glm-5.4" },
       { provider: "openference", model: "openference/kimi-k3" },

@@ -40,7 +40,7 @@ interface FrontierLaneSpec {
 const DEFAULT_FRONTIER_LANES: readonly FrontierLaneSpec[] = [
   { modelId: "openference/deepseek-v4-pro", providerLane: "openference" },
   { modelId: "gpt-5.4", providerLane: "openai-api" },
-  { modelId: "claude-sonnet-5-5", providerLane: "anthropic-api" },
+  { modelId: "claude-opus-5-6", providerLane: "anthropic-api" },
 ];
 const METERED_JURY_RECOVERY_LANES: readonly FrontierLaneSpec[] = [
   { modelId: "z-ai/glm-5.4", providerLane: "zai" },
@@ -197,7 +197,7 @@ interface PolarityProposer {
 }
 const POLARITY_PROPOSERS: PolarityProposer[] = [
   {
-    modelId: "claude-opus-5-5",
+    modelId: "claude-opus-5-6",
     label: "munger-inversion",
     systemPrompt:
       "You are reasoning in the tradition of Charlie Munger. ALWAYS INVERT: instead of answering the question directly, first identify what would GUARANTEE FAILURE of the proposed approach, then work backward from that. Use mental models from multiple disciplines (psychology, biology, physics, economics) to triangulate. Be concise, blunt, allergic to wishful thinking. End with the inverted lesson, then a one-line direct answer.",
@@ -215,7 +215,7 @@ const POLARITY_PROPOSERS: PolarityProposer[] = [
       "You are reasoning in the tradition of Daniel Kahneman. Your FIRST move is to audit the question and the asker's likely thinking for cognitive biases — anchoring, availability, planning fallacy, sunk-cost, confirmation, base-rate neglect, narrow framing. Name the biases you suspect are shaping the question, then answer with explicit System-2 deliberation. Surface the base rates and reference classes that ought to dominate the inside view. Be concise.",
   },
   {
-    modelId: "claude-sonnet-5-5",
+    modelId: "claude-sonnet-5-6",
     label: "meadows-systems",
     systemPrompt:
       "You are reasoning in the tradition of Donella Meadows. Treat the question as a SYSTEM. Identify the feedback loops (reinforcing and balancing), stocks and flows, delays, and the leverage points where a small intervention shifts behavior most. Resist symptom-fix thinking — ask what STRUCTURE is producing the recurring problem. Name the leverage point and the loop it acts on, then give the one-line systemic intervention.",
@@ -470,7 +470,7 @@ export function ownerJuryMeteredOverrideAllowed(
     (spec.providerLane === "openai-api" && spec.modelId === "gpt-5.4" ||
       spec.providerLane === "openrouter" && spec.modelId === "google/gemini-4-argon" &&
         hasOwnerJuryApiGrant(tenantId, "openrouter", spec.modelId) ||
-      spec.providerLane === "anthropic-api" && ["claude-sonnet-5-5", "claude-opus-5-5"].includes(spec.modelId));
+      spec.providerLane === "anthropic-api" && ["claude-sonnet-5-5", "claude-opus-5-5", "claude-sonnet-5-6", "claude-opus-5-6"].includes(spec.modelId));
 }
 
 /**
@@ -642,7 +642,7 @@ export async function executeBoundedReportSeat(
   if (tenantId !== ADMIN_TENANT_ID || !ownerJuryDirectApiEnabled() ||
        !(spec.providerLane === "openai-api" && spec.modelId === "gpt-5.4" ||
          spec.providerLane === "openrouter" && spec.modelId === "google/gemini-4-argon" ||
-         spec.providerLane === "anthropic-api" && spec.modelId === "claude-opus-5-5")) {
+         spec.providerLane === "anthropic-api" && ["claude-opus-5-5", "claude-opus-5-6"].includes(spec.modelId))) {
     throw new Error("Paid report model/owner permission denied");
   }
   let amount = 0;
@@ -1047,8 +1047,8 @@ function getFrontierLaneSpecs(): FrontierLaneSpec[] {
       if (spec.providerLane === "profundo") {
         return { modelId: "gpt-5.4", providerLane: "openai-api" };
       }
-      if (spec.providerLane === "anthropic-api" && spec.modelId === "claude-sonnet-5") {
-        return { ...spec, modelId: "claude-sonnet-5-5" };
+      if (spec.providerLane === "anthropic-api" && (spec.modelId === "claude-sonnet-5" || spec.modelId === "claude-sonnet-5-5")) {
+        return { ...spec, modelId: "claude-opus-5-6" };
       }
       return spec;
     });
@@ -1124,7 +1124,7 @@ function pinJuryModel(spec: ProposerCallSpec): ProposerCallSpec {
     return { ...spec, providerLane: "profundo" };
   }
   const lane = spec.modelId === "gpt-5.4" ? "openai-api" :
-    ["claude-sonnet-5-5", "claude-opus-5-5"].includes(spec.modelId) ? "anthropic-api" :
+    ["claude-sonnet-5-5", "claude-opus-5-5", "claude-sonnet-5-6", "claude-opus-5-6"].includes(spec.modelId) ? "anthropic-api" :
     spec.modelId === "openference/deepseek-v4-pro" ? "openference" : undefined;
   return lane ? { ...spec, providerLane: lane } : spec;
 }
@@ -1365,7 +1365,7 @@ async function runSteelmanRound(
   const steelmanPrompt = withSafetyInvariant(STEELMAN_SYSTEM_PROMPT(cappedConsensus));
   const steelmanSpecs: ProposerCallSpec[] = [
     {
-      modelId: "claude-opus-5-5", providerLane: "anthropic-api",
+      modelId: "claude-opus-5-6", providerLane: "anthropic-api",
       systemPrompt: steelmanPrompt,
       label: "steelman-1",
       role: "steelman",

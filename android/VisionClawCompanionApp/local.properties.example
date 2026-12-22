@@ -1,0 +1,12 @@
+# Copy to local.properties (never commit). Developer Mode: keep both 0.
+sdk.dir=/home/hatch/workspace/toolchain/android-sdk
+mwdat_application_id=0
+mwdat_client_token=0
+
+# Release-channel / Meta Production review (Org 972910638551980, App 946657961447994):
+# mwdat_application_id=946657961447994
+# mwdat_client_token=REPLACE_WITH_CLIENT_TOKEN
+# vc_store_file=/home/hatch/workspace/toolchain/release-signing.keystore
+# vc_store_password=REPLACE_WITH_STORE_PASSWORD
+# vc_key_alias=visionclaw
+# vc_key_password=REPLACE_WITH_KEY_PASSWORD

@@ -101,7 +101,7 @@ test("recovery retains the failed premium identity and does not buy a second cal
       return { ...s, provider: s.providerLane!, ok: true, latencyMs: 2, answer: "alternate ballot" };
     },
   });
-  assert.deepEqual(called, ["claude-sonnet-5-5"]);
+  assert.deepEqual(called, ["claude-sonnet-5-6"]);
   assert.equal(results[0].modelId, spec.modelId);
   assert.equal(results[0].ok, false);
   assert.equal(results[1].ok, true);

@@ -1,5 +1,20 @@
 [
   {
+    "version": "R140+sec",
+    "date": "December 21, 2026",
+    "title": "Claude 5.6 jury & reasoning, GPT-6 Luna workhorse, Meta AI Glasses v3 and cross-app security review",
+    "type": "security",
+    "highlights": [
+      { "icon": "Scale", "text": "Standing frontier jury seat 3 upgraded to Claude Opus 5.6 (claude-opus-5-6, $4/$20 per 1M, 1M ctx, 128K out) via Direct Anthropic API alongside Openference DeepSeek V4 Pro and Direct OpenAI GPT-5.4; owner reasoning and coding tiers upgraded to Claude Sonnet 5.6 (claude-sonnet-5-6, $2/$10 per 1M) with automatic sampling-parameter stripping and CLAUDE_SONNET_56_REASONING_DISABLED=1 kill switch." },
+      { "icon": "Cpu", "text": "GPT-6 Luna (gpt-6-luna via Direct OpenAI) remains the primary workhorse for default chat, Felix, routine subagents, classification, completion grading, and Daily AI Insights fallback, alongside explicit owner-only GPT-6.3 grants and independent consequential-action checkpoints." },
+      { "icon": "Smartphone", "text": "Meta AI Glasses Android Companion App v3 (android/VisionClawCompanionApp v0.3.0) adds a screen-lock foreground service for uninterrupted hands-free voice/camera sessions, VisionClaw launcher icons, release-channel signing config, malformed base-URL guards, and dedicated /privacy disclosures." },
+      { "icon": "Lock", "text": "HIGH #1 closed (spend authorization): metered claude-sonnet-5-6 reasoning routing in server/providers.ts now requires an explicit owner tenantId (never treating undefined tenantId as owner), closing an internal-caller metered bypass." },
+      { "icon": "Shield", "text": "HIGH #2 closed (daily breaker accounting): tryPinnedAnthropicApiLane now labels metered Direct Anthropic jury calls as llm.anthropic instead of llm.anthropic:jury so all metered Anthropic jury traffic counts against the shared Anthropic daily breaker." },
+      { "icon": "ShieldCheck", "text": "MEDIUMs closed: Test All Keys (server/routes/platform-config.ts) now decrypts and explicitly validates stored Anthropic DB keys against claude-sonnet-5-6 (removing a dead 502 Runner-retry branch); consequential-action checkpoints fail closed on budget-lookup errors and wrap tool arguments in <untrusted_evidence> delimiters; Daily AI Insights Luna fallback retains conservative post-dispatch spend on failures without burning the daily attempt on pre-dispatch skips; Android GeminiLiveClient scrubs ?key= query params from WebSocket error text." },
+      { "icon": "CheckCircle2", "text": "Verification: TypeScript check (npm run check) 0 errors, 54/54 targeted routing/jury/ceiling/checkpoint/insights tests passed, preflight stale-string and release-facts count verifiers clean. Development verification is separate from Replit production deployment." }
+    ]
+  },
+  {
     "version": "R139+sec",
     "date": "December 9, 2026",
     "title": "Playbook Builder, weekly-recap reliability, owner cost notices and cross-app security review",

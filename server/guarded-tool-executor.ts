@@ -318,6 +318,7 @@ export async function executeGuardedTool(
       (scopedArgs.estimatedUsd !== undefined ||
         scopedArgs.amountUsd !== undefined ||
         scopedArgs.budgetUsd !== undefined);
+    let budgetLookupFailed = false;
     if (hasSpendArg) {
       try {
         const { checkAutonomousBudget } = await import("./agentic/autonomous-budget");
@@ -325,6 +326,7 @@ export async function executeGuardedTool(
         if (Number.isFinite(budgetStatus.spentUsd)) spentTodayUsd = budgetStatus.spentUsd;
         if (Number.isFinite(budgetStatus.capUsd) && budgetStatus.capUsd > 0) dailyCapUsd = budgetStatus.capUsd;
       } catch (_budgetErr) {
+        budgetLookupFailed = true;
         logSilentCatch("server/guarded-tool-executor.ts", _budgetErr);
       }
     }
@@ -332,7 +334,13 @@ export async function executeGuardedTool(
       tenantId,
       spentTodayUsd,
       dailyCapUsd,
-    });
+    }) ?? (hasSpendArg && (budgetLookupFailed || spentTodayUsd === undefined)
+      ? {
+          actionClass: "over_budget_spend" as const,
+          reason: "Daily spend lookup unavailable for spend-bearing tool call (fail-closed checkpoint)",
+          proposedBudget: { maxTokens: 4096, maxCostUsd: 0.25 },
+        }
+      : null);
     if (consequential) {
       const gateResult = await evaluateConsequentialActionCheckpoint(
         {

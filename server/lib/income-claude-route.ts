@@ -1,9 +1,15 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
-export type IncomeClaudeModel = "claude-sonnet-5-5" | "claude-opus-5-5";
+export type IncomeClaudeModel =
+  | "claude-sonnet-5-5"
+  | "claude-opus-5-5"
+  | "claude-sonnet-5-6"
+  | "claude-opus-5-6";
 export const INCOME_CLAUDE_COST_PER_1K = {
   "claude-sonnet-5-5": { in: 0.002, out: 0.010 },
   "claude-opus-5-5": { in: 0.004, out: 0.020 },
+  "claude-sonnet-5-6": { in: 0.002, out: 0.010 },
+  "claude-opus-5-6": { in: 0.004, out: 0.020 },
 } as const;
 export function estimateIncomeClaudeUsage(model: string, input = 0, output = 0): number {
   const rate = INCOME_CLAUDE_COST_PER_1K[model as IncomeClaudeModel];
@@ -48,7 +54,7 @@ export interface IncomeClaudeBudget {
 }
 /** Synchronous reserve before dispatch; ambiguous paid failures never refund it. */
 export function reserveIncomeClaudeBudget(model: IncomeClaudeModel, prompt: string, budget: IncomeClaudeBudget): number {
-  if (!["claude-sonnet-5-5", "claude-opus-5-5"].includes(model)) {
+  if (!["claude-sonnet-5-5", "claude-opus-5-5", "claude-sonnet-5-6", "claude-opus-5-6"].includes(model)) {
     throw new Error("Income Claude budget input outside bounded contract");
   }
   return reserveIncomeApiBudget(model, prompt, budget);
@@ -56,7 +62,7 @@ export function reserveIncomeClaudeBudget(model: IncomeClaudeModel, prompt: stri
 
 /** The two paid income seats share one synchronous owner-jury ceiling. */
 export function reserveIncomeApiBudget(model: IncomeClaudeModel | "gpt-5.4" | "google/gemini-4-argon", prompt: string, budget: IncomeClaudeBudget): number {
-  if (!["claude-sonnet-5-5", "claude-opus-5-5", "gpt-5.4", "google/gemini-4-argon"].includes(model) || prompt.length > 200_000) {
+  if (!["claude-sonnet-5-5", "claude-opus-5-5", "claude-sonnet-5-6", "claude-opus-5-6", "gpt-5.4", "google/gemini-4-argon"].includes(model) || prompt.length > 200_000) {
     throw new Error("Income API budget input outside bounded contract");
   }
   // One input token per UTF-8 byte plus a framing/system allowance deliberately
@@ -100,7 +106,7 @@ export function withIncomeClaudeApiGrant<T>(
   tenantId: number, modelId: IncomeClaudeModel, callback: () => T,
 ): T {
   if (!incomeClaudeApiEnabled() || tenantId !== 1 ||
-      !["claude-sonnet-5-5", "claude-opus-5-5"].includes(modelId)) {
+      !["claude-sonnet-5-5", "claude-opus-5-5", "claude-sonnet-5-6", "claude-opus-5-6"].includes(modelId)) {
     throw new Error("Owner income Claude API grant denied");
   }
   return grants.run({ tenantId, modelId }, callback);

@@ -5,6 +5,26 @@ import releaseFacts from "../../../docs/release-facts.json";
 
 const updates = [
   {
+    title: "Claude Opus 5.6 Standing Jury & Sonnet 5.6 Reasoning (GPT-6 Luna Workhorse Preserved)",
+    business: "Complex multi-model jury reviews now include Claude Opus 5.6 over Direct Anthropic API, and deep reasoning or coding tasks route to Claude Sonnet 5.6—while GPT-6 Luna remains the primary workhorse for everyday chat, Felix, subagents, classification, and routine automation.",
+    technical: "Registered claude-opus-5-6 ($4/$20 per 1M, 1M ctx, 128K out) on the standing 3-lane frontier jury (Openference DeepSeek V4 Pro, Direct OpenAI GPT-5.4, Direct Anthropic Opus 5.6) and claude-sonnet-5-6 ($2/$10 per 1M) on the explicit-owner reasoning tier and auto-router reasoning/coding categories, with automatic temperature/top_p/top_k stripping, CLAUDE_SONNET_56_REASONING_DISABLED=1 kill switch, and baseline fast/balanced tiers untouched.",
+  },
+  {
+    title: "GPT-6 Luna Main Workhorse, Owner GPT-6.3 Controls & Consequential-Action Checkpoints",
+    business: "Everyday assistant work runs on fast, low-cost GPT-6 Luna, while high-stakes agent actions pass through an independent decision checkpoint before spending money, changing system state, or executing irreversible operations.",
+    technical: "Combines direct OpenAI gpt-6-luna working defaults (chat-model-default, felix-model-policy, goal-contract, Daily AI Insights fallback) with explicit owner-only GPT-6.3 grants (felix-gpt-6-3-grant) and independent gpt-6.2-astra consequential-action checkpoints (felix-gpt-6-3-checkpoint) that fail closed on budget-lookup errors and isolate untrusted tool evidence.",
+  },
+  {
+    title: "Meta AI Glasses Android Companion App v3 & Screen-Lock Continuity",
+    business: "The Android Companion App for Meta AI Glasses keeps hands-free voice and glasses camera sessions running smoothly even after locking your phone, paired with dedicated camera/audio/display privacy disclosures at /privacy.",
+    technical: "Ships android/VisionClawCompanionApp v0.3.0 (foreground session service for screen-lock continuity, VisionClaw launcher icons, release-channel signing config, malformed base-URL guards, toolCallCancellation/send-failure logging, and API-key redaction in WebSocket error status messages) alongside verified /v1/glasses/* gateway routes.",
+  },
+  {
+    title: "December 21 Cross-App Code Review & Security Hardening",
+    business: "A full-platform and 7-day code review tightened owner-only AI spend boundaries, fixed the Settings Anthropic API key health check, hardened high-stakes action checkpoints against prompt injection and budget-lookup failures, and improved fallback cost accounting.",
+    technical: "Closed 2 HIGH, 3 MEDIUM, and 1 LOW findings: required explicit owner tenantId on metered claude-sonnet-5-6 reasoning (no undefined fallback), counted metered Direct Anthropic jury spend against the shared Anthropic daily breaker (llm.anthropic), decrypted and validated stored Anthropic DB keys in Test All Keys (removing a dead 502 retry), failed closed on checkpoint budget-lookup errors with <untrusted_evidence> framing, retained conservative post-dispatch spend on failed Daily AI Insights Luna fallback calls, and redacted ?key= in Android WS error strings.",
+  },
+  {
     title: "Owner Playbook Builder & Inspection Tools",
     business: "The owner workshop at /admin/playbook-builder turns plain-text instructions into versioned drafts with reviewed synthetic test suites, retained run ledgers, exact correction approvals, and private archive exports—without auto-publishing or activating global skills.",
     technical: "Adds owner-only Playbook Builder routes, signed exact-run queue handoffs, immutable revision/suite bindings, private Drive export verification, and playbook-inspection domain tools. Authoring and review work even while model execution is disabled; parent $1/165-call and provider limits remain.",

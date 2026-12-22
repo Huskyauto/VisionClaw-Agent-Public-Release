@@ -148,7 +148,7 @@ evidence required before deferred ideas become active work.
 
 ## Current platform totals
 
-**429 total registered tools · 386 public documented tools · 68 total skills · 18 personas · 152 active capabilities · 204 declared / 285 live development tables · 909 platform indexes · 41 governance rules · 105 curated AI models in the core registry plus daily OpenRouter catalog discovery.** ([authoritative release facts](docs/release-facts.json), December 4 development snapshot). R139+sec adds Owner Playbook Builder, weekly-recap reliability, advisory owner cost notices, guarded Lenovo recovery, owner model trials and December 9 cross-app security fixes. App publication and production readiness remain separate.
+**429 total registered tools · 386 public documented tools · 68 total skills · 18 personas · 152 active capabilities · 204 declared / 285 live development tables · 909 platform indexes · 41 governance rules · 107 curated AI models in the core registry plus daily OpenRouter catalog discovery.** ([authoritative release facts](docs/release-facts.json), December 21 development snapshot). R140+sec adds Claude Opus 5.6 standing jury & Sonnet 5.6 reasoning (keeping GPT-6 Luna as main workhorse), owner-controlled GPT-6.3 models & consequential-action checkpoints, Meta AI Glasses Companion App v3, Daily AI Insights / Storefront Build Insights, and December 21 cross-app security hardening. App publication and production readiness remain separate.
 
 Machine-readable source: [docs/release-facts.json](docs/release-facts.json).
 

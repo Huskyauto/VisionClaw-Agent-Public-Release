@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.VisionClaw" parent="android:Theme.Material.NoActionBar" />
+</resources>

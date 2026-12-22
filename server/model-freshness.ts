@@ -8,7 +8,7 @@ const MODEL_FRESHNESS_INTERVAL_MS = 3 * 24 * 60 * 60 * 1000;
 
 export const TEST_MODEL_IDS: Record<string, string> = {
   openai: "gpt-5.4",
-  anthropic: "claude-sonnet-5",
+  anthropic: "claude-sonnet-5-6",
   xai: "grok-4.6",  // verified direct on api.x.ai for API-key health checks
   google: "gemini-2.5-flash",
   perplexity: "sonar",

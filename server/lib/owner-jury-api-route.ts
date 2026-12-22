@@ -10,7 +10,7 @@ export function ownerJuryDirectApiEnabled(): boolean {
 function approved(lane: PaidJuryLane, model: string): boolean {
   return lane === "openai-api" ? model === "gpt-5.4" :
     lane === "openrouter" ? model === "google/gemini-4-argon" :
-    lane === "anthropic-api" && ["claude-sonnet-5-5", "claude-opus-5-5"].includes(model);
+    lane === "anthropic-api" && ["claude-sonnet-5-5", "claude-opus-5-5", "claude-sonnet-5-6", "claude-opus-5-6"].includes(model);
 }
 export function hasOwnerJuryApiGrant(tenantId: number | undefined, lane: PaidJuryLane, model: string): boolean {
   const grant = grants.getStore();

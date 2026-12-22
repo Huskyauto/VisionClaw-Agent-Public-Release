@@ -336,15 +336,21 @@ export async function runReview(tenant: number, opts: Options = {}, deps: Depend
               : fallbackErr?.code === "LUNA_DISABLED"
                 ? "skipped_disabled" as const
                 : "failed" as const;
+          const preDispatchSkip = outcome === "skipped_shared_cap" || outcome === "skipped_disabled";
+          const retainedCostUsd = preDispatchSkip
+            ? 0
+            : (typeof fallbackErr?.estimatedCostUsd === "number" && Number.isFinite(fallbackErr.estimatedCostUsd) && fallbackErr.estimatedCostUsd > 0
+                ? fallbackErr.estimatedCostUsd
+                : 0.25);
           await store.recordLunaFallback?.({
             day: slot.day,
             fallback: LUNA_FALLBACK_MODEL,
-            attempted: true,
+            attempted: !preDispatchSkip,
             succeeded: false,
             tokensIn: 0,
             tokensOut: 0,
-            costUsd: 0,
-            spentTodayUsd: capCheck.spentTodayUsd,
+            costUsd: retainedCostUsd,
+            spentTodayUsd: Number((capCheck.spentTodayUsd + retainedCostUsd).toFixed(6)),
             outcome,
             at,
           });

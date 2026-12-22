@@ -1,6 +1,47 @@
 # VisionClaw Agent
 
-## Latest source update — R139+sec (December 9, 2026)
+## Latest source update — R140+sec (December 21, 2026)
+
+- **Claude 5.6 Standing Jury & Reasoning Tier (GPT-6 Luna Workhorse Preserved):**
+  registered `claude-opus-5-6` ($4/$20 per 1M, 1M ctx, 128K out) on seat 3 of the
+  standing 3-lane frontier jury (Direct Anthropic API alongside Openference
+  DeepSeek V4 Pro and Direct OpenAI GPT-5.4) and `claude-sonnet-5-6` ($2/$10 per
+  1M) on the explicit-owner `reasoning` tier and auto-router `reasoning`/`coding`
+  categories, with automatic `temperature`/`top_p`/`top_k` stripping and
+  `CLAUDE_SONNET_56_REASONING_DISABLED=1` kill switch. **GPT-6 Luna (`gpt-6-luna`)**
+  remains the primary Direct OpenAI workhorse for default chat, routine subagents,
+  classification, completion grading, and scheduled fallbacks.
+- **GPT-6.3 Owner-Controlled Models, Consequential-Action Checkpoints & Daily AI Insights:**
+  added explicit owner-only GPT-6.3 grants and independent `gpt-6.2-astra`
+  consequential-action checkpoints (`server/lib/gpt-6-3.ts`,
+  `server/lib/felix-gpt-6-3-grant.ts`, `server/lib/felix-gpt-6-3-checkpoint.ts`,
+  `docs/gpt-6-3-owner-models.md`, `docs/gpt-6-luna.md`), plus bounded Daily AI
+  Insights and Storefront Drive scoping with capped Luna fallback
+  (`server/daily-ai-insights/`, `server/lib/storefront-drive-scope.ts`,
+  `server/lib/scheduled-luna-fallback.ts`).
+- **Meta AI Glasses Android Companion App v3 (`android/VisionClawCompanionApp/`):**
+  v0.3.0 foreground session service keeping hands-free Gemini Live voice and
+  glasses camera active after screen lock, VisionClaw launcher icons,
+  release-channel signing config, malformed base-URL guards, failure logging,
+  and dedicated `/privacy` disclosure (`client/src/pages/privacy.tsx`).
+- **December 21 cross-app + 7-day code review (2 HIGH + 3 MEDIUM + 1 LOW closed):**
+  required explicit owner `tenantId` for metered `claude-sonnet-5-6` reasoning
+  (closing an `undefined`-tenant bypass); counted metered Direct Anthropic jury
+  spend against the shared Anthropic daily breaker (`llm.anthropic`); fixed
+  Settings **Test All Keys** to decrypt and explicitly validate stored Anthropic
+  DB keys against `claude-sonnet-5-6` (removing a dead 502 retry loop); hardened
+  consequential-action checkpoints to fail closed on budget-lookup errors and
+  frame untrusted tool arguments in `<untrusted_evidence>` delimiters; retained
+  conservative post-dispatch spend on failed Daily AI Insights Luna fallback calls
+  without burning the daily attempt on pre-dispatch skips; and scrubbed `?key=`
+  query parameters from Android companion WebSocket error messages.
+- **Current documentation:** business/technical landing views, dashboard updates,
+  sidebar badges, changelog, SEO metadata, and both READMEs share the `R140+sec`
+  summary. This repository exports eligible sanitized source only—not private
+  records, customer uploads, credentials, runtime state, or proprietary material.
+  A source push is not an application deployment or whole-platform certification.
+
+## Previous source update — R139+sec (December 9, 2026)
 
 - **Owner Playbook Builder & Inspection Tools:** `/admin/playbook-builder` adds
   private versioned drafts, reviewed synthetic suites, retained run evidence,
@@ -264,7 +305,7 @@ excluded by the existing export policy.
 
 **429 registered tools · 386 publicly documented tools · 18 personas · 68 platform
 skills · 152 active capabilities · 204 declared / 285 live development tables ·
-909 platform indexes · 105 curated models · 41 governance rules.**
+909 platform indexes · 107 curated models · 41 governance rules.**
 These are dated development measurements, not production telemetry.
 
 Recent source additions include an eight-document **AI Stack Decision Review**
@@ -335,7 +376,7 @@ Instead of a single chatbot, you get a full agent workforce. Give it a task. The
 
 **Earlier source update — R137+sec (October 19, 2026): Business pilots, company report packages and evidence-first operations.** Owner-only health/re-scan, release, governance and cost/routing pilots; read-only website readiness; sourced company reports with required audio; private alert logs; receipt-backed delivery checks, outcome-first briefings and video packaging. Private report packages are excluded from generic tenant file access. [Feature/access matrix](docs/platform-update-2026-10-19.md). Forks need their own credentials, entitlements and configuration. Focused live pilot verification is not universal certification; GitHub synchronization is not website publication.
 
-The retained November 19 application inventory covered 1,644 source modules in `client/src`, `server` and `shared`; that module inventory was not rerun for this census. Not every component is a standalone route. **429 total registered tools · 386 public documented tools · 68 total skills · 152 active capabilities · 18 personas · 204 declared / 285 live development tables · 41 governance rules · 909 platform indexes · 105 curated AI models · 6 AI providers · 6 deployment targets.** These platform counts are the December 4 **development evidence snapshot**, not live production telemetry. The public tool index deliberately excludes trusted-persona-only tools. Current release facts: [`docs/release-facts.json`](docs/release-facts.json). Browsable indexes: [`docs/tools.md`](docs/tools.md) · [`docs/personas.md`](docs/personas.md).
+The retained November 19 application inventory covered 1,644 source modules in `client/src`, `server` and `shared`; that module inventory was not rerun for this census. Not every component is a standalone route. **429 total registered tools · 386 public documented tools · 68 total skills · 152 active capabilities · 18 personas · 204 declared / 285 live development tables · 41 governance rules · 909 platform indexes · 107 curated AI models · 6 AI providers · 6 deployment targets.** These platform counts are the December 21 **development evidence snapshot**, not live production telemetry. The public tool index deliberately excludes trusted-persona-only tools. Current release facts: [`docs/release-facts.json`](docs/release-facts.json). Browsable indexes: [`docs/tools.md`](docs/tools.md) · [`docs/personas.md`](docs/personas.md).
 
 ### October 9–14 source updates
 
@@ -602,7 +643,7 @@ Real screenshots from the live instance at [agenticcorporation.net](https://agen
 | AI Agents (Personas) | 18 |
 | Tools (total registered) | 429 |
 | Tools (public documented) | 386 |
-| AI Models in Core Registry | 105 curated |
+| AI Models in Core Registry | 107 curated |
 | Daily Catalog Discovery | 1000+ models scanned on OpenRouter |
 | AI Providers | 6 (OpenAI, Anthropic, Google, xAI, OpenRouter, Perplexity) |
 | Governance Rules | 41 |
@@ -646,7 +687,7 @@ Real screenshots from the live instance at [agenticcorporation.net](https://agen
         ┌────────────┐   ┌────────────┐   ┌────────────┐
         │ PostgreSQL │   │ Google     │   │ 6 AI       │
         │ + pgvector │   │ Drive      │   │ providers  │
-        │ D204/L285  │   │ storage    │   │ 105 curated │
+        │ D204/L285  │   │ storage    │   │ 107 curated │
         └────────────┘   └────────────┘   └────────────┘
 ```
 
@@ -692,7 +733,7 @@ Every agent has a defined role, personality, skill set, and operating rules. The
 
 ### AI & Intelligence
 
-- **105 Curated AI Models in the Development Registry** with configured routing across supported providers. Bring your own provider credentials — availability and billing are governed by provider and account terms, not a promise of universally free inference.
+- **107 Curated AI Models in the Development Registry** with configured routing across supported providers. Bring your own provider credentials — availability and billing are governed by provider and account terms, not a promise of universally free inference.
 - **Adaptive Model Discovery (R73)** — a daily background task scans OpenRouter's full catalog of 1000+ models, tier-classifies each by completion price (reasoning / powerful / balanced / fast), probes the Replit gateway for new releases, and emails the owner a ranked digest of new models worth adding to the registry. Hard caps prevent inbox spam (10 alerts/run max), lifetime dedupe prevents re-alerts, and silent days mean nothing changed.
 - **Streaming Responses** via Server-Sent Events (SSE) — real-time token-by-token output
 - **Thinking Mode** — explainable reasoning with decision traces for complex problems
@@ -822,19 +863,26 @@ Every agent has a defined role, personality, skill set, and operating rules. The
 ## Repository Structure
 
 ```
+android/
+  VisionClawCompanionApp/     # Meta AI Glasses Android Companion App v3 (Kotlin, Gemini Live foreground service)
 client/                       # React frontend
   src/
-    pages/                    # 40+ route pages
-    components/               # Reusable UI components (shadcn/ui)
+    pages/                    # 40+ route pages (landing, dashboard, privacy, playbook-builder, model-trials, ...)
+    components/               # Reusable UI components (shadcn/ui, sidebar, release surfaces)
+    data/                     # Structured changelog data (updates.json)
     hooks/                    # Custom React hooks
     lib/                      # Utilities, query client, API helpers
 server/                       # Express backend
   chat-engine.ts              # Core AI conversation engine with streaming
+  providers.ts                # Multi-provider routing (GPT-6 Luna workhorse, Claude 5.6 jury/reasoning, Gemini, xAI)
+  moa.ts                      # Standing 3-lane frontier jury & polarity/steelman synthesis
   tools.ts                    # Legacy tool facade + dispatcher (strangler-fig split in progress)
   tools/                      # 429 total registered tools — per-domain modules (70+ domains) + shared middleware
     domains/                  # crm, finance, media, legal, knowledge, delivery, governance, ...
     middleware/               # Extracted dispatch middleware (policy, telemetry, tenant seam)
-  routes.ts                   # 300+ API endpoints
+  daily-ai-insights/          # Shared daily research exchange, review, recovery, and capped Luna fallback
+  lib/                        # Model policies, GPT-6 Luna/6.3 grants & checkpoints, Storefront Drive scope, timeouts, caps
+  routes.ts                   # 300+ API endpoints (plus server/routes/ domain route modules)
   site-config.ts              # Centralized env-driven configuration
   seed.ts                     # Database seeding (190 declared / 271 development tables, 41 rules, 18 personas)
   heartbeat.ts                # Background task scheduler with model-catalog sync (R73)
@@ -849,9 +897,11 @@ server/                       # Express backend
   whatsapp.ts                 # WhatsApp bot integration
   email.ts                    # Email server and tenant inboxes
   scaffolding.ts              # 75 corporate operation scaffolds
+docs/                         # Release facts, platform totals, model/governance contracts (gpt-6-luna.md, gpt-6-3-owner-models.md, ...)
 shared/
   schema.ts                   # Drizzle ORM schema (182 declared / 262 live — see docs/CURRENT_PLATFORM_TOTALS.md)
 scripts/
+  build-public-mirror.sh      # Sanitize and push incremental public release mirror
   clean-for-release.sh        # Sanitize codebase for public release
 FORK-SETUP.md                 # Detailed setup instructions
 ```
