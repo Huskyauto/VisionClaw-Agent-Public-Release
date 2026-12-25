@@ -71,7 +71,7 @@ jobs:
       matrix:
         check: [unit-tests, typecheck, portable-install, publish-typecheck, surface-preflight, domain-preflight, build]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Require isolated setup branch
@@ -114,7 +114,7 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.release_head }}
           fetch-depth: 0
@@ -183,7 +183,7 @@ jobs:
     env:
       REMOTE_RELEASE_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/visionclaw_test
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.release_head }}
           fetch-depth: 0
@@ -231,7 +231,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.release_head }}
           fetch-depth: 0
@@ -391,7 +391,7 @@ jobs:
               tests/security/tenant-audit-chunk-size.test.ts
               tests/security/tenant-audit-checkpoint-jsonb.test.ts
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@v6
@@ -420,7 +420,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-python@v5

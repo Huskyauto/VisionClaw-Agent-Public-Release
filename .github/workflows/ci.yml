@@ -62,7 +62,7 @@ jobs:
     name: Public test manifest (mirror hard gate)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@v6
@@ -83,7 +83,7 @@ jobs:
     name: Build (hard gate)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@v6
@@ -161,7 +161,7 @@ jobs:
       GOOGLE_OAUTH_CLIENT_ID: ci-smoke-google-client-id
       GOOGLE_OAUTH_CLIENT_SECRET: ci-smoke-google-client-secret
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@v6
@@ -266,7 +266,7 @@ jobs:
         ports:
           - 5432:5432
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       # This disposable job needs Node/Docker/Postgres, not these large SDKs.
@@ -323,7 +323,7 @@ jobs:
     name: TypeScript (hard gate)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@v6
@@ -342,7 +342,7 @@ jobs:
     name: Silent-failure scan (budget gate)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@v6
@@ -392,7 +392,7 @@ jobs:
     name: Dependency audit (critical gate)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@v6
