@@ -705,7 +705,7 @@ Real screenshots from the live instance at [agenticcorporation.net](https://agen
         ┌────────────┐   ┌────────────┐   ┌────────────┐
         │ PostgreSQL │   │ Google     │   │ 6 AI       │
         │ + pgvector │   │ Drive      │   │ providers  │
-        │ D204/L285  │   │ storage    │   │ 107 curated │
+        │ D204/L287  │   │ storage    │   │ 108 curated │
         └────────────┘   └────────────┘   └────────────┘
 ```
 
