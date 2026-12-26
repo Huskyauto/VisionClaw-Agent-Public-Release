@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { pool } from "./db";
 import { ownerTenantId } from "./agentic/autonomous-budget";
 import { sanitizeSpawnEnv } from "./safety/spawn-env-guard";
-import { COPILOT_TIMEOUT_MS, validateCopilotRequest, enforceCopilotQuota } from "./copilot-chat-policy";
+import { COPILOT_TIMEOUT_MS, COPILOT_MAX_ANSWER_CHARS, validateCopilotRequest, enforceCopilotQuota } from "./copilot-chat-policy";
 
 export interface CopilotReply { success?: boolean; text?: string; model?: string; truncated?: boolean; requestId?: string; error?: string }
 
@@ -25,7 +25,7 @@ export async function claimCopilotRequest(tenantId: number, id: string, ownerMes
       FROM copilot_request_claims WHERE tenant_id = $1`, [tenantId]);
     enforceCopilotQuota(rows.rows[0] ?? {});
     await connection.query(`INSERT INTO copilot_request_claims(id,tenant_id,status,lease_until,owner_message_id)
-      VALUES ($1,$2,'running',now()+interval '150 seconds',$3)`, [id, tenantId, ownerMessageId ?? null]);
+      VALUES ($1,$2,'running',now()+interval '260 seconds',$3)`, [id, tenantId, ownerMessageId ?? null]);
     await connection.query("COMMIT");
   } catch (error) {
     await connection.query("ROLLBACK");
@@ -85,7 +85,7 @@ export async function runCopilotChat(input: { tenantId?: unknown; prompt?: unkno
       }, COPILOT_TIMEOUT_MS);
       child.once("message", (message: any) => {
         if (timedOut) return;
-        if (message?.success === true && typeof message.text === "string" && message.text.trim() && message.text.length <= 16000 &&
+        if (message?.success === true && typeof message.text === "string" && message.text.trim() && message.text.length <= COPILOT_MAX_ANSWER_CHARS &&
             message.model === request.model && typeof message.truncated === "boolean") {
           response = { success: true, text: message.text, model: request.model, truncated: message.truncated };
         } else response = { error: "Copilot returned no usable answer; no automatic retry" };

@@ -13,9 +13,10 @@ const OPTIONS: Record<string, RegExp> = {
   tail: /^-[nc]$/, wc: /^-[clwmL]+$/, stat: /^-L$/,
   file: /^-[bL]+$/, du: /^-[sh]+$/, sha256sum: /^-b$/,
   md5sum: /^-b$/, grep: /^-[niFEclv]+$/, sort: /^-[unrf]+$/,
-  uniq: /^-[cdu]+$/, diff: /^-[uq]+$/,
+  uniq: /^-[cdu]+$/, diff: /^-[uq]+$/, df: /^-h$/,
 };
 const NO_FILES = new Set(["echo", "printf", "pwd", "date", "whoami", "uname", "uptime"]);
+const VERSION_CHECKS = new Set(["node --version", "node -v"]);
 const SOURCE_DIRS = new Set(["server", "client", "shared", "scripts", "tests", "docs", "public"]);
 
 export function restrictedCommand(command: string, cwd: string): RestrictedCommand {
@@ -24,6 +25,7 @@ export function restrictedCommand(command: string, cwd: string): RestrictedComma
       /[$`|;&<>\r\n\0\\]/.test(command)) {
     return reject("shell syntax, expansion and oversized commands are not permitted");
   }
+  if (VERSION_CHECKS.has(command)) return { binary: process.execPath, args: ["--version"] };
   const tokens: string[] = [];
   let index = 0;
   while (index < command.length) {

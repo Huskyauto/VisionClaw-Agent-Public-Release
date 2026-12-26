@@ -5,15 +5,30 @@ import { scoutIncomePublicEvidence } from "./income-discovery-scout";
 import type { JuryDecision } from "./jury-triage";
 import { selectIncomeClaudeRoute } from "./income-claude-route";
 
-/** Host-owned adapter; no model-selected tool names or write operations. */
+/** Why a request cannot take the bounded income route, or null when it can. */
+export function incomeRouteBound(request: unknown): "non_string" | "empty" | "over_length" | null {
+  if (typeof request !== "string") return "non_string";
+  if (!request.trim()) return "empty";
+  return request.length > 16_000 ? "over_length" : null;
+}
+
+/** Host-owned adapter; no model-selected tool names or write operations.
+ * Returns null when the request is outside the income route's bound, so the
+ * caller runs an ordinary jury on it instead. */
 export async function incomeDiscoveryRuntime(input: {
   request: string; tenantId: number; conversationId: number;
   persona: { name: string; role: string };
-}): Promise<JuryDecision> {
+}): Promise<JuryDecision | null> {
   if (process.env.INCOME_DISCOVERY_ENABLED === "0") throw new Error("Income-discovery jury disabled by owner");
   const { ADMIN_TENANT_ID } = await import("../auth");
   if (input.tenantId !== ADMIN_TENANT_ID || !Number.isSafeInteger(input.conversationId) || input.conversationId <= 0) {
     throw new Error("Trusted owner conversation required for income discovery");
+  }
+  const bound = incomeRouteBound(input.request);
+  if (bound) {
+    console.warn(JSON.stringify({ event: "income_route_fallback", reason: bound,
+      requestLength: typeof input.request === "string" ? input.request.length : null }));
+    return null;
   }
   const { executeGuardedTool } = await import("../guarded-tool-executor");
   const allowed = ["check_system_status", "sessions_history", "web_search", "introspect_tools"];

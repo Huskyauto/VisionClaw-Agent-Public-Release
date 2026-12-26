@@ -21,16 +21,16 @@ function withFlags<T>(fn: () => T): T {
   }
 }
 
-test("an authorized owner frontier panel has Sol, Fable and DeepSeek on three independent lanes", () => withFlags(() => {
+test("an authorized owner frontier panel has Sol, Fable and Gemini on three independent lanes", () => withFlags(() => {
   const got = resolveProposerSpecs("frontier", undefined, 1, { sol: true, fable: true });
   assert.deepEqual(got.map(s => [s.modelId, s.providerLane]), [
-    ["openference/deepseek-v4-pro", "openference"],
     ["gpt-6.2-sol", "openai-api"],
     ["claude-fable-5-2", "anthropic-api"],
+    ["google/gemini-4-neon", "openrouter"],
   ]);
   assert.equal(got.some(s => s.modelId === "gpt-6.2-astra"), false);
-  assert.equal(resolveProposerSpecs("frontier", undefined, 1, { sol: false, fable: true })[1].modelId, "gpt-6.3-astra");
-  assert.equal(resolveProposerSpecs("frontier", undefined, 2, { sol: true, fable: true })[1].modelId, "gpt-6.3-astra");
+  assert.equal(resolveProposerSpecs("frontier", undefined, 1, { sol: false, fable: true })[0].modelId, "gpt-6.3-astra");
+  assert.equal(resolveProposerSpecs("frontier", undefined, 2, { sol: true, fable: true })[0].modelId, "gpt-6.3-astra");
   assert.equal(resolveProposerSpecs("frontier", ["gpt-5.4"], 1, { sol: true, fable: true })[0].modelId, "gpt-5.4");
   assert.equal(resolveProposerSpecs("frontier-lite", undefined, 1, { sol: true, fable: true })[1].modelId, "gpt-5.4");
 }));

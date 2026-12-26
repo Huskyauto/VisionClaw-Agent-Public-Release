@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
   "policy": "Baselines are updated ONLY via deliberate, human-reviewed commits with an accompanying entry in docs/regression-gate-baselines.md. The regression-gate runner NEVER auto-updates this file.",
-  "capturedAt": "2026-12-22T05:10:00Z",
+  "capturedAt": "2026-12-22T11:05:00Z",
   "jury": {
-    "combinedSha256": "03e2e2c4d6df9c6fc3dc3d382424f5f5b6d7b932ad34d85d3621065cd27a4744",
+    "combinedSha256": "32dccd8d2ec9104266f4ad32c1d58928bc9f3fe1e7c6404f7832f566d333821d",
     "sections": [
       {
         "id": "moa-frontier-and-pools",
         "file": "server/moa.ts",
         "startMarker": "const DEFAULT_FRONTIER_LANES: readonly FrontierLaneSpec[] = [",
         "endBeforeMarker": "export function defaultAggregatorSpecForTenant(",
-        "sha256": "c09cc94fa8f65301dbba325a12e9fd8dd8cbbef1b19c086e4618277108003d92",
-        "bytes": 5179
+        "sha256": "a4a79db9b7aa6940c4088d65a49dde088f113da5befd8eadf73705b4748eb1d8",
+        "bytes": 5171
       },
       {
         "id": "subscription-jury-recovery-backups",
@@ -32,7 +32,7 @@
     ]
   },
   "bwbWeeklyRecap": {
-    "combinedSha256": "849dc53192a0ea27b95f67eafe4cfa3945f3b50b923dd0217f15a914c3047720",
+    "combinedSha256": "286e854cc554761f8e6aa597e9cb60567a4d72045f2e590b1efd43c85fb8dcc3",
     "files": [
       {
         "file": ".agents/skills/bwb-weekly-recap/SKILL.md",
@@ -46,16 +46,16 @@
       },
       {
         "file": "scripts/build-bwb-weekly.ts",
-        "sha256": "f9d3563b1d9d04989046a8fb281dcc4e371d2e724a3fc76974b19213a14d3fc5",
-        "bytes": 77058
+        "sha256": "296b1884f136fafc1b63dce3cd710ffbe1200c2e98ac1ec1fb1f8b3a136cae17",
+        "bytes": 78366
       }
     ]
   },
   "routeCensusBaseline": {
     "suite": "tests/security/route-census.test.ts",
     "failingTest": "in-scope endpoint count is conserved (pure moves must not change the total)",
-    "expectedActualCount": 851,
-    "expectedFixtureCount": 850
+    "expectedActualCount": 856,
+    "expectedFixtureCount": 855
   },
   "knownFullSuiteFailures": {
     "totalSuites": 3,

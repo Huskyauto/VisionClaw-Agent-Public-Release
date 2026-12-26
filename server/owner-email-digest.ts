@@ -34,6 +34,7 @@ import path from "path";
 import { createHash } from "node:crypto";
 import { isAcceptedMailResult } from "./lib/email-receipt";
 import { resolveOwnerEmail, resolveOwnerEmails } from "./lib/owner-email";
+import { digestIdentity, selectUnreported } from "./lib/digest-dedupe";
 
 const QUEUE_FILE = path.join(process.cwd(), "data", "owner-email-digest.json");
 const STATE_FILE = path.join(process.cwd(), "data", "owner-email-digest-state.json");
@@ -50,6 +51,8 @@ export type QueuedEmail = {
   preview: string;
   dedupeKey?: string;
   repeatCount?: number;
+  /** Hash of the full message, so dedupe sees changes beyond the preview. */
+  stateHash?: string;
   archiveId?: string;
   archiveDurability?: string;
 };
@@ -246,6 +249,7 @@ export function maybeQueueOwnerEmail(params: {
     source: params.source,
     archiveId: params.archiveId, archiveDurability: params.archiveDurability,
     preview: String(params.text || params.html || "").replace(/\s+/g, " ").trim().slice(0, 280),
+    stateHash: digestIdentity("", String(params.text || params.html || "")).stateHash,
   }, params.text);
   writeQueue(queue);
 
@@ -295,7 +299,18 @@ export async function flushIfDue(): Promise<{ flushed: boolean; count?: number; 
     }
 
     // Build digest before clearing — if send fails we'll retry next tick.
-    const digest = renderDigest(queue);
+    const unreported = await selectUnreported(queue, (e) => digestIdentity(
+      JSON.stringify([e.subject, e.to, e.source]), `${e.subject} ${e.stateHash || e.preview}`));
+    if (unreported.items.length === 0) {
+      const remaining = remainingAfterFlush(queue, readQueue());
+      writeQueue(remaining);
+      state.lastFlushDate = utcDateString();
+      state.lastFlushAt = Date.now();
+      state.queuedSinceLastFlush = remaining.length;
+      writeState(state);
+      return { flushed: false, reason: "nothing-changed" };
+    }
+    const digest = renderDigest(unreported.items);
     const recipient = resolveOwnerEmail();
     if (!recipient) {
       // No owner address configured (e.g. a fresh fork) — drop the queue
@@ -312,10 +327,11 @@ export async function flushIfDue(): Promise<{ flushed: boolean; count?: number; 
       const { sendEmailDirect } = await import("./email");
       const result = await sendEmailDirect({
         to: recipient,
-        subject: `[VisionClaw daily digest] ${queue.length} alerts — ${new Date().toUTCString().slice(0, 16)}`,
+        subject: `[VisionClaw daily digest] ${unreported.items.length} alerts — ${new Date().toUTCString().slice(0, 16)}`,
         text: digest,
       });
       if (!isAcceptedMailResult(result)) throw new Error("Digest send returned no provider receipt; retaining queued alerts");
+      await unreported.markDelivered();
       const remaining = remainingAfterFlush(queue, readQueue());
       writeQueue(remaining);
       state.lastFlushAt = Date.now();

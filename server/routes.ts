@@ -14,7 +14,6 @@ import { DEFAULT_CHAT_MODEL_ID, DEFAULT_CHAT_MODEL_LABEL, HIGH_END_WORK_MODEL_ID
 import {
   FELIX_DEFAULT_LUNA_MODEL_ID,
   getFelixDefaultReasoningEffort,
-  isFelixLunaDefaultEnabled,
   selectOwnerWorkModel,
 } from "./felix-model-policy";
 import { getConversationForPlatformAdmin } from "./platform-admin-conversations";
@@ -102,6 +101,7 @@ import { registerInstinctWebChannel } from "./instinct-web-channel";
 import { registerAgencyRoutes } from "./routes/agency";
 import { registerAgentJobsRoutes } from "./routes/agent-jobs";
 import { registerLocalMaintenanceRoutes } from "./routes/local-maintenance";
+import { registerOwnerKeyApprovalRoutes, registerToolApprovalRoutes } from "./routes/tool-approvals";
 import { getTypeSafeJevStatus } from "./typesafe-jev";
 import { registerProjectsRoutes } from "./routes/projects";
 import { registerPersonasRoutes } from "./routes/personas";
@@ -1233,6 +1233,10 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   app.use("/api", tenantRateLimiter);
 
   const csrfMiddleware = createCsrfMiddleware(getTenantFromRequestAsync);
+  // Owner-key approval decisions authenticate themselves, ahead of CSRF and the
+  // /api sign-in gate.
+  registerOwnerKeyApprovalRoutes(app);
+
   app.use("/api", csrfMiddleware);
 
   // Routes-split Tier 1: login/status/csrf-token/password+email flows moved to
@@ -3809,6 +3813,29 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       }
     }
 
+    if (isPlatformAdmin(req) && /copilot/i.test(storedContent)) {
+      const { answerCopilotFromOwnerWebChat } = await import("./lib/copilot-web-chat");
+      const reply = await answerCopilotFromOwnerWebChat(storedContent, {
+        ownerAuthorized: true, tenantId, conversationTenantId: conv.tenantId,
+        ownerTenantId: ownerTenantId(), conversationId, persona,
+      });
+      if (reply !== null) {
+        const assistantMsg = await storage.createMessage({ conversationId, role: "assistant", content: reply, tenantId });
+        broadcastToConversation(conversationId, {
+          type: "new_message",
+          message: { id: assistantMsg?.id, role: "assistant", content: reply, conversationId, createdAt: new Date().toISOString() },
+        });
+        if (!res.writableEnded && !res.destroyed) {
+          res.write(`data: ${JSON.stringify({ content: reply })}\n\n`);
+          res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+        }
+        if (globalKeepalive) clearInterval(globalKeepalive);
+        globalKeepalive = null;
+        res.end();
+        return;
+      }
+    }
+
     sendStatus("loading_context");
     // These reads are optional enrichment. A database pool stall must not hold
     // the interactive turn forever, and one failed read must not discard the
@@ -4075,7 +4102,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         for (const a of atts) {
           if (typeof a.url === "string" && a.url.length > 0) conversationAttachmentUrls.add(a.url);
           if (a.type.startsWith("image/") && a.url.startsWith("/uploads/")) {
-            const safeName = path.basename(a.url);
+            const safeName = path.basename(a.url.split(/[?#]/)[0]); // links are signed (?tid&sig)
             const localPath = path.join(UPLOADS_DIR, safeName);
             if (!fs.existsSync(localPath)) missingFiles.add(safeName);
           }
@@ -4116,12 +4143,14 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     {
       const DOC_TYPES = new Set(["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/msword", "application/vnd.google-apps.document"]);
       const DOC_EXTS = new Set([".docx", ".doc", ".gdoc"]);
+      const TEXT_EXTS = new Set([".md", ".markdown", ".txt", ".csv", ".json"]);
+      const MAX_TEXT_ATTACHMENT_CHARS = 100_000;
       const attachmentTasks = new Map<string, Promise<void>>();
       const safeAttachmentLabel = (name: string | undefined) =>
         path.basename(name || "attachment").replace(/[\r\n\t]/g, " ").slice(0, 160);
       const resolveValidatedUploadPath = (url: string): string | null => {
         if (!url.startsWith("/uploads/")) return null;
-        const candidatePath = path.join(UPLOADS_DIR, path.basename(url));
+        const candidatePath = path.join(UPLOADS_DIR, path.basename(url.split(/[?#]/)[0]));
         if (!fs.existsSync(candidatePath)) return null;
         const realPath = fs.realpathSync(candidatePath);
         const uploadsReal = fs.realpathSync(UPLOADS_DIR);
@@ -4157,7 +4186,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
                       () => extractPdfText(pdfPath),
                     );
                     if (result.success && result.text) {
-                      const truncText = result.text.length > 8000 ? result.text.slice(0, 8000) + "\n...(truncated)" : result.text;
+                      const truncText = result.text.length > MAX_TEXT_ATTACHMENT_CHARS ? result.text.slice(0, MAX_TEXT_ATTACHMENT_CHARS) + "\n...(truncated)" : result.text;
                       fileTextCache.set(f.url, `\n\n--- Content of ${f.name} (${result.pages || "?"} pages) ---\n${truncText}\n--- End of ${f.name} ---`);
                     } else {
                       markAttachmentUnavailable(f.url, f.name, "PDF");
@@ -4172,6 +4201,19 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
                 }
               }
 
+              if (TEXT_EXTS.has(fExt) && f.url.startsWith("/uploads/")) {
+                const { isPrivateOwnerApplicationFile } = await import("./lib/private-business-pilot-files");
+                const textPath = resolveValidatedUploadPath(f.url);
+                if (textPath && !isPrivateOwnerApplicationFile(path.basename(textPath))) {
+                  const text = fs.readFileSync(textPath, "utf-8");
+                  const truncText = text.length > MAX_TEXT_ATTACHMENT_CHARS
+                    ? text.slice(0, MAX_TEXT_ATTACHMENT_CHARS) + `\n...(truncated; read ${f.url} for the rest)` : text;
+                  fileTextCache.set(f.url, `\n\n--- Content of ${f.name} ---\n${truncText}\n--- End of ${f.name} ---`);
+                } else {
+                  markAttachmentUnavailable(f.url, f.name, "Text file");
+                }
+              }
+
               if ((DOC_TYPES.has(f.type) || DOC_EXTS.has(fExt)) && f.url.startsWith("/uploads/")) {
                 const docPath = resolveValidatedUploadPath(f.url);
                 if (docPath) {
@@ -4181,7 +4223,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
                       () => extractTextFromFile(docPath, fExt || ".docx"),
                     );
                     if (text) {
-                      const truncText = text.length > 8000 ? text.slice(0, 8000) + "\n...(truncated)" : text;
+                      const truncText = text.length > MAX_TEXT_ATTACHMENT_CHARS ? text.slice(0, MAX_TEXT_ATTACHMENT_CHARS) + "\n...(truncated)" : text;
                       fileTextCache.set(f.url, `\n\n--- Content of ${f.name} ---\n${truncText}\n--- End of ${f.name} ---`);
                     } else {
                       markAttachmentUnavailable(f.url, f.name, "Document");
@@ -4348,7 +4390,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
           let fileContext = "";
           for (const f of fileAtts) {
             const cached = fileTextCache.get(f.url);
-            if (cached) fileContext += cached.slice(0, MAX_FILE_CONTEXT_CHARS);
+            // Text files are already capped, with a visible truncation note.
+            const textFile = /\.(md|markdown|txt|csv|json)$/i.test(f.name);
+            if (cached) fileContext += textFile ? cached : cached.slice(0, MAX_FILE_CONTEXT_CHARS);
           }
 
           if (textContent.trim()) {
@@ -4367,7 +4411,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
             for (const img of imageAtts) {
               let imgUrl = img.url;
               if (img.url.startsWith("/uploads/")) {
-                const safeName = path.basename(img.url);
+                const safeName = path.basename(img.url.split(/[?#]/)[0]);
                 const localPath = path.join(UPLOADS_DIR, safeName);
                 let resolved = false;
                 try {
@@ -4495,15 +4539,15 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       try {
         const ownerExplicitPaidOverride =
           isPlatformAdmin(req) && isOwnerOnlyFinalDecisionModel(model);
-        const felixDefaultLunaActive =
-          persona?.id === 2 &&
+        // The owner's chat pays for Luna for every persona; without this the $0
+        // policy silently answers with a free model instead.
+        const ownerLunaChat =
           conv.tenantId === ownerTenantId() &&
-          model === FELIX_DEFAULT_LUNA_MODEL_ID &&
-          isFelixLunaDefaultEnabled();
+          model === FELIX_DEFAULT_LUNA_MODEL_ID;
         const result = await runWithPreparationDeadline(
           () => getClientForModel(model, conv.tenantId, {
             requiresTools: true,
-            meteredOverride: ownerExplicitPaidOverride || felixDefaultLunaActive,
+            meteredOverride: ownerExplicitPaidOverride || ownerLunaChat,
             explicitOwnerSelection: ownerExplicitPaidOverride,
             platformAdminVerified: ownerExplicitPaidOverride,
           }),
@@ -5750,7 +5794,13 @@ ${buildFelixProtocol()}`
           let parsedArgs: Record<string, any> = {};
           try { parsedArgs = JSON.parse(tc.args || "{}"); } catch (_silentErr) { logSilentCatch("server/routes.ts", _silentErr); }
 
-          const toolRisk = classifyToolRisk(tc.name, parsedArgs);
+          const toolRisk = classifyToolRisk(tc.name, parsedArgs, { tenantId, invokedVia: "main_chat" });
+          // No prompt for a spend inside the owner's standing allowance.
+          if (toolRisk.requiresConfirmation) {
+            const { fitsAllowance } = await import("./safety/spend-allowance");
+            if (await fitsAllowance(tc.name, parsedArgs, { tenantId, invokedVia: "main_chat" })) toolRisk.requiresConfirmation = false;
+          }
+          let humanConfirmed = false;
           res.write(`data: ${JSON.stringify({ tool_call: { id: tc.id, name: tc.name, input: parsedArgs, risk: toolRisk.riskLevel } })}\n\n`);
           broadcastToConversation(conversationId, { type: "tool_call", tool: { name: tc.name } });
           console.log(`[tools] Executing: ${tc.name} [${toolRisk.riskLevel}] round=${round} total=${totalToolCalls} (${JSON.stringify(parsedArgs).slice(0, 100)})`);
@@ -5807,7 +5857,7 @@ ${buildFelixProtocol()}`
 
             if (reviewResult.verdict === "approve" && !toolRisk.requiresConfirmation) {
               console.log(`[trust-reviewer] Auto-approved ${tc.name} — skipping HITL`);
-            } else if (reviewResult.verdict === "escalate" || toolRisk.requiresConfirmation) {
+            } else if ((reviewResult.verdict === "escalate" && tenantId !== (Number(process.env.ADMIN_TENANT_ID) || 1)) || toolRisk.requiresConfirmation) {
               const { confirmationId, promise } = requestToolConfirmation(
                 tc.name, parsedArgs, toolRisk.riskLevel, conversationId, tenantId
               );
@@ -5830,6 +5880,7 @@ ${buildFelixProtocol()}`
                 approved,
                 toolName: tc.name,
               })}\n\n`);
+              humanConfirmed = approved === true;
               if (!approved) {
                 const denyResult = { denied: true, message: `Tool "${tc.name}" was denied by user. The action was not executed.` };
                 res.write(`data: ${JSON.stringify({ tool_result: { id: tc.id, output: denyResult } })}\n\n`);
@@ -5861,6 +5912,7 @@ ${buildFelixProtocol()}`
               approved,
               toolName: tc.name,
             })}\n\n`);
+            humanConfirmed = approved === true;
             if (!approved) {
               const denyResult = { denied: true, message: `Tool "${tc.name}" was denied by user. The action was not executed.` };
               res.write(`data: ${JSON.stringify({ tool_result: { id: tc.id, output: denyResult } })}\n\n`);
@@ -5957,6 +6009,7 @@ ${buildFelixProtocol()}`
               // approval flow above. Skip the in-executor fallback gate
               // so we don't double-prompt on the same call.
               skipApprovalGate: true,
+              humanConfirmed,
             });
             if (isPlatformAdmin(req) && ["jury_triage", "ensemble_query"].includes(tc.name)) {
               const { withOwnerFrontierTurn, explicitlyRequestsFrontierJury } = await import("./lib/owner-frontier-refresh");
@@ -7531,6 +7584,7 @@ ${buildFelixProtocol()}`
   registerAgencyRoutes(app, { authMiddleware, getTenantFromRequest, isAdminRequest, requirePlatformAdmin });
   registerAgentJobsRoutes(app, { authMiddleware, requirePlatformAdmin });
   registerLocalMaintenanceRoutes(app, { authMiddleware, requirePlatformAdmin });
+  registerToolApprovalRoutes(app, { authMiddleware, requirePlatformAdmin });
   // R74.13l Stage 7 — admin routes (24 handlers) extracted to server/routes/admin.ts
   // Covers: health-audit, claude-runner, service-orders policy + review queue,
   // replay-research-proposals, cost-audit, stuck diagnostics, tenants CRUD,

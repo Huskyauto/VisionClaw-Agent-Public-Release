@@ -6,7 +6,7 @@ export const GPT_63_STANDARD_RATES = {
   "gpt-6.3-astra": { in: 0.008, out: 0.04 },
 } as const;
 export type Gpt63ModelId = keyof typeof GPT_63_STANDARD_RATES;
-export const GPT_63_TIMEOUT_MS = 180_000;
+export const GPT_63_TIMEOUT_MS = 300_000;
 
 export function isGpt63Model(id: string): id is Gpt63ModelId {
   return Object.hasOwn(GPT_63_STANDARD_RATES, id);

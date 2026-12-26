@@ -38,6 +38,6 @@ test("Only owner-tenant Felix can file and see the filing tool", async () => {
 });
 
 test("Malformed filing cannot reach the database", async () => {
-  const result = await handler!({ ...valid, evidence: "Paid" }, { tenantId: ownerTenantId(), personaId: 2 });
+  const result = await handler!({ ...valid, name: "x".repeat(161) }, { tenantId: ownerTenantId(), personaId: 2 });
   assert.deepEqual(result && "error" in result ? result.error : null, "Invalid opportunity fields");
 });

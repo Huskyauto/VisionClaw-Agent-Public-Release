@@ -3886,6 +3886,7 @@ export * from "./models/sandbox";
 // ============================================================
 export * from "./models/revenue-missions";
 export * from "./models/income-opportunities";
+export * from "./models/task-ledger";
 
 // ============================================================
 // COMMERCE PRODUCTS — extracted to shared/models/commerce.ts (girth guard).

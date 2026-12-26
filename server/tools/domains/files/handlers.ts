@@ -90,7 +90,11 @@ async function scanFile(filePath: string, claimedMime?: string) {
     const path = await import("node:path");
     const fs = await import("node:fs/promises");
     // Resolve relative paths against the workspace root for safety
-    const resolved = path.isAbsolute(filePath) ? filePath : path.resolve(process.cwd(), filePath);
+    // Chat attachments are named by URL (/uploads/x), and the uploads folder is
+    // outside the workspace in production.
+    const upload = /^\/?uploads\/([^?#]+)/.exec(filePath);
+    const resolved = upload ? path.resolve(UPLOADS_ROOT, upload[1])
+      : path.isAbsolute(filePath) ? filePath : path.resolve(process.cwd(), filePath);
     // Round 19.2: enforce allowlist — reject anything outside upload/quarantine/tmp dirs.
     const allowedRoots = getScanAllowedRoots();
     const insideAllowedRoot = allowedRoots.some((root) => isPathInsideRoot(resolved, root));
@@ -316,7 +320,8 @@ export async function readFileHandler(
   const { logSilentCatch } = await import("../../../lib/silent-catch");
   const filePath = params.path;
   if (!filePath || typeof filePath !== "string") return { error: "path is required" };
-  const safeParts = filePath.replace(/\.\./g, "").replace(/^\/+/, "");
+  // Attachment links carry a signed query that is not part of the filename.
+  const safeParts = filePath.replace(/\.\./g, "").replace(/^\/+/, "").replace(/^(uploads\/[^?#]+)[?#].*$/, "$1");
   // Symmetry with write_file BLOCKED_PATTERNS — a prompt-injected agent
   // could otherwise read secrets / oauth tokens / git history. .env first
   // because it is the highest-value exfil target.

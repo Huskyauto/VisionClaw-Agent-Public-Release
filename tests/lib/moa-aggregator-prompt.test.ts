@@ -76,3 +76,11 @@ test("complementary reasoning is explicit and neutral jury prompts remain unchan
   assert.match(enabled, /Original brief/);
   assert.doesNotMatch(buildAggregatorPrompt("q", plain), /COMPLEMENTARY EVIDENCE REVIEW/);
 });
+
+test("long answers are read whole, and a long brief keeps the prompt inside its bound", () => {
+  const long = p({ answer: "x".repeat(47_000) + " LAST-LINE" });
+  assert.match(buildAggregatorPrompt("q", [long, long, long]), /LAST-LINE/);
+  const big = buildAggregatorPrompt("q".repeat(150_000), [long, long, long]);
+  assert.ok(big.length < 200_000);
+  assert.match(big, /answer shortened for length/);
+});

@@ -3,26 +3,30 @@ import assert from "node:assert/strict";
 import { executeIncomeDiscoverySeats } from "../../server/moa";
 import { estimateIncomeClaudeUsage, hasIncomeClaudeApiGrant, selectIncomeClaudeRoute } from "../../server/lib/income-claude-route";
 
-test("ordinary income jury phases prefer the subscription without paid reservations", async () => {
-  const saved = process.env.PROFUNDO_ENABLED;
+test("income jury phases run direct to the companies, never Profundo", async () => {
+  const saved = [process.env.PROFUNDO_ENABLED, process.env.OWNER_JURY_DIRECT_API_ENABLED];
   process.env.PROFUNDO_ENABLED = "1";
+  process.env.OWNER_JURY_DIRECT_API_ENABLED = "1";
   try {
     const calls: string[] = [];
+    let reservations = 0;
     const result = await executeIncomeDiscoverySeats("Synthetic structured ideation fixture", 1, undefined,
       selectIncomeClaudeRoute("Find practical income ideas"), {
         budget: { ceiling: () => ({ spent: 0, ceiling: 5, exceeded: false }),
-          estimate: () => 0.1, reserve: () => { throw new Error("Healthy subscription must not reserve paid funds"); } },
+          estimate: () => 0.1, reserve: () => { reservations++; } },
         call: async spec => {
+          if (typeof spec === "string") throw Error("Unexpected unpinned seat");
           calls.push(spec.providerLane!);
           return { modelId: spec.modelId, provider: spec.providerLane!, providerLane: spec.providerLane,
             ok: true, answer: '{"concepts":[]}', latencyMs: 1 };
         },
       });
-    assert.deepEqual(calls, ["profundo", "profundo", "profundo"]);
+    assert.deepEqual(calls.sort(), ["anthropic-api", "openai-api", "xai"]);
+    assert.equal(reservations, 3);
     assert.equal(result.length, 3);
   } finally {
-    if (saved === undefined) delete process.env.PROFUNDO_ENABLED;
-    else process.env.PROFUNDO_ENABLED = saved;
+    ["PROFUNDO_ENABLED", "OWNER_JURY_DIRECT_API_ENABLED"].forEach((key, i) =>
+      saved[i] === undefined ? delete process.env[key] : process.env[key] = saved[i]);
   }
 });
 import { hasIncomeOpenaiApiGrant } from "../../server/lib/income-openai-route";

@@ -82,7 +82,7 @@ test("Felix cooldown recovery wraps completion only and shares one allowance acr
   const loop = engine.indexOf("overflow_retry: for");
   assert.ok(budget > 0 && budget < loop);
   assert.match(engine, /withFelixReplitRateLimitRecovery\(\s*\(\) => requestWithModelToolRoster\(/);
-  assert.match(engine, /expertProviderLane === "replit" \? \{ maxRetries: 0 \} : undefined/);
+  assert.match(engine, /expertProviderLane === "replit" \? \{ maxRetries: 0 \} : \{\}/);
   assert.match(engine, /providerLane: expertProviderLane, budget: expertRateLimitBudget/);
 });
 

@@ -23,6 +23,7 @@
 import { db } from "../server/db";
 import { sql } from "drizzle-orm";
 import { getOrCreateTenantInbox, sendEmail } from "../server/email";
+import { digestIdentity, selectUnreported } from "../server/lib/digest-dedupe";
 
 const OWNER_EMAIL =
   process.env.OWNER_ALERT_EMAIL ||
@@ -51,7 +52,12 @@ async function main(): Promise<number> {
     )
     RETURNING id, tenant_id, title, message, category, metadata, created_at
   `);
-  const rows: any[] = (res.rows || res) as any[];
+  const claimed: any[] = (res.rows || res) as any[];
+  // Unchanged items reported in an earlier digest are claimed but not repeated.
+  const unreported = await selectUnreported(claimed, (r) => digestIdentity(
+    `notification ${r.metadata?.eventType} ${r.metadata?.source} ${r.message}`, String(r.message)));
+  const rows = unreported.items;
+  if (unreported.suppressed) console.log(`[digest] ${unreported.suppressed} unchanged item(s) not repeated`);
 
   if (!rows.length) {
     console.log("[digest] nothing pending — no digest email sent");
@@ -104,6 +110,7 @@ async function main(): Promise<number> {
         ? inboxResult
         : (inboxResult as any).inboxId || (inboxResult as any).email;
     await sendEmail({ inboxId, to: OWNER_EMAIL, subject, text });
+    await unreported.markDelivered();
     console.log(`[digest] sent digest of ${rows.length} notifications to ${OWNER_EMAIL}`);
   }
 

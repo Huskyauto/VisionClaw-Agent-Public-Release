@@ -16,6 +16,7 @@ import path from "node:path";
 // Importing the dispatcher registers the system domain handlers.
 import "../../server/tools/dispatcher";
 import { getMigratedDefinitions, isMigrated } from "../../server/tools/registry";
+import { agentHubDefinition } from "../../server/tools/domains/agent-hub/definitions";
 import { typesafeJevDefinition } from "../../server/tools/domains/typesafe-jev/definitions";
 import {
   listModelsDefinition,
@@ -1236,6 +1237,7 @@ const EXPECTED_MIGRATED = new Map([
   ["treasury_paper_simulation", treasuryPaperSimulationDefinition],
   ["business_pilot", businessPilotDefinition],
   ["inspect_playbook_package", playbookInspectionDefinition],
+  ["agent_hub", agentHubDefinition],
 ]);
 
 test("registered migrated definitions are the IDENTICAL objects the facade splices in", () => {

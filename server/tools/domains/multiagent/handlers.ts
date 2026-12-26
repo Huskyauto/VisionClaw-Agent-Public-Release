@@ -61,12 +61,14 @@ async function ensembleQueryHandler(
     : undefined;
   const { ADMIN_TENANT_ID: TID_ENS } = await import("../../../auth");
   const r = await executeMoA({
+    maxQuestionChars: 200_000,
     question: params.question || "",
     tenantId: ctx.tenantId,
     invokedVia: params._invokedVia || "tool",
     complementaryPerspectives: true,
     sourceEvidence: suppliedEvidenceSources(ctx.tenantId, params.evidence_sources),
     pool: validatedPool,
+    directJury: true, // applies only to the owner default/frontier jury
     restateGate: params.restate_gate === true,
     dissentQuota: params.dissent_quota === true,
     // Owner explicit-jury paid override (admin tenant only) — real
@@ -115,8 +117,27 @@ async function juryTriageHandler(
   const { ADMIN_TENANT_ID: TID_JURY } = await import("../../../auth");
   const { requiresIndependentJury } = await import("../../../lib/jury-package");
   const { requiresIncomeDiscovery } = await import("../../../lib/income-discovery");
-  const income = params.task_profile === "income-discovery" || requiresIncomeDiscovery(issueText);
-  const investigate = income || params.independent_evidence === true || requiresIndependentJury(issueText);
+  // The jury writes its own issue_text, so words like "revenue" or "independent"
+  // in it must not switch a plain request into a restricted jury mode. Decide
+  // from what the user actually typed, when there is a conversation to read.
+  let asked: string | undefined;
+  let conversationMessages: { role: string; content: string }[] = [];
+  if (ctx.conversationId) {
+    const { storage } = await import("../../../storage");
+    const messages = await storage.getMessages(ctx.conversationId, ctx.tenantId);
+    conversationMessages = messages;
+    asked = messages.filter(m => m.role === "user").pop()?.content.replace(/^<!-- attachments:[\s\S]*?-->\n?/, "");
+  }
+  // Income discovery only runs in a Felix chat; anywhere else the owner gets an
+  // ordinary jury instead of a refusal.
+  const income = (ctx.tenantId !== TID_JURY || ctx.personaId === 2) && (asked !== undefined
+    ? requiresIncomeDiscovery(asked)
+    : params.task_profile === "income-discovery" || requiresIncomeDiscovery(issueText));
+  const needsInvestigation = (incomeRoute: boolean) => asked !== undefined
+    ? incomeRoute || requiresIndependentJury(asked) ||
+      (params.independent_evidence === true && /\b(?:independent|evidence)\b/i.test(asked))
+    : incomeRoute || params.independent_evidence === true || requiresIndependentJury(issueText);
+  let investigate = needsInvestigation(income);
   let collectProposerEvidence: import("../../../moa").MoAOptions["collectProposerEvidence"];
   if (investigate) {
     if (ctx.tenantId !== TID_JURY || !ctx.conversationId || !ctx.personaId) {
@@ -140,29 +161,38 @@ async function juryTriageHandler(
           verdict: "ESCALATE", shouldEscalate: true };
       }
       const { incomeDiscoveryRuntime } = await import("../../../lib/income-discovery-runtime");
-      return incomeDiscoveryRuntime({ request: original, tenantId: ctx.tenantId,
+      const discovery = await incomeDiscoveryRuntime({ request: original, tenantId: ctx.tenantId,
         conversationId: ctx.conversationId, persona });
+      if (discovery) return discovery;
+      // Outside the income bound: continue exactly as a non-income jury call.
+      investigate = needsInvestigation(false);
     }
-    const { executeGuardedTool } = await import("../../../guarded-tool-executor");
-    const { collectJuryEvidence } = await import("../../../lib/jury-evidence");
-    const tenantId = ctx.tenantId;
-    const conversationId = ctx.conversationId;
-    collectProposerEvidence = spec => collectJuryEvidence({
-      seatId: `${spec.providerLane ?? "router"}:${spec.modelId}`, tenantId, conversationId,
-      execute: (name, args) => executeGuardedTool(name, args, {
-        tenantId, conversationId, personaName: persona.name, personaRole: persona.role,
-        invokedVia: "chat_engine", allowedToolNames: ["check_system_status", "sessions_history"],
-      }),
-    });
+    if (investigate) {
+      const { executeGuardedTool } = await import("../../../guarded-tool-executor");
+      const { collectJuryEvidence } = await import("../../../lib/jury-evidence");
+      const tenantId = ctx.tenantId;
+      const conversationId = ctx.conversationId;
+      collectProposerEvidence = spec => collectJuryEvidence({
+        seatId: `${spec.providerLane ?? "router"}:${spec.modelId}`, tenantId, conversationId,
+        execute: (name, args) => executeGuardedTool(name, args, {
+          tenantId, conversationId, personaName: persona.name, personaRole: persona.role,
+          invokedVia: "chat_engine", allowedToolNames: ["check_system_status", "sessions_history"],
+        }),
+      });
+    }
   }
+  const { buildJuryDocuments } = await import("../../../lib/jury-attachments");
+  const attached = await buildJuryDocuments(conversationMessages, ctx.tenantId);
+  const context = (typeof params.context === "string" ? params.context : "") + attached.context;
   const d = await juryTriage({
     issueText,
-    context: typeof params.context === "string" ? params.context : undefined,
+    context: context || undefined,
     tenantId: ctx.tenantId,
     invokedVia: params._invokedVia || "tool",
     // Owner explicit-jury paid override (admin tenant only).
     meteredOverride: ctx.tenantId === TID_JURY,
     collectProposerEvidence,
+    allowAdvisory: true,
   });
   return {
     verdict: d.verdict,
@@ -175,6 +205,7 @@ async function juryTriageHandler(
     aggregatorAnswer: d.aggregatorAnswer,
     totalLatencyMs: d.totalLatencyMs,
     loggedAs: d.loggedAs,
+    ...(attached.documents.length ? { documentsGivenToJurors: attached.documents } : {}),
     typesafeValidation: d.typesafeValidation,
   };
 }

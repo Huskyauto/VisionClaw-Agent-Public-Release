@@ -331,35 +331,36 @@ async function _runDueInner(): Promise<{ fired: number; errors: number }> {
             const ins: any = await ddb.execute(sql`INSERT INTO conversations (title, tenant_id, persona_id) VALUES (${convTitle}, ${r.tenant_id}, ${p.expandViaPersona}) RETURNING id`);
             convId = ins.rows[0].id;
           }
-          let effectivePrompt = p.prompt;
           if (protectedStorefront) {
-            try {
-              const { getChicagoClock } = await import("./lib/storefront-slot-watchdog");
-              const {
-                STOREFRONT_BUILD_INSIGHTS_ROOT_ID,
-                resolveStorefrontDayFolder,
-                buildScopedStorefrontPromptContext,
-              } = await import("./lib/storefront-drive-scope");
-              const chicagoDate = getChicagoClock(now).date;
-              const resolved = await resolveStorefrontDayFolder({
-                chicagoDate,
-                rootFolderId: STOREFRONT_BUILD_INSIGHTS_ROOT_ID,
-                tenantId: r.tenant_id,
-                createIfMissing: true,
-              });
-              effectivePrompt = `${p.prompt}${buildScopedStorefrontPromptContext(resolved)}`;
-            } catch (scopeErr: any) {
-              console.warn(`[recurring] Storefront day-folder pre-resolution failed (continuing with explicit root scope):`, scopeErr?.message || scopeErr);
+            // The model writes; this host files and verifies (storefront-host-filing).
+            const { getChicagoClock } = await import("./lib/storefront-slot-watchdog");
+            const { resolveStorefrontDayFolder, buildScopedStorefrontPromptContext } =
+              await import("./lib/storefront-drive-scope");
+            const filing = await import("./lib/storefront-host-filing");
+            const chicagoDate = getChicagoClock(now).date;
+            const resolved = await resolveStorefrontDayFolder({ chicagoDate, tenantId: r.tenant_id, createIfMissing: true });
+            if (!resolved.ok || !resolved.dayFolderId) {
+              throw new Error(`Storefront day folder unavailable: ${resolved.error || "unknown"}`);
             }
-          }
-          const result: any = await processMessage(convId, effectivePrompt, { tenantId: r.tenant_id, source: "scheduler" });
-          if (protectedStorefront) {
-            if (typeof result?.response !== "string" || !result.response.trim()
-              || result.response.trim() === p.prompt.trim()) {
-              throw new Error("Storefront generation returned no valid result; no delivery was attempted");
-            }
-            messageText = result.response;
+            const receipt = await filing.runStorefrontFiling({
+              stage: filing.stageForJob(r.id),
+              chicagoDate,
+              dayFolderId: resolved.dayFolderId,
+              prompt: `${p.prompt}${buildScopedStorefrontPromptContext(resolved)}`,
+              generate: async prompt => String((await processMessage(convId, prompt, {
+                tenantId: r.tenant_id, source: "scheduler",
+                blockedTools: new Set<string>(filing.STOREFRONT_BLOCKED_TOOLS),
+                // The review gets every source inlined; with tools on it went off
+                // to open Drive itself and never wrote the report.
+                enableTools: filing.stageForJob(r.id) !== "review",
+              }) as any)?.response || ""),
+              deps: filing.driveFilingDeps(r.tenant_id),
+            });
+            // Never a success-shaped delivery: the fallback is on Drive, the run is an error.
+            if (receipt.fallback) throw new Error(`Storefront run did not finish; saved only ${receipt.fileName}`);
+            messageText = filing.receiptMessage(receipt);
           } else {
+            const result: any = await processMessage(convId, p.prompt, { tenantId: r.tenant_id, source: "scheduler" });
             messageText = String(result?.response || result?.message || p.prompt);
           }
         } catch (e) {

@@ -692,8 +692,9 @@ export function AppSidebar() {
         )}
 
         {isAdmin && (
-          <NavSection title="Admin" icon={Shield} defaultOpen={["/heartbeat", "/agentic", "/payments", "/settings", "/compare", "/admin/tools", "/operator"].some(p => location === p)}>
+          <NavSection title="Admin" icon={Shield} defaultOpen={["/heartbeat", "/agentic", "/payments", "/settings", "/compare", "/admin/tools", "/admin/tool-approvals", "/operator"].some(p => location === p)}>
             <NavLink path="/admin/tools" icon={Wrench} label="Admin Tools" />
+            {isPlatformAdmin && <NavLink path="/admin/tool-approvals" icon={Shield} label="Tool Approvals" badge="NEW" />}
             {isPlatformAdmin && <NavLink path="/admin/alert-logs" icon={FileText} label="Alert Logs" badge="NEW" />}
             <NavLink path="/operator" icon={Inbox} label="Operator Inbox & Background Work" badge="Mellum" />
             <NavLink path="/heartbeat" icon={Heart} label="Heartbeat Engine" />

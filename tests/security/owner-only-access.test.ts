@@ -89,3 +89,13 @@ test("MCP settings shell is public but exact management APIs remain owner-gated 
     ["POST", "/api/mcp/servers/7/extra"], ["GET", "/api/mcp/tubealfred/oauth/complete"],
   ]) assert.equal(classifyPrivateRequest(method, path), "closed", `${method} ${path}`);
 });
+
+test("only the two exact owner-key approval routes pass to their own credential check", () => {
+  assert.equal(classifyPrivateRequest("GET", "/api/v1/admin/approvals"), "service");
+  assert.equal(classifyPrivateRequest("POST", "/api/v1/admin/approvals/12/decision"), "service");
+  for (const [method, path] of [
+    ["POST", "/api/v1/admin/approvals"], ["GET", "/api/v1/admin/approvals/12/decision"],
+    ["GET", "/api/v1/admin/approvals/12"], ["POST", "/api/v1/admin/approvals/x/decision"],
+    ["POST", "/api/v1/admin/approvals/12/decision/extra"], ["GET", "/api/v1/admin/opportunity-bank/export"],
+  ]) assert.equal(classifyPrivateRequest(method, path), "owner", `${method} ${path}`);
+});

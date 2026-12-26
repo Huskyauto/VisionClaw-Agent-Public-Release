@@ -256,6 +256,9 @@ export function registerApiV1Routes(app: Express, helpers: ApiV1Helpers) {
         "POST /api/v1/agui/run": "Run an agent turn as an AG-UI protocol SSE stream for third-party frontends (scope: chat)",
         "GET /api/v1/conversations/:id": "Poll a conversation for the latest reply (scope: read or chat)",
         "GET /api/v1/playbooks/:bookId/exports/:exportId/inspection": "Owner credential plus exact per-recipient seven-day grant; limited package hashes/counts/launch blockers only (read or chat). No run/approval/install.",
+        "GET /api/v1/admin/opportunity-bank/export": "Owner key only: every Opportunity Bank record with counts by evidence state (read-only)",
+        "GET /api/v1/admin/approvals": "Owner approval key only: pending spend and full-shell requests",
+        "POST /api/v1/admin/approvals/:id/decision": "Owner approval key only: body {\"approved\": true|false}",
         "GET /api/v1/spark/reports": "Owner-only Muse inbox for pending evidence-backed business-report compilations (scope: read or chat)",
         "GET /api/v1/spark/reports/:id": "Retrieve a tenant/revision-bound report handoff, excluding contact/payment/credential fields (scope: read or chat)",
         "POST /api/v1/spark/reports/:id/reply": "Submit an exact-request/digest structured compilation for further jury review, never customer delivery approval (scope: chat)",
@@ -614,6 +617,28 @@ export function registerApiV1Routes(app: Express, helpers: ApiV1Helpers) {
         uptimeSeconds: Math.floor(process.uptime()),
         timestamp: new Date().toISOString(),
       });
+    },
+  );
+
+  // Owner-only, SELECT-only dump of the whole Opportunity Bank (no catalog
+  // bootstrap, promotion or status change).
+  app.get(
+    "/api/v1/admin/opportunity-bank/export",
+    authMiddleware,
+    requireApiKeyOnly,
+    async (req: Request, res: Response) => {
+      const requestId = newRequestId();
+      const { ADMIN_TENANT_ID } = await import("../auth");
+      const tenantId = getTenantFromRequest(req);
+      if (tenantId !== ADMIN_TENANT_ID) return publicError(res, 403, "Owner access required", requestId);
+      try {
+        const { exportIncomeOpportunities } = await import("../lib/income-opportunities");
+        res.setHeader("Cache-Control", "no-store");
+        return res.json({ ...await exportIncomeOpportunities(tenantId), requestId });
+      } catch (err: any) {
+        console.error(`[api-v1] [${requestId}] opportunity export error:`, err?.message || err);
+        return publicError(res, 500, "Failed to export the opportunity bank", requestId);
+      }
     },
   );
 

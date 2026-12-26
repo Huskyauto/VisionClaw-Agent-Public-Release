@@ -5,7 +5,7 @@ import { CopilotClient } from "@github/copilot-sdk";
 const stopGroup = () => {
   try { process.kill(-process.pid, "SIGKILL"); } catch { process.exit(1); }
 };
-const deadline = setTimeout(stopGroup, 120000);
+const deadline = setTimeout(stopGroup, 225000);
 deadline.unref();
 process.once("disconnect", stopGroup);
 
@@ -28,10 +28,10 @@ process.once("message", async ({ prompt, model }) => {
       systemMessage: { mode: "replace", content: "You are a text-only assistant. Answer the supplied prompt. You have no tools, file access, shell, web access, MCP, or authority to take actions. Never claim that you executed an action." },
       infiniteSessions: { enabled: false }, enableTelemetry: false,
     });
-    const response = await session.sendAndWait({ prompt }, 110000);
+    const response = await session.sendAndWait({ prompt }, 210000);
     const text = response?.data?.content;
     if (typeof text !== "string" || !text.trim()) throw new Error("Empty response");
-    reply = { success: true, text: text.slice(0, 16000), truncated: text.length > 16000, model };
+    reply = { success: true, text: text.slice(0, 32000), truncated: text.length > 32000, model };
   } catch { /* Parent returns an explicit sanitized failure, never a fallback. */ }
   finally {
     await client.forceStop();

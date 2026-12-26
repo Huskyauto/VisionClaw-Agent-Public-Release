@@ -1429,7 +1429,7 @@ export class DatabaseStorage implements IStorage {
       allConversations, allMessages, allPersonas, allMemories,
       allKnowledge, allSettings, allSkills, allDailyNotes,
       allProviderKeys, allTasks, allLogs, allTemplates,
-      allCustomTools, allExperiments, allDeliveryLogs, allFiles,
+      allCustomTools, allExperiments, allDeliveryLogs, allFiles, allTenants,
     ] = await Promise.all([
       db.select().from(conversations).orderBy(desc(conversations.updatedAt)),
       db.select().from(messages).orderBy(messages.createdAt),
@@ -1446,7 +1446,14 @@ export class DatabaseStorage implements IStorage {
       db.select().from(customTools),
       db.select().from(experiments),
       db.select().from(deliveryLogs).orderBy(desc(deliveryLogs.createdAt)).limit(200),
-      db.select({ id: fileStorage.id, filename: fileStorage.filename, mimeType: fileStorage.mimeType, size: fileStorage.size, createdAt: fileStorage.createdAt }).from(fileStorage),
+      // Every column except the file bytes, so the rows can be re-inserted.
+      db.select({
+        id: fileStorage.id, filename: fileStorage.filename, originalName: fileStorage.originalName,
+        mimeType: fileStorage.mimeType, size: fileStorage.size, storageKey: fileStorage.storageKey,
+        driveUrl: fileStorage.driveUrl, tenantId: fileStorage.tenantId, isPublic: fileStorage.isPublic,
+        createdAt: fileStorage.createdAt,
+      }).from(fileStorage),
+      db.select().from(tenants).orderBy(tenants.id),
     ]);
 
     const settingsObj = allSettings[0] || null;
@@ -1474,7 +1481,15 @@ export class DatabaseStorage implements IStorage {
         experiments: allExperiments.length,
         deliveryLogs: allDeliveryLogs.length,
         files: allFiles.length,
+        tenants: allTenants.length,
       },
+      // Credentials and access tokens are never written to a backup.
+      tenants: allTenants.map(t => ({
+        ...t,
+        passwordHash: null, stripeBYOKSecretKey: null, stripeBYOKPublishableKey: null,
+        coinbaseCommerceApiKey: null, coinbaseCdpApiKeyId: null, coinbaseCdpApiKeySecret: null,
+        coinbaseCommerceWebhookSecret: null, publicChatToken: null,
+      })),
       conversations: allConversations,
       messages: allMessages,
       personas: allPersonas,

@@ -1,7 +1,7 @@
 import facts from "../../../docs/release-facts.json";
 
-export const CURRENT_SOURCE_RELEASE = "R140+sec";
-export const SOURCE_UPDATE_SUMMARY = `${CURRENT_SOURCE_RELEASE} — December 21, 2026 source update: Claude Opus 5.6 standing jury & Sonnet 5.6 reasoning (keeping GPT-6 Luna as main workhorse), owner-controlled GPT-6.3 & consequential-action checkpoints, Meta AI Glasses Companion App v3, Daily AI Insights / Storefront Build Insights, and cross-app security hardening.`;
+export const CURRENT_SOURCE_RELEASE = "R141";
+export const SOURCE_UPDATE_SUMMARY = `${CURRENT_SOURCE_RELEASE} — December 26, 2026 source update: a more reliable Built With Bob weekly recap with a Friday readiness email, spend-only approval for the owner, a task ledger with verified filing, Felix access to Agent Hub, and an owner jury on direct company APIs.`;
 export const DEVELOPMENT_PLATFORM_SUMMARY =
   `${facts.metrics.registeredTools} total registered tools; ` +
   `${facts.metrics.declaredTables} declared / ${facts.metrics.liveTables} live development tables; ` +
@@ -12,6 +12,7 @@ export const DEVELOPMENT_PLATFORM_SUMMARY =
 export const CURRENT_PLATFORM_DESCRIPTION =
   `${SOURCE_UPDATE_SUMMARY} ${DEVELOPMENT_PLATFORM_SUMMARY} ` +
   "Scoped evidence is not whole-platform certification. " +
+  "December 26 changes: approval is required for owner spending, full shell, outbound email and approval-rule changes; unapproved shell commands are read-only. " +
   "December 21 cross-app review closed 2 HIGH, 3 MEDIUM, and 1 LOW findings: required explicit owner tenant identity on metered Claude Sonnet 5.6 reasoning (closing an undefined-tenant bypass), counted metered Direct Anthropic jury calls against the shared Anthropic daily breaker (llm.anthropic), fixed Test All Keys Anthropic DB-key decryption and explicit validation while removing a dead 502 retry loop, hardened consequential-action checkpoints to fail closed on budget-lookup errors and frame untrusted tool arguments against prompt injection, retained conservative post-dispatch spend on failed Daily AI Insights Luna fallback calls without burning the daily attempt on pre-dispatch skips, and scrubbed API key query parameters from Android companion WebSocket error messages. " +
   "December 9 cross-app review hardened tenant Drive share/info/status access, admin-only global screenshots, Playbook Builder link validation and UI state, Playbook/Legion timeout rejection handling, CheaperInference overrun accounting, outreach tenant-context precedence, Drive upload deadline state preservation, and owner spend-notice SQL normalization. " +
   "Owner Playbook Builder (/admin/playbook-builder) provides private drafts, reviewed synthetic suites, retained run evidence, exact correction approvals, private exports and inspection tools without global skill activation. " +

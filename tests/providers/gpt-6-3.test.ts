@@ -26,7 +26,7 @@ test("GPT-6.3 Astra is a budgeted owner choice, not a recoverable paid default",
   assert.equal(getMaxOutputTokens(ASTRA_63), 128000);
   assert.equal(estimateCostUsd(ASTRA_63, 100000, 100000), 4.8);
   assert.equal(estimateCostUsd(ASTRA_63, 300000, 100000), 10.8);
-  assert.deepEqual(paidStreamRecoveryPolicy(ASTRA_63, 100), { creationTimeoutMs: 185_000, allowRecovery: false });
+  assert.deepEqual(paidStreamRecoveryPolicy(ASTRA_63, 100), { creationTimeoutMs: 305_000, allowRecovery: false });
   // Owner-authorized standing frontier jury seat 2 (Bob 2026-12-21): gpt-6.3-astra
   // is present in data/model-tiers.json under the owner-only openai-api jury lane.
   assert.equal(readFileSync("data/model-tiers.json", "utf8").includes(ASTRA_63), true);
@@ -72,7 +72,13 @@ test("verified owner gets an exact chat-only client; denied, foreign, disabled a
   const disabled = process.env.OPENAI_GPT_63_DISABLED;
   process.env.OPENAI_API_KEY = "sk-fake-no-network";
   delete process.env.OPENAI_GPT_63_DISABLED;
+  const unlimited = process.env.OWNER_UNLIMITED_MODE;
   try {
+    // Unlimited mode opens this to the owner tenant only.
+    process.env.OWNER_UNLIMITED_MODE = "1";
+    assert.equal((await getClientForModel(ASTRA_63, 1, {})).actualModelId, ASTRA_63);
+    await assert.rejects(() => getClientForModel(ASTRA_63, 2, {}), /explicit owner selection/);
+    delete process.env.OWNER_UNLIMITED_MODE;
     for (const options of [
       {}, { ...grants, costExemptLane: true }, { ...grants, forbidMeteredFallback: true },
       { ...grants, providerLane: "openai-api" as const }, { ...grants, allowMeteredFallback: false },
@@ -92,7 +98,8 @@ test("verified owner gets an exact chat-only client; denied, foreign, disabled a
     await assert.rejects(() => withTenantContext({ tenantId: 1, source: "explicit" },
       () => selected.client.chat.completions.create(request(ASTRA_63) as any) as any), /enabled direct OpenAI/);
   } finally {
-    for (const [name, value] of [["OPENAI_API_KEY", key], ["OPENAI_GPT_63_DISABLED", disabled]] as const) {
+    for (const [name, value] of [["OPENAI_API_KEY", key], ["OPENAI_GPT_63_DISABLED", disabled],
+      ["OWNER_UNLIMITED_MODE", unlimited]] as const) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }

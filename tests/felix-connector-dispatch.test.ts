@@ -37,3 +37,9 @@ test("owner-authorized delegated work enables normal tools without forging actio
   assert.equal(options.ownerChannel,undefined);
   assert.equal(options.messagingOnly,undefined);
 });
+test("the human-approval route is set by the engine only for Felix's own API turn", () => {
+  const engine = readFileSync("server/chat-engine.ts", "utf8");
+  const marker = engine.slice(engine.indexOf("const humanApprovalRoute ="), engine.indexOf("// R58 (Apr 22 2026): Dormancy nudge"));
+  for (const bound of ['opts?.source === "api-v1"', "!opts?.isDelegation", "(opts?.depth ?? 0) === 0", "persona?.id === 2", "ADMIN_TENANT_ID"])
+    assert.ok(marker.includes(bound), bound);
+});

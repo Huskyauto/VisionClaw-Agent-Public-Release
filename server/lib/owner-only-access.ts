@@ -68,6 +68,9 @@ export function classifyPrivateRequest(method: string, rawUrl: string): Access {
   if (method === "POST" && path === "/api/auth/login") return "public";
   if ((read && SERVICE_GET.has(path)) || (method === "POST" && SERVICE_POST.has(path))) return "service";
   if (method === "POST" && /^\/api\/admin\/archive-rescue\/orders\/[^/]+\/status$/.test(path)) return "service";
+  // Exact routes only: each requires the dedicated OWNER_APPROVAL_KEY itself.
+  if ((read && path === "/api/v1/admin/approvals")
+    || (method === "POST" && /^\/api\/v1\/admin\/approvals\/[1-9]\d*\/decision$/.test(path))) return "service";
   if (path === "/internal/workspace-verifier" || path.startsWith("/internal/workspace-verifier/")) return "service";
   if (path === "/api" || path.startsWith("/api/") || path === "/mcp"
     || path === "/v1" || path.startsWith("/v1/")

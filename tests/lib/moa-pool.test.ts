@@ -37,9 +37,9 @@ function readOverride(): { frontier: string[]; mundane: string[] } | null {
 }
 
 const HARDCODED_FRONTIER = [
-  "openference/deepseek-v4-pro",
-  "gpt-5.4",
-  "claude-sonnet-5-5",
+  "gpt-6.3-astra",
+  "claude-opus-5-6",
+  "google/gemini-4-neon",
 ];
 
 const EXPECTED_CHEAP_WORKERS = [
@@ -119,9 +119,9 @@ function frontierFixture(override?: unknown): { ids: string[]; specs: Array<{ mo
 
 test("frontier falls back with missing or malformed concrete-lane metadata", () => {
   const expected = [
-    { modelId: HARDCODED_FRONTIER[0], providerLane: "openference" },
-    { modelId: HARDCODED_FRONTIER[1], providerLane: "openai-api" },
-    { modelId: HARDCODED_FRONTIER[2], providerLane: "anthropic-api" },
+    { modelId: HARDCODED_FRONTIER[0], providerLane: "openai-api" },
+    { modelId: HARDCODED_FRONTIER[1], providerLane: "anthropic-api" },
+    { modelId: HARDCODED_FRONTIER[2], providerLane: "openrouter" },
   ];
   const assertFallback = (fixture: ReturnType<typeof frontierFixture>) => {
     assert.deepEqual(fixture.ids, HARDCODED_FRONTIER);
@@ -140,18 +140,20 @@ test("frontier falls back with missing or malformed concrete-lane metadata", () 
 
 test("frontier honors a validated independent-lane override without reducing quorum", () => {
   const frontierLanes = [
-    { modelId: HARDCODED_FRONTIER[0], providerLane: "openference" },
+    { modelId: "openference/deepseek-v4-pro", providerLane: "openference" },
     // Use actual supported Profundo/CLI input IDs, not the newer normalized
     // fallback aliases, which are deliberately absent from Profundo's map.
     { modelId: "gpt-5.6-sol", providerLane: "profundo" },
     { modelId: "claude-sonnet-5", providerLane: "claude-runner" },
   ];
   const result = frontierFixture({ frontier: frontierLanes.map(s => s.modelId), mundane: [], frontierLanes });
-  assert.deepEqual(result.ids, [HARDCODED_FRONTIER[0], "gpt-5.4", "claude-sonnet-5"]);
+  // Retired stored seats are upgraded: DeepSeek to Gemini, Profundo to Astra.
+  assert.deepEqual(result.ids, ["google/gemini-4-neon", "gpt-6.3-astra", "claude-sonnet-5"]);
   // The disabled Profundo seat is normalized, while the explicit Claude CLI
   // lane proves we honored the override rather than using fallback API seats.
   assert.deepEqual(result.specs.map(s => ({ modelId: s.modelId, providerLane: s.providerLane })), [
-    frontierLanes[0], { modelId: "gpt-5.4", providerLane: "openai-api" }, frontierLanes[2],
+    { modelId: "google/gemini-4-neon", providerLane: "openrouter" },
+    { modelId: "gpt-6.3-astra", providerLane: "openai-api" }, frontierLanes[2],
   ]);
   assert.equal(new Set(result.specs.map(s => s.providerLane)).size, 3);
 });
@@ -188,7 +190,7 @@ test("premium returns the FIXED cheap-frontier trio, immune to the tier-override
 
 test("polarity uses the current Sonnet seat for the systems evaluator", () => {
   const ids = resolveProposerPool("polarity");
-  const modelId = "claude-sonnet-5-5";
+  const modelId = "claude-sonnet-5-6";
   assert.equal(ids[ids.length - 1], modelId);
   assert.ok(!ids.includes("gemini-2.5-flash"));
   assert.ok(!ids.includes("gemini-3.5-flash"));

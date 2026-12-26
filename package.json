@@ -1,6 +1,6 @@
 {
   "name": "visionclaw-agent",
-  "version": "140.0.0-sec",
+  "version": "141.0.0",
   "type": "module",
   "license": "MIT",
   "engines": {

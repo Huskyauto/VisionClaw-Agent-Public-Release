@@ -1,8 +1,8 @@
-import type { MoAOptions, MoAResult, ProposerResult } from "../moa";
-import { callProposer, resolveProposerSpecs } from "../moa";
+import type { MoAOptions, MoAResult, ProposerCallSpec, ProposerResult } from "../moa";
+import { callProposer, JURY_DIRECT_LANES } from "../moa";
+import { currentTenantId, withTenantContext } from "./tenant-context";
 import { providerLaneCanServeModel, providerLaneLocallyReady } from "../providers";
 import { collectReportBallots, type ReportAttemptEvent } from "./report-ballot-collector";
-import { JURY_BACKUPS } from "./subscription-jury-recovery";
 import { juryEvidencePrompt } from "./jury-evidence";
 import { parseReportVote } from "./report-vote-contract";
 import { reportBallotHasEvidence, type ReportJuryBinding } from "./jury-package";
@@ -35,7 +35,7 @@ export function validReportBallot(result: ProposerResult, binding: ReportJuryBin
       unknowns: parsed.unknowns, ok: true }, binding);
 }
 
-/** No generic synthesis, advisory inference, unpinned routing or paid fallback.
+/** No generic synthesis, advisory inference or unpinned routing.
  * Existing paid-batch reviews keep their separately reserved execution path. */
 export async function runReportBallots(options: MoAOptions, binding: ReportJuryBinding, audit: {
   record(event: ReportAttemptEvent): Promise<void>;
@@ -43,22 +43,17 @@ export async function runReportBallots(options: MoAOptions, binding: ReportJuryB
   signal?: AbortSignal;
   budgetMs?: number;
 }): Promise<MoAResult> {
+  if (options.tenantId === 1 && currentTenantId() === null) {
+    // The direct OpenAI adapter needs the owner tenant in background jobs.
+    return withTenantContext({ tenantId: 1, source: "background-job" }, () => runReportBallots(options, binding, audit));
+  }
   if (options.tenantId !== 1 || binding.tenantId !== options.tenantId ||
       options.invokedVia !== "business-report-evidence-review" || !options.collectProposerEvidence) {
     throw new Error("Report ballot runner requires owner-bound evidence");
   }
-  const allowed = new Set(["profundo", "claude-runner", "standard-compute", "openference", "replit"]);
-  const eligibleCandidates = [...resolveProposerSpecs("frontier", undefined, options.tenantId), ...JURY_BACKUPS]
-    .filter(spec => !!spec.providerLane && allowed.has(spec.providerLane));
-  // Prefer a different authorized lane before another model on an already
-  // attempted account. This is an ordering preference, not an identity claim.
-  const lanes = new Set<string>();
-  const firstRoutes = eligibleCandidates.filter(spec => {
-    if (lanes.has(spec.providerLane!)) return false;
-    lanes.add(spec.providerLane!);
-    return true;
-  });
-  const candidates = [...firstRoutes, ...eligibleCandidates.filter(spec => !firstRoutes.includes(spec))];
+  // The owner's direct company lanes, one seat each, under the owner jury's
+  // scoped API grant and daily reservation. No reseller substitutes.
+  const candidates = JURY_DIRECT_LANES.map((spec): ProposerCallSpec => ({ ...spec }));
   const result = await collectReportBallots({
     candidates, signal: audit.signal, record: audit.record, budgetMs: audit.budgetMs,
     eligible: spec => !!spec.providerLane && providerLaneCanServeModel(spec.providerLane, spec.modelId) &&
@@ -75,7 +70,7 @@ export async function runReportBallots(options: MoAOptions, binding: ReportJuryB
             !spec.providerLane || !providerLaneLocallyReady(spec.providerLane)) {
           throw new Error("Report dispatch stopped");
         }
-      } }, options.question + juryEvidencePrompt(evidence, "report-json"), options.tenantId, false);
+      } }, options.question + juryEvidencePrompt(evidence, "report-json"), options.tenantId, true);
       return { ...value, evidence };
     },
   });

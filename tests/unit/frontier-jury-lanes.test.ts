@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import {
   assertExactAggregatorRoute,
   buildAggregatorPrompt,
+  rejectCutOffSeat,
   _classifyJuryFailure,
   _selectJuryLaneReplacement,
   resolveProposerSpecs,
@@ -16,6 +17,7 @@ import {
   shouldUseJuryProviderMarker,
   shouldRetryAggregatorOnFallback,
   validateFrontierLanes,
+  JURY_DIRECT_LANES,
   withTimeout,
   proposerTokenBudget,
 } from "../../server/moa";
@@ -31,41 +33,42 @@ import {
   wrapClaudeRunnerPacing,
 } from "../../server/providers";
 import { ADMIN_TENANT_ID } from "../../server/auth";
+import { juryTriage } from "../../server/lib/jury-triage";
 
 test("Profundo default jurors retain generation headroom without overriding explicit budgets", () => {
   assert.equal(proposerTokenBudget({ modelId: "gpt-5.6-sol", providerLane: "profundo" }), 4096);
   assert.equal(proposerTokenBudget({ modelId: "claude-sonnet-5", providerLane: "profundo" }), 4096);
-  assert.equal(proposerTokenBudget({ modelId: "gpt-5.4", providerLane: "openai-api" }), 1500);
+  assert.equal(proposerTokenBudget({ modelId: "gpt-5.4", providerLane: "openai-api" }), 4096);
+  assert.equal(proposerTokenBudget({ modelId: "gpt-6.3-astra", providerLane: "openai-api" }), 16384);
+  assert.equal(proposerTokenBudget({ modelId: "claude-opus-5-6", providerLane: "anthropic-api" }), 16384);
+  assert.equal(proposerTokenBudget({ modelId: "google/gemini-4-neon", providerLane: "openrouter" }), 16384);
   assert.equal(proposerTokenBudget({ modelId: "gpt-5.6-sol", providerLane: "profundo", maxTokens: 220 }), 220);
 });
 
-test("owner default jury prefers subscription models but preserves explicit pins and other tenants", () => {
+test("owner default jury uses the direct company lanes and preserves explicit pins and other tenants", () => {
   const previous = process.env.PROFUNDO_ENABLED;
   process.env.PROFUNDO_ENABLED = "1";
   try {
     assert.deepEqual(resolveProposerSpecs("frontier", undefined, ADMIN_TENANT_ID).map(s => s.modelId),
-      ["gpt-5.6-sol", "claude-sonnet-5", "moonshotai/kimi-k3"]);
-    assert.ok(resolveProposerSpecs(undefined, undefined, ADMIN_TENANT_ID).every(s => s.providerLane === "profundo"));
+      ["gpt-6.3-astra", "claude-opus-5-6", "grok-4.7"]);
+    assert.ok(resolveProposerSpecs(undefined, undefined, ADMIN_TENANT_ID).every(s => s.providerLane !== "profundo"));
     assert.equal(resolveProposerSpecs("frontier", ["gpt-5.4"], ADMIN_TENANT_ID)[0].providerLane, "openai-api");
-    assert.equal(resolveProposerSpecs("frontier", undefined, ADMIN_TENANT_ID + 1)[0].providerLane, "openference");
+    assert.equal(resolveProposerSpecs("frontier", undefined, ADMIN_TENANT_ID + 1)[0].providerLane, "openai-api");
     process.env.PROFUNDO_ENABLED = "0";
-    assert.equal(resolveProposerSpecs("frontier", undefined, ADMIN_TENANT_ID)[0].providerLane, "openference");
+    assert.equal(resolveProposerSpecs("frontier", undefined, ADMIN_TENANT_ID)[0].providerLane, "openai-api");
   } finally {
     if (previous === undefined) delete process.env.PROFUNDO_ENABLED;
     else process.env.PROFUNDO_ENABLED = previous;
   }
 });
 
-test("enabled subscription juries pin explicitly requested Profundo models before free diversification", () => {
+test("an enabled Profundo subscription never pins a jury seat", () => {
   const previous = process.env.PROFUNDO_ENABLED;
   process.env.PROFUNDO_ENABLED = "1";
   try {
-    const specs = resolveProposerSpecs(undefined, ["gpt-5.6-sol", "claude-sonnet-5", "moonshotai/kimi-k3"]);
-    assert.deepEqual(specs.map(s => [s.modelId, s.providerLane]), [
-      ["gpt-5.6-sol", "profundo"], ["claude-sonnet-5", "profundo"], ["moonshotai/kimi-k3", "profundo"],
-    ]);
-    assert.deepEqual(resolveProposerSpecs(undefined, ["gpt-5.4"]).map(s => [s.modelId, s.providerLane]),
-      [["gpt-5.4", "openai-api"]], "an explicit newer-model contract must not silently change to Sol");
+    const specs = resolveProposerSpecs(undefined, ["gpt-5.6-sol", "claude-sonnet-5", "moonshotai/kimi-k3", "gpt-5.4"]);
+    assert.ok(specs.every(s => s.providerLane !== "profundo"));
+    assert.equal(specs[3].providerLane, "openai-api");
   } finally {
     if (previous === undefined) delete process.env.PROFUNDO_ENABLED;
     else process.env.PROFUNDO_ENABLED = previous;
@@ -78,9 +81,9 @@ test("the default frontier jury assigns its three seats to independent provider 
   assert.deepEqual(
     specs.map(({ modelId, providerLane }) => ({ modelId, providerLane })),
     [
-      { modelId: "openference/deepseek-v4-pro", providerLane: "openference" },
       { modelId: "gpt-6.3-astra", providerLane: "openai-api" },
       { modelId: "claude-opus-5-6", providerLane: "anthropic-api" },
+      { modelId: "google/gemini-4-neon", providerLane: "openrouter" },
     ],
   );
   assert.equal(new Set(specs.map((spec) => spec.providerLane)).size, 3);
@@ -104,10 +107,10 @@ test("an unavailable subscription aggregator selects exact Opus on the ready fla
   assert.deepEqual(defaultAggregatorSpecForTenant(ADMIN_TENANT_ID, () => false), {
     modelId: "openference/deepseek-v4-pro", providerLane: "openference",
   });
-  assert.equal(proposerTimeoutForLane("profundo"), 90_000);
-  assert.equal(proposerTimeoutForLane("anthropic-api"), 45_000);
-  assert.equal(aggregatorTimeoutForLane("profundo"), 90_000);
-  assert.equal(aggregatorTimeoutForLane("openference"), 60_000);
+  assert.equal(proposerTimeoutForLane("profundo"), 120_000);
+  assert.equal(proposerTimeoutForLane("anthropic-api"), 180_000);
+  assert.equal(aggregatorTimeoutForLane("profundo"), 120_000);
+  assert.equal(aggregatorTimeoutForLane("openference"), 120_000);
 });
 
 test("failed aggregation stays escalated in durable evidence even without embeddings", () => {
@@ -209,15 +212,15 @@ test("metered jury recovery uses distinct owner-funded lanes after all flat lane
     occupiedLanes: attempted,
     allowMetered: true,
   });
-  assert.deepEqual(first, { modelId: "z-ai/glm-5.4", providerLane: "zai" });
+  assert.deepEqual(first, { modelId: "google/gemini-4-neon", providerLane: "openrouter" });
 
-  attempted.add("zai");
+  attempted.add("openrouter");
   const second = _selectJuryLaneReplacement({
     failed: { modelId: "gpt-5.6-sol", providerLane: "profundo" },
     occupiedLanes: attempted,
     allowMetered: true,
   });
-  assert.deepEqual(second, { modelId: "google/gemini-3.8-flash", providerLane: "openrouter" });
+  assert.deepEqual(second, { modelId: "z-ai/glm-5.4", providerLane: "zai" });
 });
 
 test("an unavailable pinned bridge is eligible for jury recovery", () => {
@@ -504,4 +507,35 @@ test("dedicated flat and subscription seats persist zero marginal ledger cost", 
   assert.equal(isJuryCostExempt(undefined), false, "generic metered jury calls must retain the normal breaker");
   assert.equal(shouldUseJuryProviderMarker("openference"), true);
   assert.equal(shouldUseJuryProviderMarker(undefined), false);
+});
+test("a cut-off juror answer is not a ballot, a finished one is", () => {
+  const seat = { modelId: "google/gemini-4-neon", provider: "openrouter", ok: true, answer: "partial", latencyMs: 1 };
+  const cut = rejectCutOffSeat({ ...seat, finishReason: "length" });
+  assert.equal(cut.ok, false);
+  assert.equal(cut.answer, "partial");
+  assert.equal(rejectCutOffSeat({ ...seat, finishReason: "max_tokens" }).ok, false);
+  assert.equal(rejectCutOffSeat({ ...seat, finishReason: "stop" }).ok, true);
+});
+
+test("the synthesizer reads the end of a long juror answer", () => {
+  const prompt = buildAggregatorPrompt("q", [{ modelId: "m", provider: "p", ok: true, latencyMs: 1,
+    answer: "start " + "x".repeat(15000) + " FINAL-RECOMMENDATION" }]);
+  assert.match(prompt, /FINAL-RECOMMENDATION/);
+});
+
+test("the direct jury is three company APIs and no reseller lane", () => {
+  assert.deepEqual(JURY_DIRECT_LANES.map(s => [s.providerLane, s.modelId]), [
+    ["openai-api", "gpt-6.3-astra"], ["anthropic-api", "claude-opus-5-6"], ["xai", "grok-4.7"],
+  ]);
+});
+
+test("jury triage asks for the direct jury, report reviews do not", async () => {
+  const seen: any[] = [];
+  const fake = async (options: any) => { seen.push(options); throw new Error("captured"); };
+  for (const invokedVia of ["tool", "business-report-evidence-review"]) {
+    await juryTriage({ tenantId: ADMIN_TENANT_ID, invokedVia, issueText: "Is this direct-lane routing check long enough?",
+      _executeMoAFn: fake as any }).catch(() => {});
+  }
+  assert.equal(seen[0].directJury, true);
+  assert.equal(seen[1]?.directJury, undefined);
 });

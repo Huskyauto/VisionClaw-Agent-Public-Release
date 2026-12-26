@@ -21,7 +21,7 @@
  * (mirrors jury-triage.ts hardening). The jury vote is the safety gate, but the
  * caller still re-sanitizes + byte-caps before promoting into `skills`.
  */
-import { executeMoA, resolveProposerPool } from "../moa";
+import { executeMoA } from "../moa";
 
 export type SkillVote = "BUILD" | "REJECT" | "ABSTAIN";
 export type SkillJuryDecision = "build" | "reject" | "escalate";
@@ -192,24 +192,15 @@ export async function jurySkillBuild(opts: SkillJuryOptions): Promise<SkillJuryR
     Math.max(0, Math.min(100, Math.round(typeof opts.confidence === "number" ? opts.confidence : 70))),
   );
 
-  // Pin the jury to EXACTLY the top-3 frontier LLMs so it is always a clean
-  // "2 of 3" panel. `resolveProposerPool("frontier")` returns the live
-  // top-ranked frontier set (override-aware, weekly Artificial-Analysis-driven
-  // via the Model Tier Refresh; falls back to the hardcoded FRONTIER_PROPOSERS
-  // — always >= quorum). The pool itself can carry MORE than 3 entries once the
-  // ranking auto-adopt grows it, so we cap at 3 here: the doctrine (and Bob's
-  // explicit instruction) is a 3-judge jury where 2-of-3 BUILD ships the skill.
-  // Passing `proposerIds` also wins over `pool` and keeps the panel from being
-  // ballooned by dissent steelmen (dissentQuota is off here regardless).
-  const juryIds = resolveProposerPool("frontier").slice(0, 3);
+  // The shared direct jury: three company APIs, one vote each, 2-of-3 BUILD.
   let r: any;
   try {
     r = await executeMoA({
       question,
       tenantId: opts.tenantId,
       invokedVia: "jury-skill-build",
-      proposerIds: juryIds,
       pool: "frontier",
+      directJury: true,
     });
   } catch (e: any) {
     // Jury infrastructure failure ⇒ ESCALATE (fail toward a human, never

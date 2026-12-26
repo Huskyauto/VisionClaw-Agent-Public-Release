@@ -29,7 +29,7 @@ export const STOREFRONT_CONTRIBUTOR_SLOTS: readonly ContributorSlotSpec[] = [
     deadlineMinutesCT: 7 * 60 + 5, // 7:05 AM America/Chicago (5-min grace past 7:00 AM)
     matchesSubmissionName: (name, date) => {
       const lower = name.toLowerCase();
-      return lower.includes(date) && lower.includes("felix") && !lower.includes("no-submission");
+      return lower.includes(date) && lower.includes("felix") && !lower.includes("no-submission") && !lower.includes("fallback");
     },
     placeholderFileName: (date) => `${date}-felix-no-submission.md`,
   },

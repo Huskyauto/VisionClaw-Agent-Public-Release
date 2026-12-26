@@ -8,7 +8,7 @@ test("Copilot refuses missing or customer identity before accepting a prompt", (
     assert.throws(() => validateCopilotRequest({ tenantId, prompt: "Hello" }, 1), /owner/);
   }
   assert.deepEqual(validateCopilotRequest({ tenantId: 1, prompt: "Hello" }, 1),
-    { prompt: "Hello", model: "gpt-5.4-mini" });
+    { prompt: "Hello", model: "claude-sonnet-5" });
 });
 
 test("Copilot consent uses only explicit owner requests, not discussion or negated requests", () => {
@@ -39,10 +39,10 @@ test("Copilot tool ignores caller identity fields and refuses untrusted dispatch
 });
 
 test("Copilot rejects invalid prompts and unknown models without coercing caller objects", () => {
-  for (const prompt of [undefined, 1, {}, "", " ", "x".repeat(12001)]) {
+  for (const prompt of [undefined, 1, {}, "", " ", "x".repeat(40001)]) {
     assert.throws(() => validateCopilotRequest({ tenantId: 1, prompt }, 1), /prompt/);
   }
-  for (const model of [null, 1, {}, "auto", "gpt-6-luna"]) {
+  for (const model of [null, 1, {}, "auto", "gpt-5.4-mini"]) {
     assert.throws(() => validateCopilotRequest({ tenantId: 1, prompt: "Hi", model }, 1), /model/);
   }
 });

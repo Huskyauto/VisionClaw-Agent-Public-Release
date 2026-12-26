@@ -60,7 +60,12 @@ async function fileHandler(params: Record<string, any>, ctx: ToolContext): Promi
   if (ctx.tenantId !== ownerTenantId()) return { error: "Opportunity Bank is owner-only" };
   if (process.env.INCOME_OPPORTUNITY_FILING_ENABLED === "0") return { error: "Opportunity filing is disabled" };
   const { fileIncomeOpportunitySchema } = await import("@shared/schema");
-  const parsed = fileIncomeOpportunitySchema.safeParse(params);
+  // Only the documented fields reach the strict schema. Platform bookkeeping and
+  // any other extra key are dropped rather than failing the whole filing.
+  const fields = Object.fromEntries(Object.keys(opportunityBankFileDefinition.function.parameters.properties ?? {})
+    .filter((key) => Object.prototype.hasOwnProperty.call(params, key))
+    .map((key) => [key, params[key]]));
+  const parsed = fileIncomeOpportunitySchema.safeParse(fields);
   if (!parsed.success) return { error: "Invalid opportunity fields", details: parsed.error.flatten() };
   try {
     const { fileIncomeOpportunity } = await import("../../../lib/income-opportunities");

@@ -18,6 +18,7 @@ const MODEL_COST_PER_1K: Record<string, { in: number; out: number }> = {
   // OpenRouter live catalog, 2026-10-15. Report reservations use the higher
   // post-intro $4/$20/M ceiling, NOT this $2/$10/M usage estimate.
   "google/gemini-4-argon": { in: 0.002, out: 0.010 },
+  "google/gemini-4-neon": { in: 0.003, out: 0.015 },
   "gpt-5.1": { in: 0.00125, out: 0.010 },
   "gpt-5.4": { in: 0.0025, out: 0.015 },
   // Platform default since the Sol migration. Keep this verified OpenRouter rate
@@ -282,8 +283,14 @@ export function __resetAnthropicDailySpendForTest(): void {
   _anthropicSpendDayKey = _dayKeyUTC();
   _anthropicSpendUsdToday = 0;
 }
+export function isOwnerUnlimitedMode(): boolean {
+  return process.env.OWNER_UNLIMITED_MODE === "1";
+}
 export function meteredAnthropicCeiling(): { exceeded: boolean; spent: number; ceiling: number } {
   _rollDay();
+  if (isOwnerUnlimitedMode()) {
+    return { exceeded: false, spent: _anthropicSpendUsdToday, ceiling: 100_000 };
+  }
   return {
     exceeded: _anthropicSpendUsdToday >= ANTHROPIC_DAILY_CEILING_USD,
     spent: _anthropicSpendUsdToday,
@@ -317,6 +324,9 @@ export function ownerJuryMeteredEnabled(): boolean {
 }
 export function ownerJuryCeiling(): { exceeded: boolean; spent: number; ceiling: number } {
   _rollOwnerJuryDay();
+  if (isOwnerUnlimitedMode()) {
+    return { exceeded: false, spent: _ownerJurySpendUsdToday, ceiling: 100_000 };
+  }
   return {
     exceeded: _ownerJurySpendUsdToday >= OWNER_JURY_DAILY_CEILING_USD,
     spent: _ownerJurySpendUsdToday,

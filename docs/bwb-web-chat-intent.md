@@ -27,37 +27,20 @@ the existing topic match, before persona lookup, policy checks, window/fact
 extraction, launch claiming or tool dispatch. Admission is deterministic and
 local; it cannot purchase a model judgment.
 
-## Bounded command contract
+## Command contract (relaxed December 26, owner ruling)
 
-The shortcut accepts direct requests such as:
+The owner is the only user and his saved prompt was being rejected. The message
+must still open with a request to build the weekly recap, for example
+`Build this week's Built With Bob weekly recap.` Anything after that is accepted
+except an explicit call-off ("don't run it", "cancel this", "discussion only"),
+a resume/job-id request, or a follow-up question. Messages that only mention the
+recap (maintenance, diagnostics, reports) still fall through to ordinary chat.
 
-- `Build this week’s Built With Bob weekly recap.`
-- `Please make the BWB weekly recap.`
-- `Can you create this week's Built With Bob recap?`
-- `Produce the weekly recap for Built With Bob.`
+A recap handed to Felix by another agent now receives `bwb_weekly_build` when
+the delegated instructions open the same way.
 
-It allows bounded ISO date windows, labeled current/lost/start weight facts
-(including decimals), the canonical weekly builder/GitHub farm, and the owner's
-Drive daily clips. The existing supplied window and weight extraction and
-semantic launch key are unchanged.
-
-Quoted examples, code, diagnostics, maintenance, preservation, cancellation,
-negation, conditional/delayed requests and discussion-only/mixed prose cannot
-authorize the shortcut. An imperative prefix is insufficient: remaining text
-must consist only of recognized source/date/fact fields. The historical
-`don't hand-write it` source constraint is supported, not treated as permission
-to ignore other negations.
-
-Unrecognized or elaborate requests fall through to ordinary chat, **not** to a
-different automatic paid route and not to a silent creation fallback. This is
-intentionally conservative; it is not a general natural-language intent model.
-The later model/tool path is outside this shortcut's guarantee.
-
-Owner authorization, tenant 1, verified Felix identity, tool policy, ordinary
-executor/budget gates, launch-key reuse and durable job acknowledgement remain
-in place. Topic-only pipeline guards remain broad rather than being weakened
-to accept only imperative phrasing. No tool schema, persona tool access, model
-provider, paid cap or recap artifact/checkpoint contract changed.
+Owner authorization, tenant 1, verified Felix identity, tool policy, budget
+gates, launch-key reuse and approval-first publishing are unchanged.
 
 ## Offline evidence and reproduction
 

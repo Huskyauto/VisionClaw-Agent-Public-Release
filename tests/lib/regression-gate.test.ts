@@ -40,7 +40,7 @@ function copyIntoScratch(scratchRoot: string, relPaths: readonly string[]): void
 test("verdict logic passes on PASS + BASELINE only and fails with exact count on any FAIL", () => {
   const greenWithBaseline: GateCheckResult[] = [
     { id: 1, name: "Typecheck", status: "PASS", evidence: "ok", durationMs: 10 },
-    { id: 6, name: "Route census", status: "BASELINE", evidence: "851 vs 850", durationMs: 10 },
+    { id: 6, name: "Route census", status: "BASELINE", evidence: "856 vs 855", durationMs: 10 },
   ];
   const passSummary = computeOverallVerdict(greenWithBaseline);
   assert.equal(passSummary.passed, true);
@@ -92,7 +92,7 @@ test("report timestamp, markdown formatting, and artifact generation match contr
           exitCode: 1,
           stdout: [
             "not ok 4 - in-scope endpoint count is conserved (pure moves must not change the total)",
-            "  AssertionError: in-scope endpoint count is 851, fixture says 850",
+            "  AssertionError: in-scope endpoint count is 856, fixture says 855",
           ].join("\n"),
           stderr: "",
         };
@@ -270,20 +270,20 @@ test("--full mode classifies exact 3-suite / 4-test baseline as BASELINE and fai
   assert.match(failRes.evidence, /readiness-build-fixes\.test\.ts/);
 });
 
-test("route-census check classifies known 851 vs 850 as BASELINE and fails if count drifts to 852", () => {
+test("route-census check classifies known 856 vs 855 as BASELINE and fails if count drifts to 857", () => {
   const baselines = loadBaselines(REPO_ROOT);
 
   const driftRunner: CommandRunner = () => ({
     exitCode: 1,
     stdout: [
       "not ok 4 - in-scope endpoint count is conserved (pure moves must not change the total)",
-      "  AssertionError: in-scope endpoint count is 852, fixture says 850",
+      "  AssertionError: in-scope endpoint count is 857, fixture says 855",
     ].join("\n"),
     stderr: "",
   });
   const driftRes = checkRouteCensus(REPO_ROOT, baselines, driftRunner);
   assert.equal(driftRes.status, "FAIL");
-  assert.match(driftRes.evidence, /852 vs fixture 850/);
+  assert.match(driftRes.evidence, /857 vs fixture 855/);
 });
 
 test("Item 7 (Felix send_email approval gate) passes on main and fails if requiresApproval is removed", () => {

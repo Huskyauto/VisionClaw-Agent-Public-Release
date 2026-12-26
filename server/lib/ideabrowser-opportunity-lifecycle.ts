@@ -30,6 +30,7 @@ export function rankEligibleIdeas(projects: IdeaBrowserLifecycleProject[]): Idea
       !hasTag(project, "ideabrowser-weekly-run") &&
       !hasTag(project, "ideabrowser-master-run") &&
       !hasTag(project, INCOME_PRODUCT_TAG) &&
+      !hasTag(project, BUSINESS_OPPORTUNITY_TAG) &&
       compositeOf(project) !== null
     )
     .sort((a, b) => {
@@ -105,6 +106,7 @@ export async function promoteTopIdeaBrowserOpportunities(tenantId: number): Prom
         AND NOT ('ideabrowser-weekly-run' = ANY(tags))
         AND NOT ('ideabrowser-master-run' = ANY(tags))
         AND NOT (${INCOME_PRODUCT_TAG} = ANY(tags))
+        AND NOT (${BUSINESS_OPPORTUNITY_TAG} = ANY(tags))
     ),
     eligible AS (
       SELECT id, composite,

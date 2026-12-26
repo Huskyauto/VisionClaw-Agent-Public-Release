@@ -6,6 +6,7 @@ import ts from "typescript";
 
 import { requestWithModelToolRoster } from "../../server/lib/model-tool-authorization";
 import { trustedExecFlags } from "../../server/safety/trusted-exec-stamp";
+import * as spendTools from "../../server/safety/spend-tools";
 import { parseToolCallsFromContent } from "../../server/tool-call-fallback-parser";
 import { resolveToolPersonaId } from "../../server/tools/invocation-authority";
 import { tenantAccessAllowed } from "../../server/lib/owner-only-access";
@@ -26,6 +27,7 @@ function loadGuardedExecutor(dispatches: Array<{ toolName: string; args: Record<
       return { tenantAccessAllowed: (id: unknown) => tenantAccessAllowed(id, false) };
     }
     if (specifier === "./tools/invocation-authority") return { resolveToolPersonaId };
+    if (specifier === "./safety/spend-tools") return spendTools;
     if (specifier === "./tools") {
       return {
         executeToolWithTimeout: async (toolName: string, args: Record<string, unknown>) => {

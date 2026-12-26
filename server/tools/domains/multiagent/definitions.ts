@@ -31,7 +31,7 @@ export const ensembleQueryDefinition: ToolDefinition = {
   type: "function",
   function: {
     name: "ensemble_query",
-    description: "Run the default frontier jury for hard decisions. An explicit authenticated owner request prefers DeepSeek V4 Pro, GPT-6.2 Sol and Fable 5.2 when Profundo is off and the scoped budget allows. The server selects and reports actual routes. When enabled, Profundo stays subscription-first; its models share one provider. Existing bounded recovery retains completed votes. Alternative pools and other tenants are unchanged. Agreement is not factual proof. Fetch primary sources first; evidence_sources supplies source snapshots, not URL authentication. restate_gate checks ambiguity; dissent_quota may add steelmen.",
+    description: "Run the default frontier jury for hard decisions. The owner's default jury votes on the companies' own APIs (OpenAI GPT-6.3 Astra, Anthropic Claude Opus, xAI Grok); a failed seat is reported, not substituted. Alternative pools and other tenants are unchanged. Agreement is not factual proof. Fetch primary sources first; evidence_sources supplies source snapshots, not URL authentication. restate_gate checks ambiguity; dissent_quota may add steelmen.",
     parameters: {
       type: "object",
       properties: {
@@ -64,12 +64,12 @@ export const juryTriageDefinition: ToolDefinition = {
   type: "function",
   function: {
     name: "jury_triage",
-    description: "Any owner-requested jury or independent review: default seats retain successful votes and recover missing seats through unused subscription/free lanes, then authorized native APIs and owner-only budget-reserved Meta Wonder. Failed and skipped routes are audit evidence, not votes; missing seats never shrink quorum. Explicit model pins are not substituted. Use DIRECTLY, not orchestrate/delegate_task. For platform investigations use independent_evidence:true: replacement jurors collect their own bounded status/session/provenance evidence. For income opportunities use task_profile:income-discovery: generates six blind concepts, separately researches and cross-scores every candidate, returns ranked full report, disagreements and task-specific coverage. Proposed ideas/prices allowed; invented facts forbidden. Missing market proof means VALIDATE-FIRST. Public research has no paid fallback. Analysis only: never fixes, contacts, bills, publishes or deploys.",
+    description: "Any owner-requested jury or independent review: the owner's seats are direct OpenAI, Anthropic and xAI APIs. A failed seat is recorded, never substituted, and never shrinks quorum. Explicit model pins are not substituted. Use DIRECTLY, not orchestrate/delegate_task. For platform investigations use independent_evidence:true: replacement jurors collect their own bounded status/session/provenance evidence. For income opportunities use task_profile:income-discovery: generates six blind concepts, separately researches and cross-scores every candidate, returns ranked full report, disagreements and task-specific coverage. Proposed ideas/prices allowed; invented facts forbidden. Missing market proof means VALIDATE-FIRST. Public research has no paid fallback. Analysis only: never fixes, contacts, bills, publishes or deploys.",
     parameters: {
       type: "object",
       properties: {
         task_profile: { type: "string", enum: ["issue-review", "income-discovery"], description: "income-discovery runs creative ideation, independent research, then cross-scoring and full reporting; issue-review preserves legacy behavior. Clear income jury requests are detected automatically." },
-        issue_text: { type: "string", description: "The issue description (the actual thing to triage). Self-contained — proposers see ONLY this string + optional context, no conversation history. Include severity, anchor file/line refs, and current state if known." },
+        issue_text: { type: "string", description: "The issue description (the actual thing to triage). Self-contained — proposers see ONLY this string, optional context and the files attached in this chat (added automatically and in full, so never retype or condense them), no conversation history. Include severity, anchor file/line refs, and current state if known." },
         context: { type: "string", description: "Optional supporting context (file paths, related decisions, prior agent notes, replit.md HARD RULEs that apply). Appended to issue_text in the prompt." },
         independent_evidence: { type: "boolean", description: "Execute a separate bounded read-only evidence pass for each juror in the trusted current conversation. Required for investigative jury requests; false is legacy text-only review." },
       },

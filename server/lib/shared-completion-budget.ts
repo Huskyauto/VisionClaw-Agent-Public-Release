@@ -131,6 +131,9 @@ export async function runSharedCompletionBudget(request: Request, injected?: Dep
   const { provider, model, tenantId, operation, invoke } = request;
   // Included lanes bypass dollar reservations, never model lifecycle policy.
   assertModelNotRetiring(model);
+  if (process.env.OWNER_UNLIMITED_MODE === "1" && tenantId === 1) {
+    return invoke(request.params, request.options);
+  }
   if (completionBudgetLane(provider, model) !== "shared") {
     return invoke(request.params, request.options);
   }

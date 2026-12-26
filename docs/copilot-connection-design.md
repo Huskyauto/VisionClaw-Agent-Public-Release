@@ -7,7 +7,7 @@ MCP, ambient skills, provider fallback, or automatic model routing.
 ## Pre-build gate
 1. Cost: auth/model discovery does not generate prompts. Generation will have a
    durable pre-dispatch quota claim, maximum 20 requests/day, one concurrent
-   request, <=12,000 input characters, no retries. Copilot allowance and model
+   request, <=40,000 input characters, no retries. Copilot allowance and model
    multipliers apply. Never advertise unlimited/free inference.
 2. State: durable quota/audit in Postgres. Scratch HOME/cwd is a disposable cache,
    not durable state; no repository access or saved/resumed credentials.
@@ -61,7 +61,7 @@ The owner supplied another fine-grained key to try before pursuing OAuth.
 Workspace owner / Replit Agent: send only the intended prompt over stdin:
 
     printf '%s' 'Explain this design tradeoff.' | npx tsx scripts/copilot-chat.ts
-    printf '%s' 'Explain this design tradeoff.' | npx tsx scripts/copilot-chat.ts --model gpt-5.4
+    printf '%s' 'Explain this design tradeoff.' | npx tsx scripts/copilot-chat.ts --model gpt-6-luna
 
 VisionClaw: Felix and Forge can call `copilot_chat({model?})` in the
 authenticated owner tenant only. Never pass caller `_tenantId` or persona stamps;
@@ -79,8 +79,9 @@ in that quota ledger. Failures consume quota; no automatic retries or fallback.
 Running claims never unlock merely because their lease timestamp expires. After
 a crash, unresolved claims fail closed until an operator verifies the worker
 process group is stopped and settles that exact owner claim.
-Maximum output is 16,000 characters with `truncated:true` when capped.
-Models: gpt-5.4-mini (default), gpt-5.4, claude-sonnet-5, subject to live availability.
+Maximum output is 32,000 characters with `truncated:true` when capped.
+Models: claude-sonnet-5 (default), gpt-6-luna, subject to live availability. GitHub retired gpt-5.4 and gpt-5.4-mini from this account (seen December 23).
+"Copilot: ..." web-chat messages go straight to the tool (`server/lib/copilot-web-chat.ts`), without the chat model.
 Removing COPILOT_GITHUB_TOKEN or setting COPILOT_CHAT_DISABLED=1 disables chat.
 This is an SDK tool restriction, not an OS filesystem sandbox.
 

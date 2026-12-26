@@ -23,6 +23,8 @@ export {
 export { synthesizeResults } from "./ceo-plan-synthesis";
 import { assessBudgetPhase } from "./agentic/goal-contract";
 import { extractTrustedDeliverableLinks } from "./lib/orchestration-deliverable-links";
+import { fileFallbackDeliverable, type FallbackFiler } from "./lib/plan-fallback-deliverable";
+import { assignPlan, concludePlan, markStepRunning, type PlanLedgerDeps } from "./lib/plan-run-ledger";
 import { isPacketReviewObjective, PacketReviewEvidence } from "./lib/packet-review-evidence";
 import { packetReviewDependencies, packetReviewWorkerOptions } from "./lib/packet-review-handoff";
 import { buildOrchestratorScopedDriveGuidance } from "./lib/storefront-drive-scope";
@@ -99,6 +101,11 @@ export interface OrchestrationPlan {
   reviewReportEvidence?: string[];
   /** Runtime work may outlive a timeout; never erase its reconciliation IDs. */
   unsettledChildConversationIds?: number[];
+  /** Set when the orchestrator filed step outputs itself after a final-step timeout. */
+  fallbackDeliverable?: { link: string; fileName: string };
+  /** Private record the orchestrator filed for a run that produced no file. */
+  runRecord?: string;
+  verificationIssue?: string;
 }
 
 // EXPORTED so server/situation-room.ts can read in-flight orchestration state
@@ -578,9 +585,17 @@ Respond with ONLY a valid JSON array, no markdown, no explanation:
   return plan;
 }
 
+/** Test seams only; production callers omit them. */
+export interface ExecutePlanSeams {
+  processMessage?: typeof processMessage;
+  fileFallback?: FallbackFiler;
+  ledger?: PlanLedgerDeps;
+}
+
 export async function executePlan(
   plan: OrchestrationPlan,
-  onProgress?: (plan: OrchestrationPlan, step: OrchestrationStep, event: string) => void
+  onProgress?: (plan: OrchestrationPlan, step: OrchestrationStep, event: string) => void,
+  seams: ExecutePlanSeams = {}
 ): Promise<OrchestrationPlan> {
   assertNoNestedPacketReviewPlan();
   // R68.1 — wrap CEO plan execution in a step-ledger run.
@@ -590,20 +605,23 @@ export async function executePlan(
       tenantId: plan.tenantId,
       task: `ceo-plan:${plan.id || "?"}: ${(plan.objective || "").slice(0, 80)}`,
     },
-    () => _executePlanImpl(plan, onProgress),
+    () => _executePlanImpl(plan, onProgress, seams),
   );
 }
 
 async function _executePlanImpl(
   plan: OrchestrationPlan,
-  onProgress?: (plan: OrchestrationPlan, step: OrchestrationStep, event: string) => void
+  onProgress?: (plan: OrchestrationPlan, step: OrchestrationStep, event: string) => void,
+  seams: ExecutePlanSeams = {}
 ): Promise<OrchestrationPlan> {
+  const runWorker = seams.processMessage ?? processMessage;
   plan.status = "executing";
   const packetReview = isPacketReviewObjective(plan.objective);
+  await assignPlan(plan, seams.ledger);
   const packetToolScope = packetReview ? createPacketReviewToolScope(plan.objective) : undefined;
   const unsettledChildren = new Set<number>();
   const processStepMessage: typeof processMessage = (...args) => {
-    if (!packetReview) return processMessage(...args);
+    if (!packetReview) return runWorker(...args);
     const [childId, prompt, opts] = args;
     unsettledChildren.add(childId);
     plan.unsettledChildConversationIds = [...unsettledChildren];
@@ -612,7 +630,7 @@ async function _executePlanImpl(
       plan.unsettledChildConversationIds = [...unsettledChildren];
     };
     return runWithPacketReviewTools(async () => {
-      try { return await processMessage(childId, prompt, packetReviewWorkerOptions(opts || {})); }
+      try { return await runWorker(childId, prompt, packetReviewWorkerOptions(opts || {})); }
       finally { settle(); }
     }, packetToolScope);
   };
@@ -1506,6 +1524,7 @@ Return your output as JSON: {"content": "your full output text here", "keyFindin
     // Ensure the in-memory pace reservation is always released, even if
     // executeStep throws. The release callback is set by the pace gate.
     const runOne = async (step: OrchestrationStep) => {
+      await markStepRunning(plan, step.taskId, seams.ledger);
       try {
         await executeStep(step);
       } finally {
@@ -1553,6 +1572,16 @@ Return your output as JSON: {"content": "your full output text here", "keyFindin
     plan.reviewReportEvidence = reviewEvidence.judgeContent();
     if (plan.reviewEvidence.issues.length) plan.status = "failed";
   }
+  if (plan.status === "failed" && !packetReview) {
+    const filed = await fileFallbackDeliverable(plan, seams.fileFallback);
+    if (filed) {
+      plan.fallbackDeliverable = filed;
+      // A file that only records failures does not make the run complete.
+      if (plan.steps.some((s) => s.status === "complete")) plan.status = "complete_with_failures";
+      console.warn(`[ceo] Plan ${plan.id}: final step did not finish; filed fallback deliverable ${filed.fileName}`);
+    }
+  }
+  if (!packetReview) await concludePlan(plan, seams.ledger);
   plan.completedAt = Date.now();
 
   // Falsified routes (Argus, arXiv:2608.05144): retain FAILED plans so the

@@ -120,6 +120,7 @@ import "./domains/typesafe-jev";
 import "./domains/cmmc-prospecting";
 import "./domains/business-pilots";
 import "./domains/playbook-inspection";
+import "./domains/agent-hub";
 
 export async function dispatchTool(
   name: string,

@@ -13,7 +13,7 @@ test("one failed frontier seat is replaced by one healthy unused provider lane",
     healthy: () => true,
   });
   assert.deepEqual(replacement, {
-    modelId: "gpt-5.4",
+    modelId: "gpt-6.3-astra",
     providerLane: "openai-api",
   });
 });
@@ -21,7 +21,7 @@ test("one failed frontier seat is replaced by one healthy unused provider lane",
 test("recovery refuses a duplicate lane and reports no healthy alternate", () => {
   assert.equal(_selectJuryLaneReplacement({
     failed: { modelId: "openference/deepseek-v4-pro", providerLane: "openference" },
-    occupiedLanes: new Set(["openai-api", "anthropic-api"]),
+    occupiedLanes: new Set(["openai-api", "anthropic-api", "openrouter"]),
     healthy: () => true,
   }), null);
   assert.equal(_selectJuryLaneReplacement({

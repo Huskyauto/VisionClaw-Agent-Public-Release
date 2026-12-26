@@ -882,6 +882,13 @@ async function initializeStripeAtStartup() {
   }
 
   try {
+    const { startBwbFridayCheckScheduler } = await import("./bwb-friday-check");
+    startBwbFridayCheckScheduler();
+  } catch (e: any) {
+    log(`Weekly recap Friday check failed to start: ${e.message}`, "bwb-friday-check");
+  }
+
+  try {
     const { startTenantAuditScheduler } = await import("./tenant-audit-cron");
     startTenantAuditScheduler();
     const { startSecurityReviewObserver } = await import("./security-review-observer");

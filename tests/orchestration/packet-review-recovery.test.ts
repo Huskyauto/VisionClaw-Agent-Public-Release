@@ -77,6 +77,9 @@ async function executeOfflineStep(options: { timeout?: boolean; objective?: stri
         ? options.producerOutput : "A convincing but unsupported packet review. ".repeat(40),
         toolsUsed: options.toolsUsed || [], observedModel: options.modelHistory?.at(-1), workerModels: options.modelHistory };
     },
+    // Ledger writes have their own tests; this offline host must not touch the database.
+    assignPlan: async () => {}, markStepRunning: async () => {}, concludePlan: async () => {},
+    fileFallbackDeliverable: async () => null,
     classifyStepMode: () => false, getRoleGuidance: () => "", compressWarRoomEntry: (v: string) => v,
     ADMIN_TENANT_ID: 1, logSilentCatch: noop, assessBudgetPhase: () => ({ phase: "normal" }),
     extractTrustedDeliverableLinks: () => [], _reservePace: noop, _releasePace: noop, _reservationsFor: () => 0,

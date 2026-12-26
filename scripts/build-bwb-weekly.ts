@@ -46,7 +46,7 @@ import { extractWeeklyTranscripts } from "./lib/youtube-transcript";
 import { createBwbRecovery } from "./lib/bwb-drive-recovery";
 import { discoverWeeklyShorts } from "./lib/youtube-discover";
 import { autoPinWindowYmd, discoverWeeklyDriveClips, extractWeeklyDriveTranscripts, type DiscoveredDriveClip } from "./lib/drive-discover";
-import { findWeightViolations } from "./lib/bwb-weight-guard";
+import { findWeightViolations, salvageDraft } from "./lib/bwb-weight-guard";
 import { auditFirstPerson } from "./lib/bwb-first-person-guard";
 import { FISH_VOICE_BOB_DIRECT } from "../server/lib/fish-voice-ids";
 import { runLlmTask } from "../server/llm-task";
@@ -273,7 +273,7 @@ const IMAGE_RULES = `IMAGE PROMPT RULES (for scenes 2+; scene 1 uses Bob's real 
 - No on-screen text, no logos, no watermarks, no real-person likeness.
 - Vary settings/lighting scene to scene so the video doesn't feel repetitive.`;
 
-async function planScript(
+export async function planScript(
   cfg: WeeklyConfig,
   transcripts: { title: string; transcript: string; clipDate?: string | null; slot?: string | null }[],
   extraPhotos: { name: string; hint?: string; localPath: string }[] = [],
@@ -449,6 +449,8 @@ Return STRICT JSON only (no markdown):
   const perModelSuffix = (): string =>
     perModelErrors.length ? ` | per-model failures: ${perModelErrors.join(" ;; ")}` : "";
   let planned = false;
+  // The best draft that needed cutting, used if no writer ever returns a clean one.
+  let reserve: { scenes: PlannedScene[]; dropped: number; j: any; title: string; violations: string[] } | null = null;
 
   outer: for (let mi = 0; mi < modelSequence.length; mi++) {
     const model = modelSequence[mi];
@@ -540,7 +542,21 @@ Return STRICT JSON only (no markdown):
       // supplied factual anchor — the safety net for the "stated 265 lbs when Bob
       // actually gained ~7 lb" failure. Catches digit+unit, unit-less contextual
       // digits ("down to 265"), and spelled-out hundreds. See findWeightViolations.
-      weightViolations = findWeightViolations(scenes.map((s) => s.narration).join("  "), allowed);
+      weightViolations = findWeightViolations(scenes.map((s) => s.narration).join("  "), allowed, sourceBlock);
+      // After one corrective retry, cut the offending sentences instead of
+      // failing the whole build. A draft needing many cuts is held in reserve
+      // while the next writer tries.
+      if (weightViolations.length) {
+        const salvaged = salvageDraft(scenes, allowed, sourceBlock);
+        if (salvaged && (!reserve || salvaged.dropped < reserve.dropped)) {
+          reserve = { ...salvaged, j, title, violations: weightViolations };
+        }
+        if (salvaged && attempt > 1 && salvaged.dropped <= 4) {
+          console.warn(`[build-bwb-weekly] removed ${salvaged.dropped} sentence(s) stating unsupplied figure(s): ${weightViolations.join(", ")}`);
+          scenes = salvaged.scenes;
+          weightViolations = [];
+        }
+      }
 
       // FIRST-PERSON: INFORMATIONAL ONLY — NON-BLOCKING (Bob's call, 2026-06-14).
       // The weekly recap IS Bob speaking as himself in his own Fish voice; that's
@@ -624,6 +640,15 @@ Return STRICT JSON only (no markdown):
     }
     // Inner loop ended without break-outer: this model still fails (weight or
     // JSON). Loop continues to the next model, or falls through to fail-closed.
+  }
+
+  if (!planned && reserve) {
+    console.warn(
+      `[build-bwb-weekly] no writer returned a clean draft; using the best one with ${reserve.dropped} sentence(s) removed ` +
+        `(${reserve.violations.join(", ")}).${perModelSuffix()}`,
+    );
+    ({ scenes, j, title } = reserve);
+    planned = true;
   }
 
   // Fail-closed AFTER cross-vendor rotation exhausts: a weight guard still

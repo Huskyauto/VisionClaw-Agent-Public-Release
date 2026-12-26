@@ -1,4 +1,5 @@
 import type OpenAI from "openai";
+import { toChatCompletion, toChatStream, toResponsesRequest } from "./gpt-6-luna-responses";
 
 export const GPT_6_LUNA_MODEL_ID = "gpt-6-luna" as const;
 export const GPT_6_LUNA_CONTEXT_WINDOW = 1_050_000;
@@ -59,6 +60,13 @@ export function prepareGpt6LunaRequest<T extends Record<string, any>>(params: T)
     );
   }
 
+  // Chat Completions rejects function tools with any reasoning on this model,
+  // including the unstated default (HTTP 400). The client below sends tool turns
+  // to the Responses API to keep reasoning; anything on Chat runs without it.
+  if (Array.isArray(next.tools) && next.tools.length > 0) {
+    next.reasoning_effort = "none";
+  }
+
   const maxOut =
     next.max_completion_tokens !== undefined ? next.max_completion_tokens : next.max_tokens;
   if (maxOut !== undefined) {
@@ -89,6 +97,23 @@ export function wrapGpt6LunaClient(
       throw new Error("GPT-6 Luna is disabled (OPENAI_GPT_6_LUNA_DISABLED=1)");
     }
     const prepared = prepareGpt6LunaRequest(params);
+    const responses = (client as any).responses;
+    if (responses?.create && prepared.tools?.length && params.reasoning_effort !== "none") {
+      try {
+        const result = await responses.create(
+          toResponsesRequest({ ...params, service_tier: "default" }, prepared.max_completion_tokens),
+          { ...options, timeout: options?.timeout ?? 120_000, maxRetries: options?.maxRetries ?? 0 },
+        );
+        return params.stream
+          ? toChatStream(result, params.stream_options?.include_usage === true)
+          : toChatCompletion(result);
+      } catch (err: any) {
+        // A rejected request shape has produced nothing; answer without
+        // reasoning rather than failing the turn.
+        if (err?.status !== 400 && err?.status !== 404) throw err;
+        console.warn(`[gpt-6-luna] Responses rejected the request; retrying on Chat without reasoning: ${String(err.message).slice(0, 300)}`);
+      }
+    }
     return origCreate(prepared, options);
   };
 

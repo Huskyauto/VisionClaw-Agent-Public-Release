@@ -38,6 +38,7 @@ import {
   runScenario,
   runValidation,
 } from "../server/lib/ideabrowser-scenario";
+import { fileScenarioPicks } from "../server/lib/ideabrowser-scenario-filing";
 
 const TENANT_ID = 1;
 const TOP_N = 5;
@@ -344,6 +345,16 @@ withOwnerScenarioContext({ tenantId: ADMIN_TENANT_ID, source: "cron" }, async ()
     }
   } else if (!persistenceFailure) {
     persistenceFailure = new Error("weekly-run project was not created; report attachment is impossible");
+  }
+
+  // File the top picks into the Opportunity Bank (deduped by title).
+  try {
+    const bank = await fileScenarioPicks(TENANT_ID, today, results, candidates);
+    console.log(`[weekly-scenario] opportunity bank: filed=${bank.filed.map((f) => "#" + f.id).join(",") || "none"} skipped=${bank.skipped.length} failed=${bank.failed.length}`);
+    if (bank.failed.length) throw new Error(`opportunity bank filing failed: ${bank.failed.join("; ")}`);
+  } catch (e: any) {
+    persistenceFailure = e instanceof Error ? e : new Error(String(e));
+    console.error(`[weekly-scenario] ${persistenceFailure.message}`);
   }
 
   if (deliveryFailure) {

@@ -1,4 +1,5 @@
 import { logSilentCatch } from "./lib/silent-catch";
+import { humanApprovalRequired, needsHumanDecision, type ApprovalScope } from "./safety/spend-tools";
 import { escalateHITL } from "./escalation-channels";
 import { evaluatePolicy, recordPolicyAudit } from "./policy-engine";
 
@@ -155,10 +156,24 @@ function isHighRiskSubAction(toolName: string, args?: Record<string, unknown> | 
   return subMap.has(action);
 }
 
-export function classifyToolRisk(toolName: string, args?: Record<string, unknown> | null): ToolMutationInfo {
+export function classifyToolRisk(
+  toolName: string,
+  args?: Record<string, unknown> | null,
+  scope?: ApprovalScope,
+): ToolMutationInfo {
   const normalized = toolName.trim().toLowerCase();
 
   if (HIGH_RISK_TOOLS.has(normalized) || isHighRiskSubAction(normalized, args)) {
+    return {
+      name: normalized,
+      riskLevel: "high_risk",
+      isMutating: true,
+      requiresConfirmation: humanApprovalRequired(normalized, args, scope, true),
+      description: getToolDescription(normalized),
+    };
+  }
+
+  if (needsHumanDecision(normalized, args)) {
     return {
       name: normalized,
       riskLevel: "high_risk",
@@ -299,7 +314,8 @@ export function requestToolConfirmation(
     }
   };
 
-  if (tenantId && tenantId > 0) {
+  // A stored policy rule may never stand in for the human on spend or full shell.
+  if (tenantId && tenantId > 0 && !needsHumanDecision(toolName, args)) {
     (async () => {
       try {
         const decision = await evaluatePolicy({ tenantId, toolName, action: actionKey, params: args });

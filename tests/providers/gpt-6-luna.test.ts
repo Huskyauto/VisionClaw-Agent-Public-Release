@@ -168,3 +168,11 @@ test("GPT-6 Luna documentation states plainly that it is a general metered workh
   assert.match(doc, /FELIX_LUNA_DEFAULT_DISABLED/);
   assert.match(doc, /\$0\.25\/day/);
 });
+
+test("tool-bearing Luna requests run with reasoning off; others keep their effort", async () => {
+  const { prepareGpt6LunaRequest } = await import("../../server/lib/gpt-6-luna");
+  const tools = [{ type: "function", function: { name: "read_file" } }];
+  assert.equal(prepareGpt6LunaRequest({ tools, reasoning_effort: "high" } as any).reasoning_effort, "none");
+  assert.equal(prepareGpt6LunaRequest({ tools } as any).reasoning_effort, "none");
+  assert.equal(prepareGpt6LunaRequest({ reasoning_effort: "high" } as any).reasoning_effort, "high");
+});

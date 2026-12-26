@@ -30,6 +30,7 @@ import { transformSync } from "esbuild";
 
 import { executeTool as invokeTool } from "../../server/tools";
 import { executeCommand } from "../../server/exec-tool";
+import { isFullShell } from "../../server/safety/spend-tools";
 
 const ADMIN_TENANT = Number(process.env.ADMIN_TENANT_ID) || 1;
 const CUSTOMER_TENANT = 999999;
@@ -44,7 +45,11 @@ const branches = ["exec", "lobster"].map(name => {
   assert.ok(start >= 0 && end > start, `missing actual ${name} consumer`);
   return source.slice(start, end);
 });
+// Host-owned authority as the handler sees it; flipped by the unapproved case.
+const authority = { approvalGranted: true };
 const consumer = vm.createContext({
+  isFullShell,
+  currentToolAuthority: () => authority,
   process: { env: { ADMIN_TENANT_ID: String(ADMIN_TENANT) } },
   executeCommand,
   runLobster: async () => ({ admitted: true }),
@@ -133,7 +138,7 @@ test("exec: OWNER (admin tenant + owner channel) is ALLOWED", async () => {
   assert.equal(isOwnerOnlyBlock(r), false);
 });
 
-test("exec: OWNER gets full shell — non-allowlisted builtin (cd) runs", async () => {
+test("exec: an APPROVED owner call gets full shell — non-allowlisted builtin (cd) runs", async () => {
   const r = await executeTool("exec", {
     command: "cd . && echo elevated_ok",
     _invokedByModel: true,
@@ -143,6 +148,18 @@ test("exec: OWNER gets full shell — non-allowlisted builtin (cd) runs", async 
   assert.equal(isOwnerOnlyBlock(r), false);
   assert.equal(r.success, true);
   assert.match(String(r.stdout ?? ""), /elevated_ok/);
+});
+
+test("exec: OWNER without a granted approval cannot open a shell", async () => {
+  authority.approvalGranted = false;
+  try {
+    const r = await executeTool("exec", {
+      command: "cd . && echo elevated_ok", approvalGranted: true,
+      _tenantId: ADMIN_TENANT, _invokedVia: OWNER_CHANNEL,
+    });
+    assert.equal(r.success, false);
+    assert.match(String(r.error ?? ""), /allowlist/i);
+  } finally { authority.approvalGranted = true; }
 });
 
 test("exec: OWNER full shell STILL enforces the catastrophic deny floor", async () => {

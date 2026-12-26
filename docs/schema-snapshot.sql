@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict wBVnSRMRqBrN9pAocpQWrj8ezdIiB0cQXHwBLfFZ4hK0p9kflbfqTPkPvoYQgbO
+\restrict HlJx5VQnQh2882TswKaXJQEORLhUH86w1Cmp3CcskxFOUTfQ6G2iBrS6zz44Y6u
 
 -- Dumped from database version 16.10
 -- Dumped by pg_dump version 16.16
@@ -3915,6 +3915,39 @@ CREATE SEQUENCE public.dfy_intake_forms_id_seq
 --
 
 ALTER SEQUENCE public.dfy_intake_forms_id_seq OWNED BY public.dfy_intake_forms.id;
+
+
+--
+-- Name: digest_delivered_items; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.digest_delivered_items (
+    id integer NOT NULL,
+    tenant_id integer NOT NULL,
+    item_key text NOT NULL,
+    state_hash text NOT NULL,
+    delivered_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: digest_delivered_items_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.digest_delivered_items_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: digest_delivered_items_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.digest_delivered_items_id_seq OWNED BY public.digest_delivered_items.id;
 
 
 --
@@ -9886,6 +9919,51 @@ ALTER SEQUENCE public.task_forces_id_seq OWNED BY public.task_forces.id;
 
 
 --
+-- Name: task_ledger; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.task_ledger (
+    id integer NOT NULL,
+    tenant_id integer NOT NULL,
+    task_key text NOT NULL,
+    kind text NOT NULL,
+    owner_agent text NOT NULL,
+    due_at timestamp with time zone,
+    status text DEFAULT 'assigned'::text NOT NULL,
+    output_link text,
+    output_file_id text,
+    verified boolean DEFAULT false NOT NULL,
+    fallback_assembled boolean DEFAULT false NOT NULL,
+    retry_count integer DEFAULT 0 NOT NULL,
+    miss_reason text,
+    escalated_at timestamp with time zone,
+    receipt jsonb,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: task_ledger_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.task_ledger_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: task_ledger_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.task_ledger_id_seq OWNED BY public.task_ledger.id;
+
+
+--
 -- Name: team_members; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -12683,6 +12761,13 @@ ALTER TABLE ONLY public.dfy_intake_forms ALTER COLUMN id SET DEFAULT nextval('pu
 
 
 --
+-- Name: digest_delivered_items id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.digest_delivered_items ALTER COLUMN id SET DEFAULT nextval('public.digest_delivered_items_id_seq'::regclass);
+
+
+--
 -- Name: doc_chunks id; Type: DEFAULT; Schema: public; Owner: -
 --
 
@@ -13688,6 +13773,13 @@ ALTER TABLE ONLY public.synthetic_customers ALTER COLUMN id SET DEFAULT nextval(
 --
 
 ALTER TABLE ONLY public.task_forces ALTER COLUMN id SET DEFAULT nextval('public.task_forces_id_seq'::regclass);
+
+
+--
+-- Name: task_ledger id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.task_ledger ALTER COLUMN id SET DEFAULT nextval('public.task_ledger_id_seq'::regclass);
 
 
 --
@@ -14729,6 +14821,14 @@ ALTER TABLE ONLY public.derived_api_recipes
 
 ALTER TABLE ONLY public.dfy_intake_forms
     ADD CONSTRAINT dfy_intake_forms_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: digest_delivered_items digest_delivered_items_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.digest_delivered_items
+    ADD CONSTRAINT digest_delivered_items_pkey PRIMARY KEY (id);
 
 
 --
@@ -16089,6 +16189,14 @@ ALTER TABLE ONLY public.synthetic_customers
 
 ALTER TABLE ONLY public.task_forces
     ADD CONSTRAINT task_forces_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: task_ledger task_ledger_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.task_ledger
+    ADD CONSTRAINT task_ledger_pkey PRIMARY KEY (id);
 
 
 --
@@ -20074,6 +20182,13 @@ CREATE INDEX idx_task_forces_tenant ON public.task_forces USING btree (tenant_id
 
 
 --
+-- Name: idx_task_ledger_tenant_created; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_task_ledger_tenant_created ON public.task_ledger USING btree (tenant_id, created_at);
+
+
+--
 -- Name: idx_team_members_tenant; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -20641,6 +20756,13 @@ CREATE UNIQUE INDEX uidx_delegation_supervisor_receipts_tenant_attempt_policy ON
 
 
 --
+-- Name: uidx_digest_delivered_tenant_item; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX uidx_digest_delivered_tenant_item ON public.digest_delivered_items USING btree (tenant_id, item_key);
+
+
+--
 -- Name: uidx_memory_derivations_tenant_edge; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -20694,6 +20816,13 @@ CREATE UNIQUE INDEX uidx_memory_tombstones_tenant_source_id ON public.memory_tom
 --
 
 CREATE UNIQUE INDEX uidx_skill_opt_candidates_identity ON public.skill_optimization_candidates USING btree (tenant_id, identity_key);
+
+
+--
+-- Name: uidx_task_ledger_tenant_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX uidx_task_ledger_tenant_key ON public.task_ledger USING btree (tenant_id, task_key);
 
 
 --
@@ -22991,5 +23120,5 @@ ALTER TABLE public.skill_optimization_versions ENABLE ROW LEVEL SECURITY;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict wBVnSRMRqBrN9pAocpQWrj8ezdIiB0cQXHwBLfFZ4hK0p9kflbfqTPkPvoYQgbO
+\unrestrict HlJx5VQnQh2882TswKaXJQEORLhUH86w1Cmp3CcskxFOUTfQ6G2iBrS6zz44Y6u
 

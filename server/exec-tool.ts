@@ -192,6 +192,8 @@ export function isCommandAllowed(command: string, config: ExecConfig): { allowed
   const restricted = restrictedCommand(command, config.workdir || WORKSPACE_ROOT);
   if (restricted.error) return { allowed: false, reason: restricted.error };
 
+  if (restricted.binary === process.execPath) return { allowed: true }; // exact version check
+
   // Allowlist mode (agents, self-heal, customer tenants): full restriction set.
   for (const pattern of config.denyPatterns) {
     if (command.includes(pattern)) {

@@ -352,7 +352,7 @@ export function filterSparkLineTools<T extends { function: { name: string } }>(
 ): T[] {
   return personaId === 2 && tenantId === ownerTenantId()
     ? tools
-    : tools.filter(tool => !["spark_send_message", "grok_send_message", "instinct_send_message", "opportunity_bank_file", "owner_business_overview"].includes(tool.function.name));
+    : tools.filter(tool => !["spark_send_message", "grok_send_message", "instinct_send_message", "opportunity_bank_file", "owner_business_overview", "agent_hub"].includes(tool.function.name));
 }
 
 /** Preserve Felix's existing menu slots while pinning Spark's private outbox. */
@@ -407,6 +407,7 @@ export async function routeTools(
     mandatoryContextTools.push("spark_send_message");
     mandatoryContextTools.push("grok_send_message");
     mandatoryContextTools.push("instinct_send_message");
+    if (/\bagent[ _-]hub\b/i.test(userMsg)) mandatoryContextTools.push("agent_hub");
     if (/\b(?:opportunit(?:y|ies)|income idea)\b/i.test(userMsg)) {
       mandatoryContextTools.push("opportunity_bank_file");
     }

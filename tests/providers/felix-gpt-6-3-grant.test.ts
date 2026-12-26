@@ -250,10 +250,17 @@ test("Scenario 3: non-Felix caller identities, other personas, and non-owner ten
     }
 
     // Without withFelixGpt63Grant, caller flags alone cannot bypass owner-only check in getClientForModel.
-    await assert.rejects(
-      () => getClientForModel(FELIX_GPT_63_MODEL_ID, 1, { meteredOverride: true }),
-      /explicit owner selection/,
-    );
+    // (Unlimited mode deliberately opens it to the owner, so it is off for this check.)
+    const unlimited = process.env.OWNER_UNLIMITED_MODE;
+    delete process.env.OWNER_UNLIMITED_MODE;
+    try {
+      await assert.rejects(
+        () => getClientForModel(FELIX_GPT_63_MODEL_ID, 1, { meteredOverride: true }),
+        /explicit owner selection/,
+      );
+    } finally {
+      if (unlimited !== undefined) process.env.OWNER_UNLIMITED_MODE = unlimited;
+    }
   });
 
   assert.equal(audits.length, 4);

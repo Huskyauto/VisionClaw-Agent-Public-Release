@@ -51,6 +51,18 @@ export async function readStoredIncomeOpportunities(tenantId: number) {
     .orderBy(desc(incomeOpportunities.id)).limit(100);
 }
 
+/** Every stored record, unbounded and SELECT-only. The bank has no status
+ * column, so the breakdown is by its evidence state. */
+export async function exportIncomeOpportunities(tenantId: number) {
+  if (!Number.isSafeInteger(tenantId) || tenantId <= 0) throw new Error("Invalid tenant");
+  const records = await db.select().from(incomeOpportunities)
+    .where(eq(incomeOpportunities.tenantId, tenantId))
+    .orderBy(incomeOpportunities.id);
+  const byEvidence: Record<string, number> = {};
+  for (const row of records) byEvidence[row.evidence] = (byEvidence[row.evidence] ?? 0) + 1;
+  return { count: records.length, statusField: "evidence", byStatus: byEvidence, records };
+}
+
 /** Tenant-scoped counted page for the read-only, bounded owner overview. */
 export async function countStoredIncomeOpportunities(tenantId: number) {
   if (!Number.isSafeInteger(tenantId) || tenantId <= 0) throw new Error("Invalid tenant");

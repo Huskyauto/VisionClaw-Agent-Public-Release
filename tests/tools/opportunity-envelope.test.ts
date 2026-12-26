@@ -76,12 +76,25 @@ test("six filings survive the real dispatcher envelope and return six identifier
   }
 });
 
-test("envelope separation preserves unknown-field rejection and owner-only filing", async () => {
+test("a payload carrying the five internal keys files and returns an Idea identifier", async () => {
   const { writes } = fixture();
-  for (const extra of [{ evidence: "Paid" }, { entryOffre: "typo" }, { _unknownFlag: true }]) {
-    const result = await dispatchTool("opportunity_bank_file", { ...idea, ...metadata, ...extra });
-    assert.equal(result.error, "Invalid opportunity fields");
-  }
+  const result = await dispatchTool("opportunity_bank_file", { ...idea,
+    _invokedByModel: true, conversationId: 620, _skipTracking: true, _invokedVia: "chat_engine", _selfHeal: false });
+  assert.equal(result.success, true, JSON.stringify(result));
+  assert.ok(result.id);
+  assert.equal(result.evidence, "Idea");
+  assert.deepEqual(Object.keys(writes[0].input).sort(), Object.keys(idea).sort());
+});
+
+test("undocumented keys are dropped, never stored, and filing stays owner-only", async () => {
+  const { writes } = fixture();
+  const dropped = await dispatchTool("opportunity_bank_file",
+    { ...idea, ...metadata, evidence: "Paid", tenantId: 2, source: "x", _unknownFlag: true });
+  assert.equal(dropped.success, true, JSON.stringify(dropped));
+  assert.equal(dropped.evidence, "Idea");
+  assert.equal(writes[0].tenant, 1);
+  assert.deepEqual(Object.keys(writes[0].input).sort(), Object.keys(idea).sort());
+  writes.length = 0;
   for (const identity of [{ tenantId: 2 }, { personaId: 3 }]) {
     const result = await dispatchTool("opportunity_bank_file", { ...idea, ...metadata }, identity);
     assert.ok(result.error);

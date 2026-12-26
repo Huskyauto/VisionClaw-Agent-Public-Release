@@ -4,12 +4,12 @@ import { executeOwnerJuryApiCall, hasOwnerJuryApiGrant } from "../../server/lib/
 import { resolveProposerSpecs, executeIncomeDiscoverySeats, ownerJuryMeteredOverrideAllowed } from "../../server/moa";
 import { selectIncomeClaudeRoute } from "../../server/lib/income-claude-route";
 
-test("any owner jury topic uses distinct direct OpenAI, Anthropic and Openference seats", () => {
+test("any owner jury topic uses distinct direct OpenAI, Anthropic and OpenRouter seats", () => {
   const specs = resolveProposerSpecs("frontier", undefined);
   assert.deepEqual(specs.map(s => [s.modelId, s.providerLane]), [
-    ["openference/deepseek-v4-pro", "openference"],
-    ["gpt-5.4", "openai-api"],
-    ["claude-sonnet-5-5", "anthropic-api"],
+    ["gpt-6.3-astra", "openai-api"],
+    ["claude-opus-5-6", "anthropic-api"],
+    ["google/gemini-4-neon", "openrouter"],
   ]);
 });
 
@@ -51,7 +51,7 @@ test("general owner jury permission also covers income without its legacy topic-
           assert.equal(typeof spec, "object");
           if (typeof spec === "string") throw Error("Unexpected unpinned seat");
           spec.beforeDispatch?.();
-          if (spec.providerLane === "openai-api" || spec.providerLane === "anthropic-api") {
+          if (spec.providerLane === "openai-api" || spec.providerLane === "anthropic-api" || spec.providerLane === "xai") {
             paidCalls++;
             assert.equal(hasOwnerJuryApiGrant(1, spec.providerLane, spec.modelId), true);
           }
@@ -59,8 +59,8 @@ test("general owner jury permission also covers income without its legacy topic-
         },
       });
     assert.equal(seats.every(seat => seat.ok), true);
-    assert.equal(paidCalls, 2);
-    assert.equal(reserved, 0.2, "one reservation per paid seat, not a nested duplicate");
+    assert.equal(paidCalls, 3);
+    assert.equal(Math.round(reserved * 10), 3, "one reservation per paid seat, not a nested duplicate");
   } finally {
     keys.forEach((key, i) => previous[i] === undefined ? delete process.env[key] : process.env[key] = previous[i]);
   }

@@ -18,6 +18,11 @@ export function synthesizeResults(plan: OrchestrationPlan): string {
         ? "Complete with Failures Noted (Partial Deliverable)"
         : "Incomplete";
   parts.push(`## Execution ${heading}\n**Objective:** ${plan.objective}\n`);
+  if (plan.fallbackDeliverable) {
+    parts.push(`**Fallback-assembled:** the final step did not finish, so the completed step outputs were filed without synthesis: ${plan.fallbackDeliverable.link}\n`);
+  }
+  if (plan.verificationIssue) parts.push(`**Not complete:** ${plan.verificationIssue}\n`);
+  if (plan.runRecord) parts.push(`**Run record (private):** ${plan.runRecord}\n`);
   if (plan.reviewEvidence?.issues.length) {
     parts.push(`**Packet review NOT complete:**\n${plan.reviewEvidence.issues.map(issue => `- ${issue}`).join("\n")}\n`);
   }

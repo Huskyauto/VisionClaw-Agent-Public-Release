@@ -9,7 +9,10 @@
   "_december01_inspection": "845 -> 846: one exact-grant, credential-bound read-only API-v1 inspection route; no moved route or inline growth.",
   "_december04_model_trials": "846 -> 848: two new owner-only Model Trials GET readiness and POST paid trial registrations. No route moved, no inline growth; inline ceiling remains 170.",
   "_december06_legion_recovery": "848 -> 850: owner-session-only recovery GET inspection and POST exact-snapshot recovery in server/routes/legion-recovery.ts. Genuine additions, not a move; inline count and ceiling remain 170.",
-  "total": 850,
+  "_december26_opportunity_export": "850 -> 851: one owner-only, read-only Opportunity Bank export GET in server/routes/api-v1.ts. The older one-route gap against the live count (recorded in regression-gate-baselines.json) is unchanged.",
+  "_december26_tool_approvals": "851 -> 853: two owner-session-only tool approval routes (list and decide) in server/routes/tool-approvals.ts. Genuine additions; no route moved, no inline growth.",
+  "_december26_owner_key_approvals": "853 -> 855: two owner-approval-key routes (list and decide) under /api/v1/admin/approvals in server/routes/tool-approvals.ts. Genuine additions; no route moved, no inline growth.",
+  "total": 855,
   "routesTsInline": 170,
   "inlineCeiling": 170
 }

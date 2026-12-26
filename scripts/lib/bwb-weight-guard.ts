@@ -87,7 +87,92 @@ function spelledRunToNumber(tokens: string[]): number | null {
   return sum;
 }
 
-export function findWeightViolations(text: string, allowed: Set<string>): string[] {
+// Other in-range numbers Bob really says (December 26: a blood sugar of 120 and
+// "250 different playbooks" are not weights). A figure is let through only when
+// the week's transcripts use that same number the same way.
+const SUGAR_CUE = /blood\s+(?:sugar|glucose)|glucose|sugar\s+(?:reading|level|number)/gi;
+const WEIGHT_CUE = /weigh|\bscale\b|\bpounds?\b|\blbs?\b/gi;
+const WEIGHT_UNIT = /^[\s-]*(?:pounds?|lbs?)\b/i;
+const NOT_A_COUNTED_NOUN = new Set([
+  "pounds", "this", "was", "is", "as", "has", "its", "his", "thats", "plus", "does",
+  "across", "versus", "always", "sometimes", "towards", "afterwards", "yes",
+]);
+
+function lastIndexOfMatch(text: string, re: RegExp): number {
+  let at = -1;
+  for (const m of text.matchAll(re)) at = m.index ?? at;
+  return at;
+}
+
+function isBloodSugarReading(text: string, start: number, end: number): boolean {
+  const rest = text.slice(end);
+  if (WEIGHT_UNIT.test(rest)) return false;
+  if (/^\s*(?:blood\s+(?:sugar|glucose)|glucose)\b/i.test(rest)) return true;
+  // The nearest cue in this sentence or the one before decides.
+  const before = text.slice(0, start).split(/[.!?]+/).slice(-2).join(" ");
+  const sugar = lastIndexOfMatch(before, SUGAR_CUE);
+  return sugar >= 0 && sugar > lastIndexOfMatch(before, WEIGHT_CUE);
+}
+
+/** Plural nouns directly after a number: "250 different playbooks". */
+function countedNouns(rest: string): string[] {
+  const m = rest.match(/^[\s-]+([a-z]+)(?:[\s-]+([a-z]+))?/i);
+  return [m?.[1], m?.[2]]
+    .map((w) => (w || "").toLowerCase())
+    .filter((w) => w.length > 3 && w.endsWith("s") && !NOT_A_COUNTED_NOUN.has(w));
+}
+
+function spokenTheSameWayInSource(
+  text: string, start: number, end: number, value: string, source: string,
+): boolean {
+  if (!source) return false;
+  const sugar = isBloodSugarReading(text, start, end);
+  const nouns = countedNouns(text.slice(end));
+  if (!sugar && !nouns.length) return false;
+  for (const m of source.matchAll(new RegExp(`(?<![\\d.$])${value.replace(".", "\\.")}(?!\\d|\\.\\d)`, "g"))) {
+    const at = m.index ?? 0;
+    if (sugar && isBloodSugarReading(source, at, at + value.length)) return true;
+    if (countedNouns(source.slice(at + value.length)).some((n) => nouns.includes(n))) return true;
+  }
+  return false;
+}
+
+/**
+ * Last resort when a draft keeps stating an unsupplied figure: remove just those
+ * sentences, so one stray number cannot cost the whole week's video.
+ */
+export function dropWeightViolatingSentences(
+  narration: string, allowed: Set<string>, source = "",
+): { narration: string; dropped: number } {
+  const sentences = narration.split(/(?<=[.!?])\s+/);
+  const kept = sentences.filter((s) => !findWeightViolations(s, allowed, source).length);
+  return { narration: kept.join(" "), dropped: sentences.length - kept.length };
+}
+
+/**
+ * When no writer produced a clean draft, cut every offending sentence from one
+ * of them. Null when that would lose too much of the story (under 60% of the
+ * words left), so a gutted script is never shipped.
+ */
+export function salvageDraft<T extends { narration: string }>(
+  scenes: T[], allowed: Set<string>, source = "",
+): { scenes: T[]; dropped: number } | null {
+  const words = (list: T[]) => list.reduce((n, s) => n + s.narration.split(/\s+/).filter(Boolean).length, 0);
+  let dropped = 0;
+  let filler = 0; // placeholder lines are not story and must not count as kept
+  const cut = scenes.map((s, i) => {
+    if (i === 0) return s; // the locked intro line
+    const result = dropWeightViolatingSentences(s.narration, allowed, source);
+    if (!result.dropped) return s;
+    dropped += result.dropped;
+    if (!result.narration) filler += 8;
+    return { ...s, narration: result.narration || "That was another real part of my week." };
+  });
+  const remaining = findWeightViolations(cut.map((s) => s.narration).join("  "), allowed, source);
+  return remaining.length || words(cut) - filler < words(scenes) * 0.6 ? null : { scenes: cut, dropped };
+}
+
+export function findWeightViolations(text: string, allowed: Set<string>, source = ""): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   const isAllowed = (n: string) => allowed.has(n) || allowed.has(n.replace(/\.0+$/, ""));
@@ -112,6 +197,7 @@ export function findWeightViolations(text: string, allowed: Set<string>): string
     if (n < WEIGHT_MIN || n > WEIGHT_MAX) continue;
     if (isAllowed(tok)) continue;
     if (NON_WEIGHT_UNIT.test(rest)) continue; // non-weight unit follows
+    if (spokenTheSameWayInSource(text, idx, idx + tok.length, tok, source)) continue;
     flag(tok);
   }
 
@@ -127,6 +213,8 @@ export function findWeightViolations(text: string, allowed: Set<string>): string
     if (/[$£€]/.test(prev)) continue;
     const rest = text.slice((m.index ?? 0) + run.length);
     if (NON_WEIGHT_UNIT.test(rest)) continue;
+    const at = m.index ?? 0;
+    if (spokenTheSameWayInSource(text, at, at + run.length, s, source)) continue;
     flag(s);
   }
 

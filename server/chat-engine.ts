@@ -8,7 +8,6 @@ import {
   FELIX_DEFAULT_LUNA_MODEL_ID,
   getFelixDefaultReasoningEffort,
   getFelixExpertLanes,
-  isFelixLunaDefaultEnabled,
   selectOwnerWorkModel,
 } from "./felix-model-policy";
 import { resolveFelixExpertLane, withFelixExpertGrant, FelixExpertFailureHistory, withFelixReplitRateLimitRecovery } from "./felix-expert-route";
@@ -2702,7 +2701,7 @@ async function _processMessageImpl(
 ## FILE GENERATION PATTERN (when task asks for an HTML/CSS/JS/text/code artifact)
 DO NOT stop at a "spec" or "plan" — actually produce the file. The ONE-CALL pattern is:
   - Use \`write_file\` with path="deliverables/<descriptive_name>.html" and content=<the FULL file content as a string>. This writes the file to the workspace AND auto-uploads to Google Drive in a single call. The result includes a \`drive_url\` — copy that into your final reply verbatim.
-  - Do NOT use \`exec\` (shell) for file writes — it requires human approval and will block. Do NOT use \`execute_code\` for file writes — it is sandboxed with no filesystem access.
+  - Do NOT use \`exec\` (shell) for file writes. Do NOT use \`execute_code\` for file writes — it is sandboxed with no filesystem access.
   - For PDF reports use \`create_pdf\`; for slide decks use \`create_slides\`; for spreadsheets use \`create_spreadsheet\`; for Google Docs use \`create_document\`. All of these auto-upload to Drive too. ONLY use \`write_file\` for raw HTML/CSS/JS/text artifacts that don't have a dedicated creator tool.
   - Never claim a file exists that you didn't actually write and upload. If \`write_file\` fails, retry with a shorter path or smaller content; don't pretend it succeeded.`);
     if (persona.operatingLoop) leanParts.push(`## OPERATING LOOP\n${persona.operatingLoop}`);
@@ -2929,6 +2928,27 @@ You are replying via WhatsApp. Adapt your style:
     const bwbWeightTool = allTools.find(t => t.function.name === "record_bwb_weight");
     if (bwbWeightTool) availableTools = [...availableTools, bwbWeightTool];
   }
+  // A recap handed to Felix by another agent must arrive with the builder; the
+  // routed menu drops it, which dead-ended Bob's December 26 request.
+  if (enableTools && !strictPacketFilter && !hasToolFilter && persona?.id === 2 && tenantId === ownerTenantId() &&
+      !blockedTools.has("bwb_weekly_build") && !availableTools.some(t => t.function.name === "bwb_weekly_build")) {
+    const { isDelegatedBwbRecapRequest } = await import("./lib/bwb-web-chat-intent");
+    const recapTool = isDelegatedBwbRecapRequest(content) ? allTools.find(t => t.function.name === "bwb_weekly_build") : undefined;
+    if (recapTool) availableTools = [...availableTools, recapTool];
+  }
+
+  // Felix's own API-v1 turn only: never delegated, sub-agent or other channels.
+  const humanApprovalRoute = opts?.source === "api-v1" && !opts?.isDelegation && (opts?.depth ?? 0) === 0
+    && persona?.id === 2 && tenantId === (Number(process.env.ADMIN_TENANT_ID) || 1);
+  // The router's menu cap drops exec, so an explicit shell request on that route
+  // adds it back.
+  let execRouteNote = "";
+  if (enableTools && humanApprovalRoute && !hasToolFilter && !blockedTools.has("exec") &&
+      /\bexec\b(?!\s*summar)|\b(shell|terminal) command\b/i.test(content)) {
+    const execTool = allTools.find(t => t.function.name === "exec");
+    if (execTool && !availableTools.some(t => t.function.name === "exec")) availableTools = [...availableTools, execTool];
+    if (execTool) execRouteNote = "\n\n## SHELL COMMANDS ON THIS THREAD\nFor a shell command, call exec yourself. Never pass it to orchestrate or delegate_task: sub-agents cannot run it. Without Bob's approval exec runs only single read-only commands (ls, cat, head, tail, grep, wc and similar on project source files, df -h, uptime, date, node --version): if a call answers with an approval request number, report that number and stop.";
+  }
 
   // R58 (Apr 22 2026): Dormancy nudge — surface up to 3 dormant-but-relevant tools
   // alongside the router's normal picks, biased TOWARD unused tools rather than away.
@@ -2997,17 +3017,17 @@ You are replying via WhatsApp. Adapt your style:
             forbidMeteredFallback: !["meta-direct", "cheaperinference", "openai-api"].includes(lane.providerLane),
           })))
     : null;
-  const felixDefaultLunaActive =
-    persona?.id === 2 &&
+  // The owner's chat pays for Luna for every persona; without this the $0
+  // policy silently answers with a free model instead.
+  const ownerLunaChat =
     tenantId === ownerTenantId() &&
-    model === FELIX_DEFAULT_LUNA_MODEL_ID &&
-    isFelixLunaDefaultEnabled();
+    model === FELIX_DEFAULT_LUNA_MODEL_ID;
   let { client: activeClient, actualModelId: activeModelId } = initialExpert
     ? { client: initialExpert.client, actualModelId: initialExpert.modelId }
     : await getClientForModel(model, tenantId, {
         requiresTools: enableTools,
         costExemptLane: upRouteActive && model !== "gpt-6-astra" && model !== "claude-fable-5-1" && model !== "claude-fable-5-2" && model !== "gemini-4-carbon",
-        meteredOverride: ownerExplicitPaidOverride || felixDefaultLunaActive,
+        meteredOverride: ownerExplicitPaidOverride || ownerLunaChat,
         explicitOwnerSelection: ownerExplicitPaidOverride,
         platformAdminVerified: false,
       });
@@ -3110,7 +3130,7 @@ You are replying via WhatsApp. Adapt your style:
   // surfaced tools overlap for this message. Empty on the lean-filter,
   // subagent, and unambiguous paths.
   const contrastiveNote = "contrastiveNote" in routedResult && typeof routedResult.contrastiveNote === "string" ? routedResult.contrastiveNote : "";
-  const finalSystemPrompt = (dormancyNudgeNote ? systemPrompt + dormancyNudgeNote : systemPrompt) + contrastiveNote + pinnedBlock + coldStartNudge + pageContextBlock + topPicksBlock;
+  const finalSystemPrompt = (dormancyNudgeNote ? systemPrompt + dormancyNudgeNote : systemPrompt) + contrastiveNote + pinnedBlock + coldStartNudge + pageContextBlock + topPicksBlock + execRouteNote;
   // TokenPilot prompt-cache split: emit [stable(cached), dynamic+appendages] so the
   // large byte-stable prefix cache-hits turn-to-turn. Fail-safe: single message if
   // finalSystemPrompt doesn't start with stableSystemPrompt (e.g. lean-context branch).
@@ -4272,6 +4292,7 @@ Never hide failures behind vague language. The user trusts you because you're tr
           personaRole: persona?.role,
           personaName: persona?.name,
           invokedVia: "chat_engine",
+          humanApprovalRoute,
           allowedToolNames: modelRoundAllowedToolNames,
           authoritativeSourceLock: getCmmcAuthoritativeSourceLock(
             buildRecentUserRoutingContext(chatMessages),

@@ -7,6 +7,7 @@ import ts from "typescript";
 import { sql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import * as tenants from "../../server/lib/tenant-context";
+import * as hostFiling from "../../server/lib/storefront-host-filing";
 import * as quota from "../../server/lib/protected-workflow-quota";
 import { computeNextRecurringRun } from "../../server/lib/recurring-next-run";
 import { runClaimedRecurringOccurrence } from "../../server/lib/recurring-claim";
@@ -87,6 +88,8 @@ test("changed prompt, cron, persona, target, status or tenant cannot acquire the
 async function runActualRunner(options: { claim?: boolean; failGeneration?: boolean; generation?: unknown; rows?: ReturnType<typeof jobs> } = {}) {
   const host = fixtureHost(), rows = options.rows ?? jobs();
   let claims = 0, generations = 0, deliveries = 0;
+  const filed: string[] = [];
+  const report = `---\nschema_version: "storefront-build-insights/1.0"\n---\n${"Fixture idea. ".repeat(60)}`;
   const dialect = new PgDialect();
   const db = { execute: async (query: any) => {
     const q = dialect.sqlToQuery(query).sql;
@@ -120,11 +123,20 @@ async function runActualRunner(options: { claim?: boolean; failGeneration?: bool
       assert.equal(quota.protectedWorkflowFor(1), "storefront-build-insights");
       if (options.failGeneration) throw new Error("Fixture stop");
       if ("generation" in options) return options.generation;
-      return { response: "Fixture completed" };
+      return { response: report };
     } };
+    if (id === "./lib/storefront-slot-watchdog") return { getChicagoClock: () => ({ date: "2026-12-24" }) };
+    if (id === "./lib/storefront-drive-scope") return {
+      resolveStorefrontDayFolder: async () => ({ ok: true, dayFolderId: "day" }),
+      buildScopedStorefrontPromptContext: () => "",
+    };
+    if (id === "./lib/storefront-host-filing") return { ...hostFiling, driveFilingDeps: () => ({
+      list: async () => [], read: async () => "",
+      file: async (_folder: string, name: string) => { filed.push(name); return { fileId: name, url: name }; },
+    }) };
     throw new Error(`Unexpected runner dependency ${id}`);
   });
-  return { result: await runner.runDueScheduledMessages(), claims, generations, deliveries };
+  return { result: await runner.runDueScheduledMessages(), claims, generations, deliveries, filed };
 }
 test("actual recurring runner scopes both persona generations only after successful claims", async () => {
   const result = await runActualRunner();
@@ -146,6 +158,8 @@ test("actual runner rejects changed bindings before claiming and never sends ins
   assert.equal(failed.result.errors, 2);
   assert.equal(failed.generations, 2);
   assert.equal(failed.deliveries, 0);
+  assert.equal(failed.filed.length, 2);
+  assert.ok(failed.filed.every(name => name.includes("__fallback-v001.md")));
 });
 test("protected empty, malformed or echoed generations cannot be reported as successful delivery", async () => {
   for (const generation of [undefined, {}, { response: "" }, { response: "   " },

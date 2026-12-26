@@ -1,6 +1,7 @@
 import { db } from "../db";
 import { agentApprovals, agentRuns } from "@shared/schema";
-import { eq, and, desc, lt, sql } from "drizzle-orm";
+import { eq, and, desc, gt, lt, sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
 import { renderFailureContract } from "./failure-contract";
 
 export type ApprovalStatus = "pending" | "approved" | "rejected" | "expired";
@@ -186,4 +187,93 @@ export async function expireStaleApprovals(): Promise<number> {
     throw new Error(`expireStaleApprovals: all ${runsAttempted} linked run update(s) failed — systemic failure suspected; ${result.length} approval(s) expired but their runs are left un-failed`);
   }
   return result.length;
+}
+
+// ── Human approval for spend actions on the Felix API route ─────────────
+// A row is bound to one tenant, tool, API thread (the "run" on this route,
+// which has no agent_runs id) and the exact arguments, and is used once.
+// `requestedBy` is server-owned: the request_approval tool cannot set it.
+
+export const TOOL_GATE_REQUESTER = "tool-gate:api-v1";
+const MAX_PENDING_TOOL_REQUESTS = 25;
+
+export interface ToolApprovalTarget {
+  tenantId: number;
+  toolName: string;
+  conversationId: number;
+  args: Record<string, unknown>;
+}
+
+/** Model-supplied underscore and identity fields are never part of the request. */
+export function toolRequestArgs(args: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(args ?? {})
+    .filter(([key, value]) => !key.startsWith("_") && key !== "tenantId" && value !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b)));
+}
+
+function toolRequestDigest(target: ToolApprovalTarget): string {
+  return createHash("sha256")
+    .update(JSON.stringify([target.toolName, target.conversationId, toolRequestArgs(target.args)]))
+    .digest("hex");
+}
+
+function sameRequest(target: ToolApprovalTarget) {
+  return and(
+    eq(agentApprovals.tenantId, target.tenantId),
+    eq(agentApprovals.requestedBy, TOOL_GATE_REQUESTER),
+    sql`${agentApprovals.context}->>'digest' = ${toolRequestDigest(target)}`,
+    gt(agentApprovals.expiresAt, new Date()),
+  );
+}
+
+/** A human-approved, unexpired, unused row for exactly this call. */
+export async function findApprovedToolApproval(target: ToolApprovalTarget): Promise<number | null> {
+  const [row] = await db.select({ id: agentApprovals.id }).from(agentApprovals)
+    .where(and(sameRequest(target), eq(agentApprovals.status, "approved"),
+      sql`${agentApprovals.context}->>'consumedAt' IS NULL`))
+    .limit(1);
+  return row?.id ?? null;
+}
+
+/** Atomic single use, called immediately before dispatch. */
+export async function consumeToolApproval(id: number, target: ToolApprovalTarget): Promise<boolean> {
+  const rows = await db.update(agentApprovals).set({
+    context: sql`${agentApprovals.context} || ${JSON.stringify({ consumedAt: new Date().toISOString() })}::jsonb`,
+  }).where(and(eq(agentApprovals.id, id), sameRequest(target), eq(agentApprovals.status, "approved"),
+    sql`${agentApprovals.context}->>'consumedAt' IS NULL`))
+    .returning({ id: agentApprovals.id });
+  return rows.length === 1;
+}
+
+/** Queue one request for the owner. Returns null when the queue is full. */
+export async function requestToolApproval(target: ToolApprovalTarget): Promise<number | null> {
+  const [existing] = await db.select({ id: agentApprovals.id }).from(agentApprovals)
+    .where(and(sameRequest(target), eq(agentApprovals.status, "pending"))).limit(1);
+  if (existing) return existing.id;
+  const pending = await db.select({ id: agentApprovals.id }).from(agentApprovals)
+    .where(and(eq(agentApprovals.tenantId, target.tenantId),
+      eq(agentApprovals.requestedBy, TOOL_GATE_REQUESTER),
+      eq(agentApprovals.status, "pending"), gt(agentApprovals.expiresAt, new Date())))
+    .limit(MAX_PENDING_TOOL_REQUESTS);
+  if (pending.length >= MAX_PENDING_TOOL_REQUESTS) return null;
+  const row = await createApproval({
+    tenantId: target.tenantId,
+    requestedBy: TOOL_GATE_REQUESTER,
+    question: `Felix asks to run ${target.toolName}`,
+    context: {
+      toolName: target.toolName,
+      conversationId: target.conversationId,
+      args: toolRequestArgs(target.args),
+      digest: toolRequestDigest(target),
+    },
+  });
+  return row.id;
+}
+
+/** Pending and decided tool requests for the owner's approve screen. */
+export async function listToolApprovals(tenantId: number, limit = 100) {
+  return db.select().from(agentApprovals)
+    .where(and(eq(agentApprovals.tenantId, tenantId), eq(agentApprovals.requestedBy, TOOL_GATE_REQUESTER)))
+    .orderBy(desc(agentApprovals.requestedAt))
+    .limit(limit);
 }

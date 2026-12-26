@@ -5,6 +5,21 @@ import releaseFacts from "../../../docs/release-facts.json";
 
 const updates = [
   {
+    title: "Weekly recap reliability and a Friday readiness email",
+    business: "The weekly recap starts from the usual prompt, keeps real numbers such as blood sugar readings, and cuts a stray figure instead of giving up. A Friday email reports whether what Saturday's build depends on is reachable.",
+    technical: "Command-first launch admission, source-grounded non-weight numbers in the weight guard, salvage of the best draft, and a read-only Friday check sent through verified owner Gmail with a dated message key.",
+  },
+  {
+    title: "Spend-only approval and a restricted shell",
+    business: "Your assistant asks before spending money, running a full shell, sending email or changing approval rules, and otherwise gets on with the work.",
+    technical: "Owner-tenant spend classification, read-only shell allowlist without approval, atomic daily allowance for declared amounts, and owner-key approval routes that are off until the key is configured.",
+  },
+  {
+    title: "Task ledger, Agent Hub and direct jury lanes",
+    business: "Delegated work counts as done only when its file actually opens, Felix can read Agent Hub messages, and the owner jury calls each model company directly.",
+    technical: "task_ledger with Drive verification and a shared JSON mirror, Felix-only agent_hub tool, and JURY_DIRECT_LANES for OpenAI, Anthropic and xAI.",
+  },
+  {
     title: "Claude Opus 5.6 & GPT-6.3 Astra Standing Jury + Sonnet 5.6 Reasoning (GPT-6 Luna Workhorse Preserved)",
     business: "Complex multi-model jury reviews now pair Claude Opus 5.6 (Direct Anthropic) and GPT-6.3 Astra (Direct OpenAI) with DeepSeek V4 Pro, and deep reasoning or coding tasks route to Claude Sonnet 5.6—while GPT-6 Luna remains the primary workhorse for everyday chat, Felix, subagents, classification, and routine automation.",
     technical: "Wired claude-opus-5-6 ($4/$20 per 1M, 1M ctx, 128K out) and gpt-6.3-astra ($8/$40 per 1M) onto the standing 3-lane frontier jury (Openference DeepSeek V4 Pro, Direct OpenAI GPT-6.3 Astra, Direct Anthropic Claude Opus 5.6) and claude-sonnet-5-6 ($2/$10 per 1M) on the explicit-owner reasoning tier and auto-router reasoning/coding categories, with automatic temperature/top_p/top_k stripping, CLAUDE_SONNET_56_REASONING_DISABLED=1 kill switch, and baseline fast/balanced tiers untouched.",

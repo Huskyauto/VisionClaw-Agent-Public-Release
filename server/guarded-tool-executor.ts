@@ -54,6 +54,16 @@ export interface GuardedExecContext {
    */
   skipApprovalGate?: boolean;
   /**
+   * Set by chat-engine only for Felix's own API-v1 turn on the owner tenant.
+   * Spend actions may then use an owner-decided agent_approvals row.
+   */
+  humanApprovalRoute?: boolean;
+  /**
+   * The owner answered a confirmation prompt for this exact call. Set only by the
+   * web chat flow. For spend, skipApprovalGate alone is not a human decision.
+   */
+  humanConfirmed?: boolean;
+  /**
    * Server-owned source constraint derived from trusted conversation history.
    * Never read this from model-authored tool arguments.
    */
@@ -199,6 +209,36 @@ export async function executeGuardedTool(
     } catch (_silentErr) { logSilentCatch("server/guarded-tool-executor.ts", _silentErr); }
   }
 
+  // Spend and full-shell calls on the Felix API route can be approved only by a row the
+  // owner decided on the approve screen. Nothing in args can influence this.
+  let humanApproval: { id: number; target: import("./agentic/approvals").ToolApprovalTarget } | null = null;
+  let approvalTarget: import("./agentic/approvals").ToolApprovalTarget | null = null;
+  if (ctx.humanApprovalRoute === true && ctx.skipApprovalGate !== true && ctx.conversationId) {
+    try {
+      const approvals = await import("./agentic/approvals");
+      const { needsHumanDecision } = await import("./safety/spend-tools");
+      if (needsHumanDecision(toolName, args)) {
+        approvalTarget = { tenantId, toolName, conversationId: ctx.conversationId, args: { ...args } };
+        const id = await approvals.findApprovedToolApproval(approvalTarget);
+        if (id !== null) humanApproval = { id, target: approvalTarget };
+      }
+    } catch (e: any) {
+      console.error(`[guarded-exec] approval lookup failed for ${toolName}: ${e?.message} — staying blocked`);
+    }
+  }
+
+  // Spend runs on a human decision or within the standing allowance. The
+  // allowance is reserved just before dispatch, below.
+  const { isSpendAction } = await import("./safety/spend-tools");
+  const spend = isSpendAction(toolName, args);
+  const humanDecided = humanApproval !== null ||
+    (ctx.skipApprovalGate === true && (!spend || ctx.humanConfirmed === true));
+  let useAllowance = false;
+  if (spend && !humanDecided) {
+    const { fitsAllowance } = await import("./safety/spend-allowance");
+    useAllowance = await fitsAllowance(toolName, args, { tenantId, invokedVia: ctx.invokedVia });
+  }
+
   // R75.B — DESTRUCTIVE TOOL POLICY (AHB defense, action boundary). Even if
   // a stylistically-obfuscated jailbreak slipped past the intent gate and
   // convinced the LLM to emit a harmful tool call, this layer rejects it
@@ -215,14 +255,30 @@ export async function executeGuardedTool(
       personaName: ctx.personaName ?? ctx.personaRole,
       invokedVia: ctx.invokedVia,
       // SECURITY: approval is sourced ONLY from the trusted execution context
-      // (ctx.skipApprovalGate — set by main_chat's own SSE-streamed HITL gate),
+      // (ctx.skipApprovalGate — set by main_chat's own SSE-streamed HITL gate —
+      // or an owner-decided approvals row looked up above),
       // NEVER from caller/model-authored args. Nothing in the repo legitimately
       // produces `_approvedByGate: true`; reading it here would let a model emit
       // it in toolArgs to self-approve a destructive tool. Fail-CLOSED.
-      hasApproval: ctx.skipApprovalGate === true,
+      hasApproval: humanDecided || useAllowance,
     });
     if (policyResult.action === "block") {
-      return { error: `Blocked by destructive-tool policy: ${policyResult.reason}` };
+      const message = `Blocked by destructive-tool policy: ${policyResult.reason}`;
+      if (approvalTarget && !humanApproval && policyResult.reason?.includes("requires a fresh agent_approvals row")) {
+        try {
+          const { requestToolApproval } = await import("./agentic/approvals");
+          const approvalId = await requestToolApproval(approvalTarget);
+          if (approvalId !== null) {
+            return {
+              error: `${message}. Approval request #${approvalId} is waiting for Bob on the Tool Approvals page. After he approves it, repeat the identical call in this thread. Do not work around this.`,
+              approvalId,
+            };
+          }
+        } catch (e: any) {
+          console.error(`[guarded-exec] could not queue approval for ${toolName}: ${e?.message}`);
+        }
+      }
+      return { error: message };
     }
   } catch (e: any) {
     // Fail-closed: policy module errors must not allow destructive calls through.
@@ -259,11 +315,11 @@ export async function executeGuardedTool(
   // high-risk / confirmation-required tools. Same "stop the consumer reading
   // the caller field" pattern as _approvedByGate / _tenantId above. Fail-CLOSED.
   const skipGate = shouldSkipApprovalGate(ctx);
-  let trustedApprovalGranted = ctx.skipApprovalGate === true;
+  let trustedApprovalGranted = humanDecided || useAllowance;
   if (!skipGate) {
     try {
       const { classifyToolRisk, requestToolConfirmation, recordMutation } = await import("./tool-mutation");
-      const risk = classifyToolRisk(toolName, scopedArgs);
+      const risk = classifyToolRisk(toolName, scopedArgs, { tenantId, invokedVia: ctx.invokedVia });
       if (risk.isMutating) {
         recordMutation({
           timestamp: new Date().toISOString(),
@@ -274,7 +330,7 @@ export async function executeGuardedTool(
           conversationId: ctx.conversationId,
         });
       }
-      if (risk.requiresConfirmation) {
+      if (risk.requiresConfirmation && !humanApproval && !useAllowance) {
         const { confirmationId, promise } = requestToolConfirmation(
           toolName,
           scopedArgs,
@@ -422,6 +478,24 @@ export async function executeGuardedTool(
       });
     }
     if (ctx.signal?.aborted) throw new Error("Trusted execution cancelled before dispatch");
+    if (humanApproval) {
+      const { consumeToolApproval } = await import("./agentic/approvals");
+      if (!(await consumeToolApproval(humanApproval.id, humanApproval.target))) {
+        return { error: `Approval #${humanApproval.id} is no longer usable; no execution.`, blocked: true };
+      }
+    }
+    if (useAllowance) {
+      const { reserveAllowance } = await import("./safety/spend-allowance");
+      // Another call may have used the day's room since the check above.
+      if (!(await reserveAllowance(toolName, execArgs, { tenantId, invokedVia: ctx.invokedVia, conversationId: ctx.conversationId }))) {
+        const approvalId = approvalTarget
+          ? await (await import("./agentic/approvals")).requestToolApproval(approvalTarget) : null;
+        return {
+          error: `The standing spend allowance has no room for this call; it was not executed.${approvalId !== null ? ` Approval request #${approvalId} is waiting for Bob.` : ""}`,
+          blocked: true,
+        };
+      }
+    }
     ctx.onDispatch?.();
     result = await executeToolWithTimeout(toolName, execArgs, {
       tenantId, actor: ctx.actor ?? "persona", invokedVia: ctx.invokedVia,

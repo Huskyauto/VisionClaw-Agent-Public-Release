@@ -6,7 +6,7 @@ import {
   moveToIncomeProduct,
 } from "../../server/lib/ideabrowser-opportunity-lifecycle";
 
-test("ranks eligible IdeaBrowser ideas by composite then id and caps at five", () => {
+test("excludes already-promoted ideas, then ranks eligible IdeaBrowser ideas by composite then id and caps at five", () => {
   const ranked = rankEligibleIdeas([
     { id: 2, tags: ["ideabrowser", "idea-stage"], metadata: { priority: { composite: 80 } } },
     { id: 9, tags: ["isenberg", "idea-stage"], metadata: { priority: { composite: 80 } } },
@@ -20,7 +20,7 @@ test("ranks eligible IdeaBrowser ideas by composite then id and caps at five", (
     })),
   ]);
 
-  assert.deepEqual(ranked.map((project) => project.id), [12, 9, 2, 20, 21]);
+  assert.deepEqual(ranked.map((project) => project.id), [9, 2, 20, 21, 22]);
 });
 
 test("promotion is additive and idempotent-oriented", () => {

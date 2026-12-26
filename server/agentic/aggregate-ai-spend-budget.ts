@@ -72,7 +72,8 @@ export async function reserveAggregateAiSpend(
   requireAttemptKey(args.attemptKey);
   assertUnreservedAttemptKey(args.attemptKey);
   requirePositiveSafeInteger(args.maximumCostCents, "maximumCostCents");
-  if (args.maximumCostCents > AGGREGATE_AI_DAILY_CAP_CENTS) {
+  const ownerUnlimited = process.env.OWNER_UNLIMITED_MODE === "1" && args.tenantId === 1;
+  if (!ownerUnlimited && args.maximumCostCents > AGGREGATE_AI_DAILY_CAP_CENTS) {
     throw new Error("[aggregate-ai-budget] request bound exceeds the $30 UTC-day ceiling");
   }
   const store = deps.store ?? databaseStore;
@@ -92,7 +93,7 @@ export async function reserveAggregateAiSpend(
     if (!Number.isSafeInteger(committedAndHeld) || committedAndHeld < 0) {
       throw new Error("[aggregate-ai-budget] stored daily total is invalid; refusing paid admission");
     }
-    if (!workflow && committedAndHeld + args.maximumCostCents > AGGREGATE_AI_DAILY_CAP_CENTS) {
+    if (!ownerUnlimited && !workflow && committedAndHeld + args.maximumCostCents > AGGREGATE_AI_DAILY_CAP_CENTS) {
       throw new SharedBudgetUnavailable(Date.parse(`${utcDay}T00:00:00Z`) + 24 * 60 * 60_000, "daily_cap");
     }
     return tx.insertReservation({

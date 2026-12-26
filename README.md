@@ -1,6 +1,23 @@
 # VisionClaw Agent
 
-## Latest source update — R140+sec (December 21, 2026)
+## Latest source update — R141 (December 26, 2026)
+
+- **Weekly recap reliability:** the owner's saved prompt starts the build even
+  with extra wording; non-weight numbers spoken in the week's clips are no
+  longer rejected; a stray figure is cut instead of ending the build.
+- **Friday readiness email:** Fridays from 9 AM Central the published app checks
+  clips, render workflow, script writer, voice and transcription and emails the
+  owner. It does not render a test video.
+- **Spend-only approval:** spending, full shell, outbound email and approval-rule
+  changes need the owner; unapproved shell commands are read-only. A standing
+  allowance covers declared amounts only.
+- **Task ledger and Agent Hub:** work completes only with a Drive file that opens;
+  Felix can read and acknowledge Agent Hub packets.
+- **Jury, backups and fixes:** owner jury on direct OpenAI, Anthropic and xAI
+  lanes; backup export includes tenants and file metadata; long Copilot briefs;
+  timed-out final steps still file finished work.
+
+## Previous source update — R140+sec (December 21, 2026)
 
 - **Claude 5.6 & GPT-6.3 Astra Standing Jury + Sonnet 5.6 Reasoning (GPT-6 Luna Workhorse Preserved):**
   wired `claude-opus-5-6` ($4/$20 per 1M, 1M ctx, 128K out) on seat 3 and
@@ -37,7 +54,7 @@
   without burning the daily attempt on pre-dispatch skips; and scrubbed `?key=`
   query parameters from Android companion WebSocket error messages.
 - **Current documentation:** business/technical landing views, dashboard updates,
-  sidebar badges, changelog, SEO metadata, and both READMEs share the `R140+sec`
+  sidebar badges, changelog, SEO metadata, and both READMEs share the `R141`
   summary. This repository exports eligible sanitized source only—not private
   records, customer uploads, credentials, runtime state, or proprietary material.
   A source push is not an application deployment or whole-platform certification.
@@ -305,8 +322,8 @@ excluded by the existing export policy.
   See the [November source reconciliation](docs/platform-update-2026-11-04.md).
 
 **429 registered tools · 386 publicly documented tools · 18 personas · 68 platform
-skills · 152 active capabilities · 204 declared / 285 live development tables ·
-909 platform indexes · 107 curated models · 41 governance rules.**
+skills · 152 active capabilities · 204 declared / 287 live development tables ·
+914 platform indexes · 108 curated models · 41 governance rules.**
 These are dated development measurements, not production telemetry.
 
 Recent source additions include an eight-document **AI Stack Decision Review**
@@ -377,7 +394,7 @@ Instead of a single chatbot, you get a full agent workforce. Give it a task. The
 
 **Earlier source update — R137+sec (October 19, 2026): Business pilots, company report packages and evidence-first operations.** Owner-only health/re-scan, release, governance and cost/routing pilots; read-only website readiness; sourced company reports with required audio; private alert logs; receipt-backed delivery checks, outcome-first briefings and video packaging. Private report packages are excluded from generic tenant file access. [Feature/access matrix](docs/platform-update-2026-10-19.md). Forks need their own credentials, entitlements and configuration. Focused live pilot verification is not universal certification; GitHub synchronization is not website publication.
 
-The retained November 19 application inventory covered 1,644 source modules in `client/src`, `server` and `shared`; that module inventory was not rerun for this census. Not every component is a standalone route. **429 total registered tools · 386 public documented tools · 68 total skills · 152 active capabilities · 18 personas · 204 declared / 285 live development tables · 41 governance rules · 909 platform indexes · 107 curated AI models · 6 AI providers · 6 deployment targets.** These platform counts are the December 21 **development evidence snapshot**, not live production telemetry. The public tool index deliberately excludes trusted-persona-only tools. Current release facts: [`docs/release-facts.json`](docs/release-facts.json). Browsable indexes: [`docs/tools.md`](docs/tools.md) · [`docs/personas.md`](docs/personas.md).
+The retained November 19 application inventory covered 1,644 source modules in `client/src`, `server` and `shared`; that module inventory was not rerun for this census. Not every component is a standalone route. **430 total registered tools · 386 public documented tools · 68 total skills · 152 active capabilities · 18 personas · 204 declared / 287 live development tables · 41 governance rules · 914 platform indexes · 108 curated AI models · 6 AI providers · 6 deployment targets.** These platform counts are the December 26 **development evidence snapshot**, not live production telemetry. The public tool index deliberately excludes trusted-persona-only tools. Current release facts: [`docs/release-facts.json`](docs/release-facts.json). Browsable indexes: [`docs/tools.md`](docs/tools.md) · [`docs/personas.md`](docs/personas.md).
 
 ### October 9–14 source updates
 
@@ -479,7 +496,7 @@ flowchart TB
     P1 --> TOOLS
     P2 --> TOOLS
 
-    subgraph TOOLS["Tool layer — 429 total registered tools"]
+    subgraph TOOLS["Tool layer — 430 total registered tools"]
         direction TB
         T1["File I/O · web · email · LLM · payments · drive"]
         T2["TNR snapshots — supported recovery, not reversal of every side effect"]
@@ -513,7 +530,7 @@ flowchart TB
     Engineer)        Writer)          Research)              runtime adapter)
         │                │                │                       │
         └──────┬─────────┴────────────────┴───────────────────────┘
-               │  tool dispatch (429 total registered tools)
+               │  tool dispatch (430 total registered tools)
                ▼
    ┌──────────────────────────────────────────────────────────────┐
    │  Tool layer: file I/O · web · email · LLM · payments · drive │
@@ -653,7 +670,7 @@ Real screenshots from the live instance at [agenticcorporation.net](https://agen
 | Skills | 68 total (63 DB-seeded skills + 5 platform agent skills) |
 | Frontend Page Components | 115 (plus one page-data module; not all standalone routes) |
 | API Endpoints | 300+ |
-| Database Tables | 204 declared / 285 live development |
+| Database Tables | 204 declared / 287 live development |
 | Platform Indexes | 909 (630 non-PK) |
 
 ---
@@ -678,7 +695,7 @@ Real screenshots from the live instance at [agenticcorporation.net](https://agen
                    │             │              │
                    ▼             ▼              ▼
             ┌─────────────────────────────────────────┐
-            │     429 Total Registered Tools          │
+            │     430 Total Registered Tools          │
             │  Search · Write · Build · Analyze ·     │
             │  Email · Pay · Generate · Research       │
             └──────────────────┬──────────────────────┘
@@ -734,7 +751,7 @@ Every agent has a defined role, personality, skill set, and operating rules. The
 
 ### AI & Intelligence
 
-- **107 Curated AI Models in the Development Registry** with configured routing across supported providers. Bring your own provider credentials — availability and billing are governed by provider and account terms, not a promise of universally free inference.
+- **108 Curated AI Models in the Development Registry** with configured routing across supported providers. Bring your own provider credentials — availability and billing are governed by provider and account terms, not a promise of universally free inference.
 - **Adaptive Model Discovery (R73)** — a daily background task scans OpenRouter's full catalog of 1000+ models, tier-classifies each by completion price (reasoning / powerful / balanced / fast), probes the Replit gateway for new releases, and emails the owner a ranked digest of new models worth adding to the registry. Hard caps prevent inbox spam (10 alerts/run max), lifetime dedupe prevents re-alerts, and silent days mean nothing changed.
 - **Streaming Responses** via Server-Sent Events (SSE) — real-time token-by-token output
 - **Thinking Mode** — explainable reasoning with decision traces for complex problems
@@ -878,7 +895,7 @@ server/                       # Express backend
   providers.ts                # Multi-provider routing (GPT-6 Luna workhorse, Claude 5.6 jury/reasoning, Gemini, xAI)
   moa.ts                      # Standing 3-lane frontier jury & polarity/steelman synthesis
   tools.ts                    # Legacy tool facade + dispatcher (strangler-fig split in progress)
-  tools/                      # 429 total registered tools — per-domain modules (70+ domains) + shared middleware
+  tools/                      # 430 total registered tools — per-domain modules (70+ domains) + shared middleware
     domains/                  # crm, finance, media, legal, knowledge, delivery, governance, ...
     middleware/               # Extracted dispatch middleware (policy, telemetry, tenant seam)
   daily-ai-insights/          # Shared daily research exchange, review, recovery, and capped Luna fallback

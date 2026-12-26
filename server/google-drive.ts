@@ -1503,6 +1503,18 @@ export async function requireTenantDriveFileAccess(
   });
 }
 
+/** Every folder the tenant owns, for name search only; callers must batch. */
+async function getAllTenantDriveRoots(tenantId: number): Promise<string[]> {
+  assertDriveTenant(tenantId);
+  const { sql } = await import("drizzle-orm");
+  const result: any = await db.execute(sql`
+    SELECT drive_folder_id FROM tenants WHERE id = ${tenantId} AND drive_folder_id IS NOT NULL
+    UNION SELECT drive_folder_id FROM projects WHERE tenant_id = ${tenantId} AND drive_folder_id IS NOT NULL
+    LIMIT 2000
+  `);
+  return (result.rows || result).map((row: any) => row.drive_folder_id).filter(Boolean);
+}
+
 export async function getTenantDriveReadRoots(tenantId: number, projectId?: number, folderId?: string): Promise<string[]> {
   if (!folderId) return getTenantDriveRoots(tenantId, projectId);
   const meta = await requireTenantDriveFileAccess(tenantId, folderId, projectId, { readOnly: true });
@@ -2128,6 +2140,7 @@ export async function searchDriveFiles(params: {
     let discoveryErrorDetail: string | undefined;
     let nextPageToken: string | undefined;
     let providerSearched = false;
+    let moreInBatches = false;
     if (params.pageToken != null && (typeof params.pageToken !== "string" || params.pageToken.length > 4096)) throw new Error("Invalid Drive page token");
     const pattern = params.namePattern.toLowerCase();
 
@@ -2200,19 +2213,30 @@ export async function searchDriveFiles(params: {
     // not registered, including pre-R98 uploads).
     if (matches.length < limit && isDriveConfigured()) {
       try {
-        const roots = await getTenantDriveReadRoots(params.tenantId, params.projectId, params.folderId);
+        // An unscoped search covers every folder this tenant owns, which can
+        // exceed one query; search them in batches rather than refusing.
+        const roots = !params.projectId && !params.folderId && !params.pageToken
+          ? await getAllTenantDriveRoots(params.tenantId)
+          : await getTenantDriveReadRoots(params.tenantId, params.projectId, params.folderId);
         if (!roots.length) throw new Error("Drive source folders are unavailable");
-        const folderScope = ` and ${driveParentQuery(roots)}`;
         const safePattern = params.namePattern.replace(/['\\]/g, "\\$&");
-        let q = `name contains '${safePattern}' and trashed=false${folderScope}`;
-        if (params.mimeType) q += ` and mimeType='${params.mimeType.replace(/['\\]/g, "\\$&")}'`;
-        const url = `/drive/v3/files?supportsAllDrives=true&includeItemsFromAllDrives=true&q=${encodeURIComponent(q)}&pageSize=${limit - matches.length}&fields=nextPageToken,incompleteSearch,files(id,name,mimeType,size,createdTime,webViewLink,webContentLink,parents)&orderBy=modifiedTime desc${params.pageToken ? `&pageToken=${encodeURIComponent(params.pageToken)}` : ""}`;
-        const result = await driveJson(url);
-        if (result?.error || !Array.isArray(result?.files)) throw new Error("Drive source search failed");
+        const batches: string[][] = [];
+        for (let i = 0; i < roots.length; i += 100) batches.push(roots.slice(i, i + 100));
+        const results = await Promise.all(batches.map((batch) => {
+          let q = `name contains '${safePattern}' and trashed=false and ${driveParentQuery(batch)}`;
+          if (params.mimeType) q += ` and mimeType='${params.mimeType.replace(/['\\]/g, "\\$&")}'`;
+          return driveJson(`/drive/v3/files?supportsAllDrives=true&includeItemsFromAllDrives=true&q=${encodeURIComponent(q)}&pageSize=${limit - matches.length}&fields=nextPageToken,incompleteSearch,files(id,name,mimeType,size,createdTime,webViewLink,webContentLink,parents)&orderBy=modifiedTime desc${params.pageToken ? `&pageToken=${encodeURIComponent(params.pageToken)}` : ""}`);
+        }));
+        if (results.some((r) => r?.error || !Array.isArray(r?.files))) throw new Error("Drive source search failed");
         providerSearched = true;
-        if (result.incompleteSearch === true) discoveryFailed = true;
-        nextPageToken = result.nextPageToken || undefined;
-        for (const f of result.files || []) {
+        if (results.some((r) => r.incompleteSearch === true)) discoveryFailed = true;
+        // A page token continues only one query; with several batches, report
+        // "more exists" as incomplete instead of handing back a partial token.
+        nextPageToken = batches.length === 1 ? results[0].nextPageToken || undefined : undefined;
+        moreInBatches = batches.length > 1 && results.some((r) => r.nextPageToken);
+        const found = results.flatMap((r) => r.files)
+          .sort((a: any, b: any) => String(b.createdTime).localeCompare(String(a.createdTime)));
+        for (const f of found) {
           if (ADMIN_DRIVE_ARTIFACT_RE.test(String(f?.name || ""))) continue;
           if (matches.some(m => m.fileId === f.id)) continue;
           matches.push({
@@ -2248,7 +2272,7 @@ export async function searchDriveFiles(params: {
       source: discoveryFailed ? "incomplete" : matches.length ? "found" : "no_matches",
       nextPageToken,
       // Registry hits filling the limit have not exhausted the provider search.
-      complete: !discoveryFailed && providerSearched && !nextPageToken,
+      complete: !discoveryFailed && providerSearched && !nextPageToken && !moreInBatches,
       ...(discoveryFailed ? {
         error: `Source discovery is incomplete (${missingScope}${discoveryErrorDetail ? `: ${discoveryErrorDetail}` : ""}). Use an authorized projectId or exact source folderId; do not infer that packets are missing or reviewable.`,
         missingScope,

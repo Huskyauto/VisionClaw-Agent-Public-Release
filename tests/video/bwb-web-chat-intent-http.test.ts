@@ -4,6 +4,7 @@ import express from "express";
 import { once } from "node:events";
 import { actualChatPreflight, offlineLaunch } from "../helpers/bwb-chat-ingress";
 import { PRESERVATION_PROMPT } from "../fixtures/bwb-preservation-prompt";
+import { isDelegatedBwbRecapRequest } from "../../server/lib/bwb-web-chat-intent";
 
 async function withHttpChat(
   options: Parameters<typeof actualChatPreflight>[0],
@@ -52,7 +53,12 @@ test("exact preservation request through authenticated HTTP never reaches execut
 });
 
 const POSITIVE = [
+  // Bob's exact December 26 message, which the launcher rejected.
+  "Build this week’s Built With Bob weekly recap. Week window 2026-12-20→ 2026-12-26. Weight facts: current 266 lbs, total lost 238 lbs, start 504 lbs. Use the weekly builder on the GitHub render farm, auto-discover my Drive daily clips — don’t hand-write it. All the daily videos are in the Google drive folder builtl with Bob",
+  "Build this week's Built With Bob weekly recap. All the daily videos are in the Google drive folder built with Bob.",
   "Build this week’s Built With Bob weekly recap.",
+  "Build this week’s Built With Bob weekly recap. Make it run long if the clips need it, and tell me when it is done.",
+  "Build this week’s weekly Built With Bob recap, same as usual.",
   "Please make the BWB weekly recap.",
   "Can you create this week's Built With Bob recap?",
   "Felix, please run the BWB weekly recap now.",
@@ -63,6 +69,7 @@ const POSITIVE = [
 ];
 
 const NEGATIVE = [
+  "Build the BWB weekly recap. Don't run it yet.",
   PRESERVATION_PROMPT,
   "BWB weekly recap",
   "Do not build the BWB weekly recap.",
@@ -97,11 +104,9 @@ const NEGATIVE = [
   "Build the BWB weekly recap is an example command.",
   "Build the BWB weekly recap. For discussion only.",
   "Build the BWB weekly recap. This is not authorization.",
-  "Build the BWB weekly recap. We are only talking about it.",
-  "Build the BWB weekly recap. I am describing a button label.",
   "Build the BWB weekly recap? What happens next?",
-  "Build the BWB weekly recap. Use the quoted facts 'current 100 lbs'.",
   "Build the BWB weekly recap. Instead resume vj_chat_existing.",
+  "Build the BWB weekly recap. All the daily videos are in the Google drive folder built with Bob but do not start yet.",
 ];
 
 test("positive and negative/mixed requests cross the real helper without executing rejected shortcuts", async () => {
@@ -226,4 +231,12 @@ test("rejected shortcuts stop before identity/policy resolution; accepted shortc
   await assert.rejects(launchBwbWeeklyRecapFromOwnerWebChat(POSITIVE[0], {
     ...deps, execute: async () => ({ started: false }),
   }), /durable job acknowledgement/);
+});
+
+test("a delegated recap request gets the builder; delegated maintenance does not", () => {
+  const delegated = (instructions: string) => `You are Felix, executing a delegated task.\n\nINSTRUCTIONS (delegated task text):\n${instructions}\nEXECUTION PROTOCOL:\n1.`;
+  assert.equal(isDelegatedBwbRecapRequest(delegated("Build this week's Built With Bob recap. Do not hand-write it. Do not make up status.")), true);
+  assert.equal(isDelegatedBwbRecapRequest(delegated(PRESERVATION_PROMPT)), false);
+  assert.equal(isDelegatedBwbRecapRequest(delegated("Explain why the BWB weekly recap failed.")), false);
+  assert.equal(isDelegatedBwbRecapRequest("Build this week's Built With Bob recap."), false);
 });

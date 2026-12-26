@@ -145,6 +145,7 @@ export const MODEL_REGISTRY: ModelInfo[] = [
   // Optional metered selections only; not mapped onto the flat subscription.
   { id: "anthropic/claude-opus-5.5", label: "Claude Opus 5.5", provider: "openrouter", tier: "powerful", description: "Optional metered Claude Opus 5.5 via OpenRouter; 1M context, 128K output, always-on adaptive thinking. $4/M input and $20/M output. Forced tool choice is unsupported; use automatic tool selection. Existing cost authorization still applies; not an automatic default.", capabilities: ["vision", "code", "tools"], costClass: "paid", trainingRegime: "unknown" },
   { id: "google/gemini-3.8-flash", label: "Gemini 3.8 Flash", provider: "openrouter", tier: "powerful", description: "Optional metered Gemini 3.8 Flash via OpenRouter; 1,048,576-token context and 65,536-token output. $0.75/M input and $3.75/M output. Existing cost authorization still applies; not an automatic default.", capabilities: ["vision", "audio", "video", "code", "tools"], costClass: "paid", trainingRegime: "unknown" },
+  { id: "google/gemini-4-neon", label: "Gemini 4 Neon", provider: "openrouter", tier: "powerful", description: "Google Gemini 4 Neon via OpenRouter; 1,048,576-token context and 65,536-token output ($3/M input, $15/M output including thinking). Standing frontier jury Seat 3.", capabilities: ["vision", "audio", "video", "code", "tools"], costClass: "paid", trainingRegime: "rlvr" },
 
   { id: "sonar-pro", label: "Sonar Pro", provider: "perplexity", tier: "powerful", description: "Deep web research with citations", costClass: "paid", trainingRegime: "sft" },
   { id: "sonar", label: "Sonar", provider: "perplexity", tier: "balanced", description: "Fast web search with citations", costClass: "paid", trainingRegime: "sft" },
@@ -326,6 +327,7 @@ export const MODEL_MAX_OUTPUT: Record<string, number> = {
   "claude-opus-5": 131072,
   "anthropic/claude-opus-5.5": 128000,
   "google/gemini-3.8-flash": 65536,
+  "google/gemini-4-neon": 65536,
   "claude-fable-5": 131072,
   "claude-fable-5-1": 131072,
   "claude-fable-5-2": 128000,

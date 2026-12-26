@@ -110,6 +110,7 @@ export function resolveDailyCapUsd(tenantId: number, explicit?: number): number 
   if (override !== undefined) return override;
 
   if (tenantId === ownerTenantId()) {
+    if (process.env.OWNER_UNLIMITED_MODE === "1") return 100_000;
     const env = parseFloat(process.env.AUTONOMOUS_DAILY_BUDGET_USD || "");
     if (Number.isFinite(env) && env > 0) return env;
     return DEFAULT_DAILY_BUDGET_USD;

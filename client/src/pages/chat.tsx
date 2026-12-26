@@ -1528,7 +1528,9 @@ export default function ChatPage() {
     enabled: canManageVoiceWake,
   });
 
-  const activePersona = personasList?.find((p) => p.isActive);
+  // An existing conversation keeps its own persona; show that one, not the app-wide default.
+  const activePersona = personasList?.find((p) => p.id === conv?.personaId)
+    ?? personasList?.find((p) => p.isActive);
 
   const [contextDismissed, setContextDismissed] = useState(false);
 
@@ -2765,6 +2767,7 @@ export default function ChatPage() {
               onValueChange={(v) => {
                 if (v !== "none") {
                   activatePersonaMutation.mutate(parseInt(v));
+                  if (conversationId) updateConvMutation.mutate({ personaId: parseInt(v) });
                 }
               }}
             >
@@ -2777,7 +2780,7 @@ export default function ChatPage() {
                   <SelectItem key={p.id} value={String(p.id)} className="text-xs" data-testid={`select-persona-option-${p.id}`}>
                     <span className="flex items-center gap-1.5">
                       <span className="truncate">{p.name}</span>
-                      {p.isActive && <Check className="w-3 h-3 text-green-500 shrink-0" />}
+                      {p.id === activePersona?.id && <Check className="w-3 h-3 text-green-500 shrink-0" />}
                     </span>
                   </SelectItem>
                 ))}

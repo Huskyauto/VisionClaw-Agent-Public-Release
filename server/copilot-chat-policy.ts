@@ -1,6 +1,9 @@
-export const COPILOT_MODELS = ["gpt-5.4-mini", "gpt-5.4", "claude-sonnet-5"] as const;
+export const COPILOT_MODELS = ["claude-sonnet-5", "gpt-6-luna"] as const;
 export const COPILOT_DAILY_LIMIT = 20;
-export const COPILOT_TIMEOUT_MS = 120_000;
+// Stays inside the 240 s tool deadline. A long answer took 91 s of the old 110 s.
+export const COPILOT_TIMEOUT_MS = 230_000;
+export const COPILOT_MAX_PROMPT_CHARS = 40_000;
+export const COPILOT_MAX_ANSWER_CHARS = 32_000;
 
 export function enforceCopilotQuota(evidence: { used?: unknown; active?: unknown }): void {
   const { used, active } = evidence;
@@ -13,7 +16,7 @@ export function enforceCopilotQuota(evidence: { used?: unknown; active?: unknown
 
 /** Trusted owner message only; models cannot choose additional private context. */
 export function approvedCopilotPrompt(text: unknown): string | undefined {
-  if (typeof text !== "string" || text.length > 12000) return;
+  if (typeof text !== "string" || text.length > COPILOT_MAX_PROMPT_CHARS) return;
   const value = text.trim();
   const prefix = /^(?:github\s+)?copilot\s*:\s*/i;
   if (prefix.test(value)) return value.replace(prefix, "").trim() || undefined;
@@ -26,8 +29,8 @@ export function validateCopilotRequest(
   if (!Number.isSafeInteger(input.tenantId) || input.tenantId !== owner || owner <= 0) {
     throw new Error("Copilot is owner-only");
   }
-  if (typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > 12_000) {
-    throw new Error("Copilot prompt must contain 1–12,000 characters");
+  if (typeof input.prompt !== "string" || !input.prompt.trim() || input.prompt.length > COPILOT_MAX_PROMPT_CHARS) {
+    throw new Error("Copilot prompt must contain 1–40,000 characters");
   }
   const model = input.model === undefined ? COPILOT_MODELS[0] : input.model;
   if (typeof model !== "string" || !(COPILOT_MODELS as readonly string[]).includes(model)) {

@@ -34,8 +34,8 @@ cost ledger so any future rate correction is a one-line change.
 3. Missing credentials, usage, or ledger persistence fail closed. An uncertain
    dispatch retains its hold and cannot be repeated on its client. An observed
    overrun retains a larger hold.
-4. One server-owned reservation UUID (`gpt63:<uuid>`) per dispatch, with a 180s
-   timeout (185s non-recoverable stream-creation policy) and `maxRetries: 0`.
+4. One server-owned reservation UUID (`gpt63:<uuid>`) per dispatch, with a 300s
+   timeout (305s non-recoverable stream-creation policy) and `maxRetries: 0`.
    Subsequent successful tool rounds are separately reserved and charged.
 5. Only authenticated, explicit owner selection with paid access can resolve a
    client; the active owner tenant is required again at dispatch. Existing tool

@@ -4,6 +4,7 @@ add_customer
 advance_sequence
 aeo_score
 agent_cost_summary
+agent_hub
 agent_security_scan
 agent_status
 agentic_cache_stats

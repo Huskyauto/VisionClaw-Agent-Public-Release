@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { NEON_GOOGLE_BASE_URL, neonCreate, neonGoogleCreate } from "./lib/gemini-neon-route";
 import { replitAdmissionFetch } from "./lib/replit-admission";
 import { replitCooldownActive } from "./lib/replit-admission-postgres";
 import fs from "fs";
@@ -1660,6 +1661,37 @@ async function getPinnedProviderLane(
   requiresTools: boolean | undefined,
   meteredOverride: boolean | undefined,
 ): Promise<{ client: OpenAI; actualModelId: string }> {
+  if (lane === "openrouter" && modelId === "google/gemini-4-neon") {
+    const ownerUnlimited = process.env.OWNER_UNLIMITED_MODE === "1" && tenantId === ADMIN_TENANT_ID_FALLBACK;
+    if (!ownerUnlimited && (tenantId !== ADMIN_TENANT_ID_FALLBACK || meteredOverride !== true ||
+        !hasOwnerJuryApiGrant(tenantId, "openrouter", modelId))) {
+      throw new Error("[providers] Gemini 4 Neon requires an owner jury grant");
+    }
+    // Google direct first (same key family Bob approved for this seat), OpenRouter backup.
+    const googleKey = process.env.GEMINI_HIGH_END_API_KEY?.trim();
+    const routerKey = process.env.OPENROUTER_API_KEY?.trim();
+    const costTenant = tenantId ?? ADMIN_TENANT_ID_FALLBACK;
+    const transport = (apiKey: string, baseURL: string) => wrapClientWithParamAdaptation(new OpenAI({
+      apiKey, baseURL, maxRetries: 0, timeout: 300_000,
+    }));
+    let google: OpenAI | null = null;
+    if (googleKey) {
+      const raw = transport(googleKey, NEON_GOOGLE_BASE_URL);
+      const send = raw.chat.completions.create.bind(raw.chat.completions);
+      raw.chat.completions.create = neonGoogleCreate(send) as typeof raw.chat.completions.create;
+      google = wrapClientWithCostTracking(raw, modelId, costTenant, "llm.google:jury");
+    }
+    const router = routerKey && isProviderHealthy(lane)
+      ? wrapClientWithCostTracking(transport(routerKey, PROVIDER_CONFIG.openrouter.baseUrl), modelId, costTenant, "llm.openrouter:jury")
+      : null;
+    if (!google && !router) throw new Error("[providers] Gemini 4 Neon transport unavailable");
+    const bound = (c: OpenAI | null) => c ? (params: any, options?: any) => c.chat.completions.create(params, options) : null;
+    const create = neonCreate(bound(google), bound(router));
+    return {
+      client: { chat: { completions: { create } } } as unknown as OpenAI,
+      actualModelId: modelId,
+    };
+  }
   if (lane === "openrouter" && modelId === "google/gemini-4-argon") {
     if (tenantId !== ADMIN_TENANT_ID_FALLBACK || meteredOverride !== true ||
         !hasOwnerJuryApiGrant(tenantId, "openrouter", modelId)) {
@@ -1721,7 +1753,8 @@ async function getPinnedProviderLane(
       if (isGpt6LunaDisabled()) {
         throw new Error("GPT-6 Luna is disabled (OPENAI_GPT_6_LUNA_DISABLED=1)");
       }
-      if (meteredOverride !== true && !meteredLlmEnabled()) {
+      const ownerUnlimited = process.env.OWNER_UNLIMITED_MODE === "1" && tenantId === ADMIN_TENANT_ID_FALLBACK;
+      if (!ownerUnlimited && meteredOverride !== true && !meteredLlmEnabled()) {
         throw new Error("[providers] pinned direct OpenAI lane for gpt-6-luna requires metered authorization");
       }
       const key = process.env.OPENAI_API_KEY?.trim();
@@ -1762,11 +1795,14 @@ async function getPinnedProviderLane(
     if (tenantId !== ownerTenantId() || meteredOverride !== true) {
       throw new Error("[providers] pinned xAI fallback requires the canonical owner tenant and metered override");
     }
-    if (!hasFelixExpertGrant(tenantId)) {
-      throw new Error("[providers] pinned xAI fallback requires authenticated owner-Felix agent ingress");
-    }
-    if (process.env.FELIX_GROK_FALLBACK_ENABLED === "0") {
-      throw new Error("[providers] paid Felix Grok fallback is disabled");
+    // A scoped owner jury grant is the other way in; Felix fallback rules are unchanged.
+    if (!hasOwnerJuryApiGrant(tenantId, "xai", modelId)) {
+      if (!hasFelixExpertGrant(tenantId)) {
+        throw new Error("[providers] pinned xAI fallback requires authenticated owner-Felix agent ingress");
+      }
+      if (process.env.FELIX_GROK_FALLBACK_ENABLED === "0") {
+        throw new Error("[providers] paid Felix Grok fallback is disabled");
+      }
     }
   }
   if (lane === "zai" || lane === "openrouter" || lane === "anthropic-api") {
@@ -1807,6 +1843,17 @@ async function getPinnedProviderLane(
       if (!isProviderHealthy("xai")) throw new Error("[providers] xAI provider is unavailable");
       const key = (process.env.XAI_API_KEY || "").trim();
       if (!key) throw new Error("[providers] xAI credential is unavailable");
+      if (hasOwnerJuryApiGrant(tenantId, "xai", modelId)) {
+        return {
+          client: wrapClientWithCostTracking(
+            wrapClientWithParamAdaptation(new OpenAI({
+              apiKey: key, baseURL: PROVIDER_CONFIG.xai.baseUrl, timeout: 300_000, maxRetries: 0,
+            })),
+            modelId, tenantId!, "llm.xai:jury",
+          ),
+          actualModelId: modelId,
+        };
+      }
       const { wrapFelixGrokBudget } = await import("./felix-grok-budget");
       return {
         client: wrapFelixGrokBudget(
@@ -1905,6 +1952,8 @@ export async function getClientForModel(
   options?: {
     requiresTools?: boolean;
     juryLane?: boolean;
+    /** Jury seats and synthesis never take the Profundo-first ordering. */
+    juryPath?: boolean;
     costExemptLane?: boolean;
     meteredOverride?: boolean;
     explicitOwnerSelection?: boolean;
@@ -1968,10 +2017,20 @@ export async function getClientForModel(
       felixGrant !== null &&
       modelId === FELIX_GPT_63_MODEL_ID &&
       tenantId === admin;
-    if ((!hasOwnerDirectAuth && !hasFelixGrantAuth) ||
-        options?.providerLane || options?.costExemptLane || options?.forbidMeteredFallback ||
+    const hasOwnerUnlimitedAuth =
+      process.env.OWNER_UNLIMITED_MODE === "1" &&
+      tenantId === admin &&
+      (!options?.providerLane || options.providerLane === "openai-api");
+    const hasOwnerJuryGrantAuth =
+      tenantId === admin &&
+      options?.meteredOverride === true &&
+      options?.providerLane === "openai-api" &&
+      hasOwnerJuryApiGrant(tenantId, "openai-api", modelId);
+    const invalidLane = options?.providerLane && !((hasOwnerJuryGrantAuth || hasOwnerUnlimitedAuth) && options.providerLane === "openai-api");
+    if ((!hasOwnerDirectAuth && !hasFelixGrantAuth && !hasOwnerJuryGrantAuth && !hasOwnerUnlimitedAuth) ||
+        invalidLane || options?.costExemptLane || options?.forbidMeteredFallback ||
         options?.allowMeteredFallback === false ||
-        (currentTenantId() !== null && currentTenantId() !== tenantId)) {
+        (!hasOwnerUnlimitedAuth && currentTenantId() !== null && currentTenantId() !== tenantId)) {
       if (felixGrant && !hasOwnerDirectAuth) {
         await recordFelixGpt63Audit({
           event: "grant_rejected",
@@ -2437,7 +2496,7 @@ export async function getClientForModel(
     // ladder below (OAuth sub → env key → $0 substitution) applies unchanged.
     const profundoEligible = !!PROFUNDO_MODEL_MAP[modelId];
     {
-      const profundo = tryProfundoLane(modelId, tenantId);
+      const profundo = options?.juryPath ? null : tryProfundoLane(modelId, tenantId);
       if (profundo) return profundo;
     }
     const mapped = mapReplitToOpenAI(modelId);
@@ -2597,7 +2656,7 @@ export async function getClientForModel(
   // Profundo membership, serve it there at $0 marginal cost — full model quality
   // instead of the modelfarm downgrade. Supports tools via chat completions.
   {
-    const profundo = explicitOwnerModelAuthorized ? null : tryProfundoLane(modelId, tenantId);
+    const profundo = explicitOwnerModelAuthorized || options?.juryPath ? null : tryProfundoLane(modelId, tenantId);
     if (profundo) return profundo;
   }
 

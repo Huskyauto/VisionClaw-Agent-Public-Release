@@ -384,6 +384,17 @@ async function tick() {
       } catch (e) {
         console.error("[heartbeat] Storefront slot watchdog failed (non-fatal):", errorMessage(e));
       }
+      if (process.env.REPLIT_DEPLOYMENT === "1" || process.env.NODE_ENV === "production" || process.env.TASK_LEDGER_WATCHDOG_ENABLED === "1") {
+        try {
+          const { runTaskWatchdog } = await import("./lib/task-watchdog");
+          const tw = await runTaskWatchdog();
+          if (tw.reopened.length || tw.escalated.length || tw.errors.length) {
+            console.warn(`[heartbeat] Task watchdog: reopened=${tw.reopened.length} escalated=${tw.escalated.length} errors=${tw.errors.join("; ")}`);
+          }
+        } catch (e) {
+          console.error("[heartbeat] Task watchdog failed (non-fatal):", errorMessage(e));
+        }
+      }
     }
 
     // R125+14 — Autonomous OKR cadence (EXEC-06). Fire-and-forget; internally throttled

@@ -15,6 +15,7 @@
  * This module is the policy registry + enforcement function. It is wired
  * into guarded-tool-executor.ts:executeGuardedTool as a pre-execution gate.
  */
+import { humanApprovalRequired, needsHumanDecision } from "./spend-tools";
 import { pool } from "../db";
 import { logSilentCatch } from "../lib/silent-catch";
 import { ADMIN_TENANT_ID } from "../tenant-constants";
@@ -512,6 +513,8 @@ export const TOOL_POLICIES: Record<string, ToolPolicy> = {
   grok_send_message:              { name: "grok_send_message", risk: "sensitive", riskClass: "MEDIUM", trustedPersonasOnly: true },
   // Instinct Line is an owner-only private handoff with service-level egress checks.
   instinct_send_message:          { name: "instinct_send_message", risk: "sensitive", riskClass: "MEDIUM", trustedPersonasOnly: true },
+  // Three fixed hub routes; the handler limits it to Felix on the owner tenant.
+  agent_hub:                      { name: "agent_hub", risk: "sensitive", riskClass: "MEDIUM", requiresStructuredArgs: true, trustedPersonasOnly: true },
   figma:                          { name: "figma", risk: "sensitive", riskClass: "MEDIUM", requiresStructuredArgs: true },
   fill_pdf:                       { name: "fill_pdf", risk: "sensitive", riskClass: "MEDIUM", requiresStructuredArgs: true },
   finalize_video:                 { name: "finalize_video", risk: "sensitive", riskClass: "MEDIUM", requiresStructuredArgs: true },
@@ -900,6 +903,7 @@ export async function enforceToolPolicy(
     policy.requiresStructuredArgs ||
     policy.trustedPersonasOnly ||
     policy.requiresApproval ||
+    needsHumanDecision(toolName, args) ||
     !!policy.maxValue;
   if (policy.risk === "safe" && !hasAnyGate) {
     return { action: "allow", policy };
@@ -971,7 +975,11 @@ export async function enforceToolPolicy(
   if (policy.trustedPersonasOnly) {
     const pname = ctx.personaName || "";
     const extraAllowed = policy.extraAllowedPersonas?.includes(pname) ?? false;
-    if (!TRUSTED_PERSONA_NAMES.has(pname) && !extraAllowed) {
+    // Single-owner system: in the owner's own chat every persona may use every
+    // tool. Delegated, scheduled and external surfaces keep the persona
+    // allowlist, and approval prompts below still apply.
+    const ownerChat = ctx.invokedVia === "main_chat" && ctx.tenantId === ADMIN_TENANT_ID;
+    if (!TRUSTED_PERSONA_NAMES.has(pname) && !extraAllowed && !ownerChat) {
       return block(`tool "${toolName}" is restricted to trusted personas (${[...TRUSTED_PERSONA_NAMES].join(", ")}${policy.extraAllowedPersonas?.length ? ` + ${policy.extraAllowedPersonas.join(", ")}` : ""}); caller persona is "${pname}"`);
     }
   }
@@ -1014,8 +1022,9 @@ export async function enforceToolPolicy(
     }
   }
 
-  // Approval gate.
-  if (policy.requiresApproval && !ctx.hasApproval) {
+  // Approval gate: spend and full-shell calls everywhere; other registered
+  // approvals only where the owner's ruling does not apply (see spend-tools.ts).
+  if (!ctx.hasApproval && humanApprovalRequired(toolName, args, ctx, !!policy.requiresApproval)) {
     return block(`tool "${toolName}" requires a fresh agent_approvals row; none was provided in context`, "approval_required");
   }
 

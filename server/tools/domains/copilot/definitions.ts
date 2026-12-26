@@ -7,7 +7,7 @@ export const copilotChatDefinition: ToolDefinition = {
     parameters: {
       type: "object", additionalProperties: false,
       properties: {
-        model: { type: "string", enum: ["gpt-5.4-mini", "gpt-5.4", "claude-sonnet-5"], description: "Optional Copilot model; defaults to gpt-5.4-mini. GitHub allowance/multipliers apply." },
+        model: { type: "string", enum: ["claude-sonnet-5", "gpt-6-luna"], description: "Optional Copilot model; defaults to claude-sonnet-5. GitHub allowance/multipliers apply." },
       }, required: [],
     },
   },

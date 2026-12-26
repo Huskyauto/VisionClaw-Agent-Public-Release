@@ -9,7 +9,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { findWeightViolations } from "../../scripts/lib/bwb-weight-guard";
+import { dropWeightViolatingSentences, findWeightViolations, salvageDraft } from "../../scripts/lib/bwb-weight-guard";
 
 const NONE = new Set<string>();
 const FACTS = new Set<string>(["268", "236", "504"]); // current / lost / start
@@ -168,4 +168,49 @@ test("gained-weight week stated qualitatively passes", () => {
     findWeightViolations("The scale went up a little this week, and that's okay.", NONE),
     [],
   );
+});
+
+// --- other real numbers from the week (December 26 failure) ---------------
+const SOURCE = "I weighed in at 266. And my blood sugar was 120 this morning. " +
+  "The day prior with the 120 blood sugar was chips and dips. I got like 250 different playbooks I've built. " +
+  "Someday I want to hit 225 this year.";
+const WEEK = new Set(["266", "238", "504"]);
+
+test("a blood sugar reading Bob spoke is not a weight", () => {
+  for (const line of [
+    "My blood sugar was 120 this morning.",
+    "I weighed 266, and my blood sugar hit one hundred twenty after the chips.",
+    "My blood sugar is back to 88. The day before it was 120.",
+    "That 120 blood sugar told me what I needed to know.",
+  ]) assert.deepEqual(findWeightViolations(line, WEEK, SOURCE), [], line);
+});
+test("a count Bob spoke is not a weight", () => {
+  assert.deepEqual(findWeightViolations("I have built about 250 playbooks.", WEEK, SOURCE), []);
+});
+test("weights stay blocked even when the source has other numbers", () => {
+  for (const line of [
+    "I weighed 120 this morning.",
+    "My blood sugar was great and I weighed 120.",
+    "My blood sugar was fine at 120 pounds.",
+    "I'm down to 225 this week.",
+    "I'm at 250 pounds with all these playbooks.",
+  ]) assert.notDeepEqual(findWeightViolations(line, WEEK, SOURCE), [], line);
+  assert.notDeepEqual(findWeightViolations("My blood sugar was 130.", WEEK, SOURCE), []);
+});
+test("only the offending sentence is removed", () => {
+  assert.deepEqual(
+    dropWeightViolatingSentences("Great walk today. I want to see 225 soon. I weighed 266.", WEEK, SOURCE),
+    { narration: "Great walk today. I weighed 266.", dropped: 1 },
+  );
+});
+
+test("a draft with stray figures is salvaged, a gutted one is refused", () => {
+  const scenes = [
+    { narration: "Hi, I'm Bob." },
+    { narration: "I walked every morning this week and felt strong. I want to see 225." },
+  ];
+  const salvaged = salvageDraft(scenes, WEEK, SOURCE);
+  assert.equal(salvaged?.dropped, 1);
+  assert.deepEqual(findWeightViolations(salvaged!.scenes.map((s) => s.narration).join(" "), WEEK, SOURCE), []);
+  assert.equal(salvageDraft([scenes[0], { narration: "I am at 225 now. Then 230 later." }], WEEK, SOURCE), null);
 });

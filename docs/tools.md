@@ -2,7 +2,7 @@
 
 > Auto-generated from `server/tools.ts` by `scripts/generate-public-docs.ts`. Do not hand-edit.
 
-**386 public tools** wired into the persona dispatcher. Every call passes through the destructive-tool policy gate (`server/safety/destructive-tool-policy.ts`) and the AHB intent gate before execution. Tools flagged `trustedPersonasOnly:true` (introspection, raw SQL/shell, secret-rotation, undo, mass-comms) are intentionally **excluded** from this index so adversarial agents cannot fingerprint internal-only surface; 43 such tools are filtered.
+**386 public tools** wired into the persona dispatcher. Every call passes through the destructive-tool policy gate (`server/safety/destructive-tool-policy.ts`) and the AHB intent gate before execution. Tools flagged `trustedPersonasOnly:true` (introspection, raw SQL/shell, secret-rotation, undo, mass-comms) are intentionally **excluded** from this index so adversarial agents cannot fingerprint internal-only surface; 44 such tools are filtered.
 
 | Tool | Description |
 |------|-------------|
@@ -102,7 +102,7 @@
 | `emit_event` | Emit a business event to the event bus. Other personas subscribed to this event type will be notified and can take action. Use this when you detect something that other departments should know about — new leads, conte... |
 | `enrich_lead` | Enrich a lead with company data scraped from their website. Extracts industry, company size, products, and target market. Stores enriched data for scoring. |
 | `enroll_in_sequence` | Enroll a contact in an outreach sequence. They'll receive step 1 immediately when the sequence is advanced, then subsequent steps at the defined intervals. |
-| `ensemble_query` | Run the default frontier jury for hard decisions. An explicit authenticated owner request prefers DeepSeek V4 Pro, GPT-6.2 Sol and Fable 5.2 when Profundo is off and the scoped budget allows. The server selects and re... |
+| `ensemble_query` | Run the default frontier jury for hard decisions. The owner's default jury votes on the companies' own APIs (OpenAI GPT-6.3 Astra, Anthropic Claude Opus, xAI Grok); a failed seat is reported, not substituted. Alternat... |
 | `estimate_cost` | Predict resource consumption before executing a plan — estimate token usage, API costs, time, and risk level. Use before plan_and_execute or orchestrate to give the user visibility into what an operation will cost. |
 | `evaluate_against_contract` | R115.5 — Record an evaluator verdict against a pinned sprint contract. The contract is looked up by (refKind, refId) with status='open'; the row's sha256 is re-checked against the stored doneCondition (tamper detectio... |
 | `execute_code` | Execute JavaScript code in a secure sandbox. Supports math, data transforms, JSON processing, string manipulation, regex, and logic. No file system, network, or module access. Use for calculations, data analysis, form... |

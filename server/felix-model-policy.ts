@@ -83,10 +83,12 @@ export function selectOwnerWorkModel(
     const demanding = /\b(?:comprehensive\s+(?:security\s+)?audit|tenant\s+isolation|multi[- ](?:step|module)|architecture\s+(?:review|refactor)|jury(?:\s+triage)?|complex\s+(?:project|investigation))\b/i.test(task);
     return demanding ? HIGH_END_WORK_MODEL_ID : LEGACY_CHAT_MODEL_ID;
   }
+  // Luna answers all owner chat, demanding work included (Bob 2026-12-23).
+  // The high-end upgrade applies only when the Luna default is switched off.
+  if (isChatLunaDefaultEnabled(env)) return GPT_6_LUNA_MODEL_ID;
   const task = (context.content ?? "").slice(0, 24_000);
   const demanding = /\b(?:comprehensive\s+(?:security\s+)?audit|tenant\s+isolation|multi[- ](?:step|module)|architecture\s+(?:review|refactor)|jury(?:\s+triage)?|complex\s+(?:project|investigation))\b/i.test(task);
-  if (demanding) return HIGH_END_WORK_MODEL_ID;
-  return isChatLunaDefaultEnabled(env) ? GPT_6_LUNA_MODEL_ID : LEGACY_CHAT_MODEL_ID;
+  return demanding ? HIGH_END_WORK_MODEL_ID : LEGACY_CHAT_MODEL_ID;
 }
 
 export function selectFelixModel(

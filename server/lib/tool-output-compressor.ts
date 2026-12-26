@@ -160,7 +160,10 @@ export function compressToolOutput(opts: {
   enabled?: boolean;
 }): CompressResult {
   const { raw } = opts;
-  const maxChars = Math.max(0, opts.maxChars); // never rely on caller for non-negativity
+  // A jury's deliberation IS the deliverable; trimming it to the generic cap
+  // leaves the answering model a few hundred characters per juror.
+  const floor = opts.toolName === "jury_triage" ? 120_000 : 0;
+  const maxChars = Math.max(floor, opts.maxChars); // never rely on caller for non-negativity
   const enabled = opts.enabled !== false;
   const originalChars = raw.length;
   stats.calls++;

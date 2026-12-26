@@ -17,11 +17,13 @@ test("routine owner work lifts Felix and non-Felix personas to gpt-6-luna with s
   assert.equal(selectOwnerWorkModel("deepseek/deepseek-v4.1-flash", { ...owner, personaId: 2 }, rollbackEnv), "gpt-5.6-luna");
 });
 
-test("demanding owner work uses Sol for non-Felix and rollback Felix without overriding stronger explicit choices", () => {
+test("demanding owner work stays on Luna, uses Sol only under rollback, without overriding stronger explicit choices", () => {
   const context = { ...owner, content: "Perform a comprehensive security audit and investigate tenant isolation across multiple modules." };
   assert.equal(selectOwnerWorkModel("gpt-5.6-luna", context, {}), "gpt-6-luna");
   assert.equal(selectOwnerWorkModel("gpt-5.6-luna", context, rollbackEnv), "gpt-5.6-sol");
-  assert.equal(selectOwnerWorkModel("gpt-5.6-luna", { ...context, personaId: 3 }, {}), "gpt-5.6-sol");
+  assert.equal(selectOwnerWorkModel("gpt-5.6-luna", { ...context, personaId: 3 }, {}), "gpt-6-luna");
+  assert.equal(selectOwnerWorkModel("gpt-6-luna", { ...context, personaId: 3 }, {}), "gpt-6-luna");
+  assert.equal(selectOwnerWorkModel("gpt-5.6-luna", { ...context, personaId: 3 }, { CHAT_LUNA_DEFAULT_DISABLED: "1" }), "gpt-5.6-sol");
   assert.equal(selectOwnerWorkModel("claude-sonnet-5", context, {}), "claude-sonnet-5");
 });
 
