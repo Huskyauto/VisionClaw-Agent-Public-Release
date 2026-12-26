@@ -7,7 +7,7 @@
 
 | Area | Modules | Lines |
 | :--- | ---: | ---: |
-| `server/` | 1494 | 348,921 |
+| `server/` | 1494 | 348,932 |
 | `client/src/` | 243 | 71,397 |
 | `scripts/` | 346 | 63,459 |
 | `shared/` | 46 | 9,602 |
@@ -31,7 +31,7 @@ Changes to these ripple widest — check importers before editing.
 | [`server/tools/registry.ts`](../server/tools/registry.ts) | 92 |
 | [`server/tools/define-tool.ts`](../server/tools/define-tool.ts) | 90 |
 | [`server/lib/tenant-context.ts`](../server/lib/tenant-context.ts) | 78 |
-| [`server/tenant-constants.ts`](../server/tenant-constants.ts) | 75 |
+| [`server/tenant-constants.ts`](../server/tenant-constants.ts) | 76 |
 | [`client/src/components/ui/input.tsx`](../client/src/components/ui/input.tsx) | 66 |
 | [`server/agentic/autonomous-budget.ts`](../server/agentic/autonomous-budget.ts) | 65 |
 | [`server/google-drive.ts`](../server/google-drive.ts) | 65 |
@@ -352,18 +352,18 @@ Changes to these ripple widest — check importers before editing.
 | [`bwb-verification-profile.ts`](../scripts/lib/bwb-verification-profile.ts) | 104 | Reviewed, fixture-based selection. Explicit paths only: a new script must not |
 | _…and 56 more (smaller modules)_ | | |
 
-### `server/` — 388 module(s), 182,156 lines
+### `server/` — 388 module(s), 182,168 lines
 
 | Module | Lines | Purpose |
 | :--- | ---: | :--- |
 | [`tools.ts`](../server/tools.ts) | 9,609 | R110.21.1 — top-level static import. Two arrow-function call sites |
 | [`routes.ts`](../server/routes.ts) | 7,777 | — |
-| [`chat-engine.ts`](../server/chat-engine.ts) | 5,146 | — |
+| [`chat-engine.ts`](../server/chat-engine.ts) | 5,147 | — |
 | [`seed.ts`](../server/seed.ts) | 4,216 | — |
 | [`providers.ts`](../server/providers.ts) | 3,541 | — |
 | [`heartbeat.ts`](../server/heartbeat.ts) | 3,224 | — |
 | [`browser-tool.ts`](../server/browser-tool.ts) | 2,620 | — |
-| [`google-drive.ts`](../server/google-drive.ts) | 2,473 | R98.27.6 — bounded leaf timeouts so a stuck Drive call can't burn the |
+| [`google-drive.ts`](../server/google-drive.ts) | 2,484 | R98.27.6 — bounded leaf timeouts so a stuck Drive call can't burn the |
 | [`google-workspace.ts`](../server/google-workspace.ts) | 2,419 | — |
 | [`scaffolding.ts`](../server/scaffolding.ts) | 2,358 | — |
 | [`moa.ts`](../server/moa.ts) | 2,221 | — |
@@ -541,7 +541,7 @@ Changes to these ripple widest — check importers before editing.
 | [`routine-runtime.ts`](../server/legion/routine-runtime.ts) | 19 | Separate activation: no customer routing or production/config changes by a model. |
 | [`model-policy.ts`](../server/legion/model-policy.ts) | 18 | Fixed model identities; never selected from tool arguments or source text. |
 
-### `server/lib/` — 533 module(s), 83,551 lines
+### `server/lib/` — 533 module(s), 83,555 lines
 
 | Module | Lines | Purpose |
 | :--- | ---: | :--- |
@@ -983,11 +983,11 @@ Changes to these ripple widest — check importers before editing.
 | [`definitions.ts`](../server/tools/domains/felix-loop/definitions.ts) | 113 | Tools-layer-split S25i — felix-loop-domain tool definitions. |
 | [`index.ts`](../server/tools/domains/felix-loop/index.ts) | 26 | Tools-layer-split S25i — felix-loop domain barrel. Re-exports the definitions |
 
-### `server/tools/domains/files/` — 3 module(s), 1,377 lines
+### `server/tools/domains/files/` — 3 module(s), 1,372 lines
 
 | Module | Lines | Purpose |
 | :--- | ---: | :--- |
-| [`handlers.ts`](../server/tools/domains/files/handlers.ts) | 1,195 | Tools-layer-split S5 — files-domain migrated handlers. |
+| [`handlers.ts`](../server/tools/domains/files/handlers.ts) | 1,190 | Tools-layer-split S5 — files-domain migrated handlers. |
 | [`definitions.ts`](../server/tools/domains/files/definitions.ts) | 158 | Tools-layer-split S5 — files-domain tool DEFINITIONS. |
 | [`index.ts`](../server/tools/domains/files/index.ts) | 24 | Tools-layer-split S5 — files domain barrel. Re-exports definitions for |
 

@@ -64,7 +64,7 @@ test("an explicit source folder is authorized before listing and preserves pagin
 test("folder-scoped search excludes unrelated DB hits and returns its provider continuation", async () => {
   let dbCalls = 0;
   const { searchDriveFiles } = loadDriveFunctions(["searchDriveFiles"], {
-    __orm: { sql: () => ({}) }, db: { execute: async () => { dbCalls++; return { rows: [{ file_name: "unrelated" }] }; } },
+    ADMIN_TENANT_ID: 99, __orm: { sql: () => ({}) }, db: { execute: async () => { dbCalls++; return { rows: [{ file_name: "unrelated" }] }; } },
     isDriveConfigured: () => true, warn: () => {},
     getTenantDriveReadRoots: async (_tenant: number, _project: number, folder: string) => [folder],
     driveParentQuery,
@@ -87,7 +87,7 @@ test("shared business source access is owner-read-only and never a project overr
   const root = ownerSharedDriveReadRoots(1)[0];
   const { requireTenantDriveFileAccess } = loadDriveFunctions(["requireTenantDriveFileAccess"], {
     assertDriveTenant: (id: number) => { if (!Number.isSafeInteger(id) || id < 1) throw new Error("invalid tenant"); },
-    authorizeTenantDriveFile, ownerSharedDriveReadRoots,
+    authorizeTenantDriveFile, ownerSharedDriveReadRoots, ADMIN_TENANT_ID: 1,
     __orm: { sql: () => ({}) }, db: { execute: async () => ({ rows: [] }) },
     driveJson: async (url: string) => {
       const id = url.split("/files/")[1].split("?")[0];
@@ -97,7 +97,11 @@ test("shared business source access is owner-read-only and never a project overr
   assert.equal((await requireTenantDriveFileAccess(1, "file", undefined, { readOnly: true })).id, "file");
   await assert.rejects(requireTenantDriveFileAccess(2, "file", undefined, { readOnly: true }), /not authorized/);
   await assert.rejects(requireTenantDriveFileAccess(1, "file"), /not authorized/);
-  await assert.rejects(requireTenantDriveFileAccess(1, "file", 12, { readOnly: true }), /not authorized/);
+  // Owner ruling: the owner's reads and filing are not limited to registered folders.
+  assert.equal((await requireTenantDriveFileAccess(1, "file", 12, { readOnly: true })).id, "file");
+  assert.equal((await requireTenantDriveFileAccess(1, "file", undefined, { ownerFiling: true })).id, "file");
+  await assert.rejects(requireTenantDriveFileAccess(2, "file", undefined, { ownerFiling: true }), /not authorized/);
+  await assert.rejects(requireTenantDriveFileAccess(1, "file", undefined, { readOnly: false }), /not authorized/);
   assert.deepEqual(ownerSharedDriveReadRoots(2), []);
 });
 

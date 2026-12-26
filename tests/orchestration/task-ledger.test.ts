@@ -130,3 +130,17 @@ test("slot patterns match the names actually filed", () => {
   assert.doesNotMatch("2026-12-25__felix__review__storefront-build__v001.md", slot("felix-ideas"));
   assert.match("2026-12-24__replit-agent__ideas__storefront-build__v001.md", slot("replit-agent"));
 });
+
+test("an already failed run is escalated once with its own reason, never reopened", async () => {
+  const { store, rows } = memory();
+  await store.assign({ tenantId: 1, taskKey: "delegation:x", kind: "delegation", ownerAgent: "Radar", status: "assigned",
+    dueAt: new Date("2026-12-26T12:00:00Z") });
+  await store.update(1, "delegation:x", { status: "failed", missReason: "delegation did not succeed" });
+  const deps = { now: new Date("2026-12-26T13:00:00Z"), store, findSlotFile: async () => null, rerun: async () => false,
+    escalate: async () => {}, mirror: async () => {} };
+  const first = await runTaskWatchdog(deps);
+  assert.deepEqual(first.escalated.filter((k) => k === "delegation:x"), ["delegation:x"]);
+  assert.equal(rows.get("delegation:x")!.missReason, "delegation did not succeed");
+  assert.equal(rows.get("delegation:x")!.status, "failed");
+  assert.equal((await runTaskWatchdog(deps)).escalated.includes("delegation:x"), false);
+});

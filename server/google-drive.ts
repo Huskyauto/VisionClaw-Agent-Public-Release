@@ -17,6 +17,7 @@ import { logSilentCatch } from "./lib/silent-catch";
 import { fetchWithTimeout } from "./lib/fetch-with-timeout";
 import { driveFetch, driveAwait, driveCheckpoint, driveOperationSignal, runDriveOperation, requestDriveResponse, type DriveOperationOptions } from "./lib/drive-operation";
 import { authorizeTenantDriveFile, assertDriveTenant, driveParentQuery, tenantDriveDownloadPath, ownerSharedDriveReadRoots, ADMIN_DRIVE_ARTIFACT_RE } from "./lib/tenant-drive-access";
+import { ADMIN_TENANT_ID } from "./tenant-constants";
 import { resolveTenantDriveUploadSource, MAX_TENANT_DRIVE_SOURCE_BYTES, assertCurrentDriveSourceBytes } from "./lib/tenant-drive-source";
 import { ownerDirectedRequestTenantId } from "./lib/tenant-context";
 import { createHash } from "node:crypto";
@@ -1481,14 +1482,19 @@ export async function getTenantDriveRoots(tenantId: number, projectId?: number):
 }
 
 export async function requireTenantDriveFileAccess(
-  tenantId: number, fileId: string, projectId?: number, options?: { readOnly?: boolean },
+  tenantId: number, fileId: string, projectId?: number,
+  options?: { readOnly?: boolean; ownerFiling?: boolean },
 ) {
   assertDriveTenant(tenantId);
   if (projectId != null && (!Number.isSafeInteger(projectId) || projectId <= 0)) throw new Error("Invalid Drive project");
   return authorizeTenantDriveFile(tenantId, fileId, {
     isRoot: async (_tenant, id) => {
+      // Owner ruling (Fix Brief v1.3): the owner's Drive is the owner's. Reading
+      // and filing work on anything the connected Google account can reach;
+      // delete and share pass neither flag and stay limited to app folders.
+      // Admin backup artifacts and shortcuts are refused before this runs.
+      if (tenantId === ADMIN_TENANT_ID && (options?.readOnly === true || options?.ownerFiling === true)) return true;
       // A scoped project never inherits another project's or a shared source's authority.
-      if (projectId == null && options?.readOnly === true && ownerSharedDriveReadRoots(tenantId).includes(id)) return true;
       const { sql } = await import("drizzle-orm");
       const result: any = projectId != null
         ? await db.execute(sql`SELECT 1 FROM projects WHERE tenant_id = ${tenantId} AND id = ${projectId} AND drive_folder_id = ${id} LIMIT 1`)
@@ -1537,7 +1543,7 @@ export async function ensureToolDriveFolder(
       tenantId === 1 && ownerDirectedRequestTenantId() === 1 &&
       destination.share === false && destination.size > 0 && destination.size <= 2 * 1024 * 1024 &&
       /^\d{4}-\d{2}-\d{2}__felix__review__[a-z0-9][a-z0-9_-]{0,130}__v[0-9]{3,6}\.md$/.test(destination.fileName);
-    const meta = await requireTenantDriveFileAccess(tenantId, folderId, projectId, { readOnly: ownerReview });
+    const meta = await requireTenantDriveFileAccess(tenantId, folderId, projectId, { readOnly: ownerReview, ownerFiling: true });
     if (meta.id !== folderId) throw new Error("Drive folder metadata identity does not match the requested destination");
     if (meta.mimeType !== "application/vnd.google-apps.folder") throw new Error("Drive destination must be an authorized folder");
     await assertReviewFilingNotPublic(folderId);
@@ -2215,15 +2221,20 @@ export async function searchDriveFiles(params: {
       try {
         // An unscoped search covers every folder this tenant owns, which can
         // exceed one query; search them in batches rather than refusing.
-        const roots = !params.projectId && !params.folderId && !params.pageToken
-          ? await getAllTenantDriveRoots(params.tenantId)
-          : await getTenantDriveReadRoots(params.tenantId, params.projectId, params.folderId);
-        if (!roots.length) throw new Error("Drive source folders are unavailable");
+        // The owner's unscoped search covers the whole connected Drive.
+        const wholeDrive = params.tenantId === ADMIN_TENANT_ID && !params.projectId && !params.folderId;
+        const roots = wholeDrive ? []
+          : !params.projectId && !params.folderId && !params.pageToken
+            ? await getAllTenantDriveRoots(params.tenantId)
+            : await getTenantDriveReadRoots(params.tenantId, params.projectId, params.folderId);
+        if (!wholeDrive && !roots.length) throw new Error("Drive source folders are unavailable");
         const safePattern = params.namePattern.replace(/['\\]/g, "\\$&");
         const batches: string[][] = [];
         for (let i = 0; i < roots.length; i += 100) batches.push(roots.slice(i, i + 100));
+        if (wholeDrive) batches.push([]);
         const results = await Promise.all(batches.map((batch) => {
-          let q = `name contains '${safePattern}' and trashed=false and ${driveParentQuery(batch)}`;
+          let q = `name contains '${safePattern}' and trashed=false`;
+          if (batch.length) q += ` and ${driveParentQuery(batch)}`;
           if (params.mimeType) q += ` and mimeType='${params.mimeType.replace(/['\\]/g, "\\$&")}'`;
           return driveJson(`/drive/v3/files?supportsAllDrives=true&includeItemsFromAllDrives=true&q=${encodeURIComponent(q)}&pageSize=${limit - matches.length}&fields=nextPageToken,incompleteSearch,files(id,name,mimeType,size,createdTime,webViewLink,webContentLink,parents)&orderBy=modifiedTime desc${params.pageToken ? `&pageToken=${encodeURIComponent(params.pageToken)}` : ""}`);
         }));

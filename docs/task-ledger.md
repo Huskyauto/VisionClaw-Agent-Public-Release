@@ -27,6 +27,8 @@ pull request, not a checked Drive file.
 - A first miss reopens the task once with 30 more minutes. Only Felix's two
   slots can be rerun (his approved schedule is made due again). A second miss
   marks a slot `unavailable`, or a run `failed`, and escalates.
+- A run or step that already failed is not reopened. It is escalated once, with
+  its original reason.
 - An owner orchestration run is complete only with a Drive file that opens. A
   run that produced none gets its step outputs filed privately as a run record.
 - A final step that does not finish is replaced by a fallback-assembled file.

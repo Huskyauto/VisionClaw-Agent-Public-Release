@@ -63,6 +63,7 @@ export async function authorizeTenantDriveFile(
       seen.add(node.id);
       const meta = await deps.readMetadata(node.id);
       if (expired) throw new Error("Drive ownership verification timed out");
+      if ((meta?.error as any)?.code === 404) throw new Error("Drive file not found");
       if (meta?.id !== node.id || typeof meta.name !== "string" || !meta.name.trim() || meta.error || meta.trashed ||
           ADMIN_DRIVE_ARTIFACT_RE.test(meta.name) || meta.mimeType === "application/vnd.google-apps.shortcut") {
         throw new Error("Drive file metadata is unavailable or restricted");

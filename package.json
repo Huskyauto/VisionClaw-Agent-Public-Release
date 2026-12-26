@@ -82,7 +82,7 @@
     "graphology-types": "^0.24.8",
     "header-generator": "^2.1.82",
     "helmet": "^8.3.0",
-    "hono": "^4.13.18",
+    "hono": "^4.13.28",
     "ip-address": "^10.7.7",
     "js-yaml": "^5.5.0",
     "jsdom": "^29.0.2",
@@ -222,10 +222,16 @@
     "drizzle-kit": {
       "@esbuild-kit/esm-loader": "npm:tsx@^4.20.4"
     },
-    "protobufjs": "^7.5.4",
-    "tar": "^7.5.1",
+    "protobufjs": "7.6.6",
+    "tar": "8.1.12",
     "adm-zip": "$adm-zip",
-    "uuid": "11.1.1"
+    "uuid": "11.1.1",
+    "cross-spawn": "7.1.2",
+    "parse5": "8.1.1",
+    "css-what": "8.1.0",
+    "unzipper": "0.12.5",
+    "semver@6": "6.3.2",
+    "semver@7": "7.8.6"
   },
   "optionalDependencies": {
     "bufferutil": "^4.2.0"

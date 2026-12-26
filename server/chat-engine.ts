@@ -3186,7 +3186,8 @@ You are replying via WhatsApp. Adapt your style:
     }
   }
 
-  if (persona?.id === 2 && enableTools && depth === 0) {
+  // Never order a tool this run does not have (scheduled storefront jobs remove it).
+  if (persona?.id === 2 && enableTools && depth === 0 && !blockedTools.has("orchestrate")) {
     try {
       const { isComplexRequest } = await import("./ceo-orchestrator");
       const { classifyRequest, buildClassificationContext, formatScaffoldForPrompt, formatCrossWorkflowForPrompt } = await import("./scaffolding");

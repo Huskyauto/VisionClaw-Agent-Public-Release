@@ -647,7 +647,8 @@ export async function googleDriveHandler(
   if (["download", "delete", "share"].includes(params.command) || params.command === "info" && params.fileId) {
     try {
       await gd.requireTenantDriveFileAccess(ctx.tenantId, params.fileId, effectiveProjectId, { readOnly: params.command === "download" || params.command === "info" });
-    } catch {
+    } catch (e: any) {
+      if (e?.message === "Drive file not found") return { error: "google_drive: file not found" };
       return { error: "google_drive operation blocked: file ownership could not be verified for this tenant" };
     }
   }
@@ -814,14 +815,8 @@ export async function googleDriveHandler(
       return gd.makeFileShareable(params.fileId);
     }
     case "info":
-      if (params.fileId) {
-        try {
-          await gd.requireTenantDriveFileAccess(ctx.tenantId, String(params.fileId), effectiveProjectId, { readOnly: true });
-        } catch (e: any) {
-          return { error: `google_drive info blocked: ${e?.message || e}` };
-        }
-        return gd.getDriveFileInfo(params.fileId);
-      }
+      // A supplied fileId was already authorized above.
+      if (params.fileId) return gd.getDriveFileInfo(params.fileId);
       if (ctx.tenantId !== 1) return { error: "fileId is required for info" };
       return gd.getDriveFolderInfo();
     case "status":

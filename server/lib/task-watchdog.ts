@@ -116,7 +116,10 @@ export async function runTaskWatchdog(deps: WatchdogDeps = {}) {
       if (task.escalatedAt || !task.dueAt || task.dueAt > now) continue;
       const reason = slot ? "no verified file in the day folder by the due time"
         : task.status === "failed" ? task.missReason || "run failed" : "not finished by the due time";
-      if (task.retryCount === 0) {
+      // A run that already failed cannot be reopened (only slots can be rerun),
+      // and relabelling it as late would erase why it failed.
+      const settled = !slot && task.status === "failed";
+      if (task.retryCount === 0 && !settled) {
         const restarted = slot ? await rerun(slot) : false;
         await patch({ retryCount: 1, status: "assigned", dueAt: new Date(now.getTime() + REOPEN_GRACE_MS),
           missReason: `${reason}; ${restarted ? "rerun started" : "reopened, no automatic rerun"}`.slice(0, 300) });
@@ -124,7 +127,7 @@ export async function runTaskWatchdog(deps: WatchdogDeps = {}) {
         console.warn(`[task-watchdog] missed ${task.taskKey}: ${reason} (retry 1, rerun=${restarted})`);
       } else {
         await patch({ status: slot ? "unavailable" : "failed", escalatedAt: now,
-          missReason: `second miss: ${reason}`.slice(0, 300) });
+          missReason: (settled ? reason : `second miss: ${reason}`).slice(0, 300) });
         summary.escalated.push(task.taskKey);
         newlyEscalated.push(task);
       }

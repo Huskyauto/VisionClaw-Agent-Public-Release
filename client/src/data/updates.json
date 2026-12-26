@@ -36,6 +36,18 @@
       {
         "icon": "Shield",
         "text": "**Backups and reliability:** the backup export now includes tenants and file metadata; Copilot accepts long briefs; a timed-out final CEO step still files the finished work; weekly idea picks are filed into the Opportunity Bank."
+      },
+      {
+        "icon": "ShieldCheck",
+        "text": "**Your own Drive files:** the assistant can read, search and file anywhere in the owner's connected Drive. Delete and public sharing stay limited to the app's folders."
+      },
+      {
+        "icon": "Cpu",
+        "text": "**Scheduled storefront work and missed tasks:** Felix is no longer ordered to use a tool the job removes, and a failed step keeps its real reason instead of being reported as late."
+      },
+      {
+        "icon": "Lock",
+        "text": "**Software libraries:** scan findings reduced from 17 (1 critical) to 6 high, all in one page-parsing library with no compatible fix yet."
       }
     ]
   },

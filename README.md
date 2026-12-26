@@ -16,6 +16,10 @@
 - **Jury, backups and fixes:** owner jury on direct OpenAI, Anthropic and xAI
   lanes; backup export includes tenants and file metadata; long Copilot briefs;
   timed-out final steps still file finished work.
+- **Owner Drive access, storefront job and libraries:** the owner can read and
+  file anywhere in their own Drive (delete and public sharing stay limited to app
+  folders); scheduled storefront runs are no longer ordered to use a removed tool;
+  failed steps keep their real reason; library findings fell from 17 to 6.
 
 ## Previous source update — R140+sec (December 21, 2026)
 

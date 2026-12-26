@@ -21,7 +21,7 @@ import { redactPiiForStorage } from "../storage-helpers/pii-redaction-guard";
 import * as path from "path";
 import * as os from "os";
 import { spawnSync } from "child_process";
-import { extract as tarExtract } from "tar";
+import { extractSync as tarExtractSync } from "tar";
 import { db } from "../db";
 import { sql } from "drizzle-orm";
 import { generateEmbedding } from "../embeddings";
@@ -213,7 +213,7 @@ function extractFromTarball(tarPath: string): { text: string; title: string } {
     // the render-farm bundling fix). node-tar auto-detects gzip and reads via fs,
     // so there is no system binary to corrupt.
     try {
-      tarExtract({ file: tarPath, cwd: tmpDir, sync: true });
+      tarExtractSync({ file: tarPath, cwd: tmpDir });
     } catch (e) {
       throw new Error(`tarball extraction failed: ${e instanceof Error ? e.message : String(e)}`);
     }
